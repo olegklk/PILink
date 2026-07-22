@@ -1,4 +1,17 @@
 {
-  "nextId": 5,
-  "tasks": []
+  "nextId": 6,
+  "tasks": [
+    {
+      "id": "5",
+      "subject": "UI-правки по фидбеку: dashboard sizing + ModelSelector navigation",
+      "description": "5 пунктов: 1) Плашка сессии stretch to full width; 2) Кнопка \"+\" маленькой квадратной, align left; 3) Hints увеличить в 3x, к нижнему краю; 4) Рамка ввода не должна давить hint; 5) ModelSelector — отдельный текущий (selected=yellow) и курсор (->), wrap-around, авто-скролл с курсором в центре.",
+      "status": "in_progress",
+      "activeForm": "Реализую UI-правки",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784757899674,
+      "updatedAt": 1784757906250
+    }
+  ]
 }

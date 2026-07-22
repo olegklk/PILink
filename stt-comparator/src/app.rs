@@ -20,6 +20,10 @@ use crate::voice_input::VoiceInput;
 
 const WARMUP_SECS: f32 = 3.0;
 
+// ── Shared hint bar constants (fullscreen modes) ───────────────────────
+const HINT_BAR_H_APP: f32 = 44.0;
+const HINT_MARGIN_APP: f32 = 8.0;
+
 // ── Mode enum ───────────────────────────────────────────────────────────
 
 pub enum Mode {
@@ -152,23 +156,24 @@ impl App {
                 }
             }
             Mode::ModelSelector { .. } => {
-                if up && self.model_cursor > 0 {
-                    self.model_cursor -= 1;
+                let n = self.rpc.available_models().len();
+                if up && n > 0 {
+                    // Wrap-around: 0 → N-1
+                    self.model_cursor = if self.model_cursor == 0 { n - 1 } else { self.model_cursor - 1 };
                 }
-                if down {
-                    let max = self.rpc.available_models().len();
-                    if self.model_cursor + 1 < max {
-                        self.model_cursor += 1;
-                    }
+                if down && n > 0 {
+                    // Wrap-around: N-1 → 0
+                    self.model_cursor = (self.model_cursor + 1) % n;
                 }
                 if toggle {
-                    // Select model
+                    // A (Enter) = select the model the cursor points to
                     if let Some(m) = self.rpc.available_models().get(self.model_cursor).cloned() {
                         self.rpc.set_model(m);
                     }
                     self.mode = Mode::Dashboard;
                 }
                 if back {
+                    // B = cancel, back without changing model
                     self.mode = Mode::Dashboard;
                 }
             }
@@ -399,52 +404,153 @@ impl App {
         let models = self.rpc.available_models().to_vec();
         let cursor = self.model_cursor;
         let current_model = self.rpc.current_model().clone();
+        let n = models.len();
+
+        // Selected index: which model is currently active (shown yellow)
+        let selected_idx = models.iter().position(|m| m == &current_model).unwrap_or(0);
 
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::default()
                     .fill(BG)
-                    .inner_margin(egui::Margin { left: 16.0, right: 12.0, top: 12.0, bottom: 12.0 }),
+                    .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 4.0 }),
             )
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new("Выбор модели")
+                    egui::RichText::new("Select Model")
                         .color(WHITE)
                         .size(FONT_TITLE)
                         .strong(),
                 );
-                ui.add_space(8.0);
-
-                let sa = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false]);
-                sa.show(ui, |ui| {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                        ui.spacing_mut().item_spacing.y = 4.0;
-                        for (i, model) in models.iter().enumerate() {
-                            let is_current = model == &current_model;
-                            let _is_cursor = i == cursor;
-                            let text = if is_current {
-                                format!("->  {}/{}", model.provider, model.model)
-                            } else {
-                                format!("    {}/{}", model.provider, model.model)
-                            };
-                            let col = if is_current { ACCENT_YELLOW } else { WHITE };
-                            ui.label(
-                                egui::RichText::new(&text)
-                                    .color(col)
-                                    .size(FONT_BODY)
-                                    .strong(),
-                            );
-                        }
-                    });
-                });
-
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+
+                // Reserve space for the bottom hint bar
+                let content_h = ui.available_height() - HINT_BAR_H_APP - HINT_MARGIN_APP;
+
+                ui.allocate_ui(
+                    egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                    |ui| {
+                        if n == 0 {
+                            ui.label(
+                                egui::RichText::new("(no models available)")
+                                    .color(MUTED)
+                                    .size(FONT_BODY),
+                            );
+                            return;
+                        }
+
+                        // Compute scroll offset to keep cursor in center (pin to edges)
+                        let row_h = 22.0; // row height including spacing
+                        let visible_rows = (ui.available_height() / row_h).floor().max(1.0) as usize;
+                        let half = visible_rows / 2;
+
+                        let scroll_offset = if n <= visible_rows {
+                            0.0
+                        } else if cursor < half {
+                            0.0 // pin to top
+                        } else if cursor > n - (visible_rows - half) {
+                            (n - visible_rows) as f32 * row_h // pin to bottom
+                        } else {
+                            (cursor as f32 - half as f32) * row_h // cursor in center
+                        };
+
+                        let sa = egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .scroll_offset(egui::vec2(0.0, scroll_offset));
+
+                        sa.show(ui, |ui| {
+                            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                for (i, model) in models.iter().enumerate() {
+                                    let is_selected = i == selected_idx;
+                                    let is_cursor = i == cursor;
+
+                                    // Determine display: yellow if selected (current active),
+                                    // or marker if it's the cursor target
+                                    let prefix = if is_selected && is_cursor {
+                                        "▶ " // selected + cursor — current and pointing
+                                    } else if is_selected {
+                                        "★ "  // selected = yellow, always focused
+                                    } else if is_cursor {
+                                        "→ "  // cursor target (will become selected)
+                                    } else {
+                                        "  "
+                                    };
+
+                                    let text = format!(
+                                        "{}{}/{}",
+                                        prefix, model.provider, model.model
+                                    );
+
+                                    // Colors:
+                                    // - selected (current model): always YELLOW — always in "focus"
+                                    // - cursor (not selected): highlighted with bold white + accent bg
+                                    // - normal: white
+                                    let (col, bg) = if is_selected && is_cursor {
+                                        (ACCENT_YELLOW, None) // yellow = primary focus
+                                    } else if is_selected {
+                                        (ACCENT_YELLOW, None)  // yellow = current active
+                                    } else if is_cursor {
+                                        (WHITE, Some(SECTION_FOCUS_BG)) // cursor target
+                                    } else {
+                                        (WHITE, None)
+                                    };
+
+                                    let row_frame = match bg {
+                                        Some(c) => Some(
+                                            egui::Frame::default()
+                                                .fill(c)
+                                                .rounding(egui::Rounding::same(4.0))
+                                                .inner_margin(egui::Margin { left: 4.0, right: 4.0, top: 2.0, bottom: 2.0 })
+                                        ),
+                                        None => None,
+                                    };
+
+                                    if let Some(frame) = row_frame {
+                                        frame.show(ui, |ui| {
+                                            ui.label(
+                                                egui::RichText::new(&text)
+                                                    .color(col)
+                                                    .size(FONT_BODY)
+                                                    .strong(),
+                                            );
+                                        });
+                                    } else {
+                                        ui.label(
+                                            egui::RichText::new(&text)
+                                                .color(col)
+                                                .size(FONT_BODY)
+                                                .strong(),
+                                        );
+                                    }
+                                }
+                            });
+                        });
+                    },
+                );
+
+                // ── Bottom hint bar ─────────────────────────────────────
+                ui.add_space(HINT_MARGIN_APP);
+                self.draw_app_hint_bar(ui, "⇅:Navigate   A:Select   B:Back");
+            });
+    }
+
+    /// Shared bottom hint bar widget used for all fullscreen modes.
+    fn draw_app_hint_bar(&self, ui: &mut egui::Ui, text: &str) {
+        let w = ui.available_width().max(0.0);
+        egui::Frame::default()
+            .fill(egui::Color32::from_rgb(40, 44, 60))
+            .rounding(egui::Rounding::same(6.0))
+            .inner_margin(egui::Margin { left: 16.0, right: 12.0, top: 8.0, bottom: 6.0 })
+            .show(ui, |ui| {
+                ui.set_width(w);
+                ui.set_height(HINT_BAR_H_APP - 14.0);
+                ui.vertical_centered(|ui| {
                     ui.label(
-                        egui::RichText::new("⇅:Navigate  A:Select  B:Back")
-                            .color(MUTED)
-                            .size(FONT_MICRO),
+                        egui::RichText::new(text)
+                            .color(WHITE)
+                            .size(FONT_HINT)
+                            .strong(),
                     );
                 });
             });
@@ -468,75 +574,78 @@ impl App {
             .frame(
                 egui::Frame::default()
                     .fill(BG)
-                    .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 10.0 }),
+                    .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 4.0 }),
             )
             .show(ctx, |ui| {
-                // Header: session title + status
-                ui.horizontal(|ui| {
-                    let (status_text, status_col) = match session.status {
-                        crate::session::SessionStatus::Working =>
-                            ("● Working", STATUS_WORKING),
-                        crate::session::SessionStatus::WaitingUserInput =>
-                            ("● Waiting Input", STATUS_WAITING),
-                        crate::session::SessionStatus::Done =>
-                            ("✓ Done", STATUS_DONE),
-                    };
-                    ui.label(
-                        egui::RichText::new(&session.title)
-                            .color(WHITE)
-                            .size(FONT_BODY)
-                            .strong(),
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(status_text)
-                                .color(status_col)
-                                .size(FONT_SMALL),
-                        );
-                    });
-                });
+                // Reserve space for the bottom hint bar
+                let content_h = ui.available_height() - HINT_BAR_H_APP - HINT_MARGIN_APP;
 
-                ui.add_space(6.0);
-
-                // Messages area with frame
-                let avail_h = ui.available_height() - 30.0; // leave room for hints
-                frame_fullscreen().show(ui, |ui| {
-                    ui.set_height(avail_h);
-                    ui.set_max_height(avail_h);
-                    egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                ui.spacing_mut().item_spacing.y = 8.0;
-                                for msg in visible {
-                                    let (col, prefix) = match msg.role {
-                                        crate::session::MessageRole::System =>
-                                            (MUTED, "[system]"),
-                                        crate::session::MessageRole::User =>
-                                            (ACCENT, "> "),
-                                        crate::session::MessageRole::Assistant =>
-                                            (WHITE, ""),
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(format!("{}{}", prefix, msg.content))
-                                            .color(col)
-                                            .size(FONT_BODY),
-                                    );
-                                }
+                ui.allocate_ui(
+                    egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                    |ui| {
+                        // Header: session title + status
+                        ui.horizontal(|ui| {
+                            let (status_text, status_col) = match session.status {
+                                crate::session::SessionStatus::Working =>
+                                    ("● Working", STATUS_WORKING),
+                                crate::session::SessionStatus::WaitingUserInput =>
+                                    ("● Waiting Input", STATUS_WAITING),
+                                crate::session::SessionStatus::Done =>
+                                    ("✓ Done", STATUS_DONE),
+                            };
+                            ui.label(
+                                egui::RichText::new(&session.title)
+                                    .color(WHITE)
+                                    .size(FONT_BODY)
+                                    .strong(),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(
+                                    egui::RichText::new(status_text)
+                                        .color(status_col)
+                                        .size(FONT_SMALL),
+                                );
                             });
                         });
-                });
 
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(
-                            format!("⇅:Scroll  B:Back   [{}/{}]", start + 1, session.messages.len())
-                        )
-                        .color(MUTED)
-                        .size(FONT_MICRO),
-                    );
-                });
+                        ui.add_space(6.0);
+
+                        // Messages area with frame
+                        let avail_h = ui.available_height();
+                        frame_fullscreen().show(ui, |ui| {
+                            ui.set_height(avail_h);
+                            ui.set_max_height(avail_h);
+                            egui::ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                                        ui.spacing_mut().item_spacing.y = 8.0;
+                                        for msg in visible {
+                                            let (col, prefix) = match msg.role {
+                                                crate::session::MessageRole::System =>
+                                                    (MUTED, "[system]"),
+                                                crate::session::MessageRole::User =>
+                                                    (ACCENT, "> "),
+                                                crate::session::MessageRole::Assistant =>
+                                                    (WHITE, ""),
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(format!("{}{}", prefix, msg.content))
+                                                    .color(col)
+                                                    .size(FONT_BODY),
+                                            );
+                                        }
+                                    });
+                                });
+                        });
+                    },
+                );
+
+                // ── Bottom hint bar ─────────────────────────────────────
+                ui.add_space(HINT_MARGIN_APP);
+                self.draw_app_hint_bar(ui, &format!(
+                    "⇅:Scroll   B:Back   [{}/{}]", start + 1, session.messages.len()
+                ));
             });
     }
 }
@@ -572,60 +681,59 @@ impl eframe::App for App {
                     .frame(
                         egui::Frame::default()
                             .fill(BG)
-                            .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 10.0 }),
+                            .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 4.0 }),
                     )
                     .show(ctx, |ui| {
-                        let avail = ui.available_size();
-
                         // Determine if VoiceInput is usable (STT loaded)
                         // or if we need to fall back to text input.
                         let use_voice = self.voice_is_usable();
-                        if use_voice {
-                            if let Some(ref mut vi) = self.new_session_input {
-                                vi.update_engine();
-                                vi.draw(ui, avail);
-                            }
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new("A:Record  X:Send  Y:Clear  B:Back(Draft)")
-                                        .color(MUTED)
-                                        .size(FONT_MICRO),
-                                );
-                            });
-                        } else {
-                            // ── Text input fallback (Mac, or STT failed) ──
-                            ui.label(
-                                egui::RichText::new("✎ Text Input")
-                                    .color(WHITE)
-                                    .size(FONT_BODY)
-                                    .strong(),
-                            );
-                            ui.add_space(4.0);
-                            let metrics_h = 40.0;
-                            let text_h = (avail.y - metrics_h - 4.0).max(120.0);
 
-                            frame_panel().show(ui, |ui| {
-                                ui.set_height(text_h);
-                                ui.set_max_height(text_h);
-                                if let Some(ref mut text) = self.text_input_buffer {
-                                    egui::TextEdit::multiline(text)
-                                        .hint_text("Type your prompt here…")
-                                        .desired_width(f32::INFINITY)
-                                        .desired_rows(10)
-                                        .show(ui);
+                        // Reserve space for hint bar at bottom
+                        let content_h = ui.available_height() - HINT_BAR_H_APP - HINT_MARGIN_APP;
+
+                        ui.allocate_ui(
+                            egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                            |ui| {
+                                if use_voice {
+                                    let avail = ui.available_size();
+                                    if let Some(ref mut vi) = self.new_session_input {
+                                        vi.update_engine();
+                                        vi.draw(ui, avail);
+                                    }
+                                } else {
+                                    // ── Text input fallback (Mac, or STT failed) ──
+                                    ui.label(
+                                        egui::RichText::new("✎ Text Input")
+                                            .color(WHITE)
+                                            .size(FONT_BODY)
+                                            .strong(),
+                                    );
+                                    ui.add_space(4.0);
+                                    let text_h = (ui.available_height() - 40.0).max(120.0);
+
+                                    frame_panel().show(ui, |ui| {
+                                        ui.set_height(text_h);
+                                        ui.set_max_height(text_h);
+                                        if let Some(ref mut text) = self.text_input_buffer {
+                                            egui::TextEdit::multiline(text)
+                                                .hint_text("Type your prompt here…")
+                                                .desired_width(f32::INFINITY)
+                                                .desired_rows(10)
+                                                .show(ui);
+                                        }
+                                    });
                                 }
-                            });
+                            },
+                        );
 
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new("X:Send  Y:Clear  B:Back(Draft)")
-                                        .color(MUTED)
-                                        .size(FONT_MICRO),
-                                );
-                            });
-                        }
+                        // ── Bottom hint bar ─────────────────────────────
+                        ui.add_space(HINT_MARGIN_APP);
+                        let hint_text = if use_voice {
+                            "A:Record   X:Send   Y:Clear   B:Back"
+                        } else {
+                            "X:Send   Y:Clear   B:Back"
+                        };
+                        self.draw_app_hint_bar(ui, hint_text);
                     });
             }
         }

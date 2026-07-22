@@ -36,6 +36,7 @@ pub const FONT_TITLE: f32     = 24.0;
 pub const FONT_BODY: f32      = 18.0;
 pub const FONT_SMALL: f32     = 13.0;
 pub const FONT_MICRO: f32     = 11.0;
+pub const FONT_HINT: f32      = 24.0;   // 3x FONT_MICRO for bottom hint bars
 pub const FONT_HUGE: f32      = 48.0;
 pub const FONT_TEXT_INPUT: f32 = 30.0;
 
