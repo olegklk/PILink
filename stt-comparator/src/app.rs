@@ -300,10 +300,13 @@ impl App {
 
     fn find_current_model_index(&self) -> usize {
         let current = self.rpc.current_model();
-        self.rpc.available_models()
-            .iter()
-            .position(|m| m == current)
-            .unwrap_or(0)
+        match current {
+            Some(cm) => self.rpc.available_models()
+                .iter()
+                .position(|m| m == cm)
+                .unwrap_or(0),
+            None => 0,
+        }
     }
 
     /// Returns true if STT is ready/usable. False if Loading too long or Failed.
@@ -403,11 +406,14 @@ impl App {
     fn draw_model_selector(&mut self, ctx: &egui::Context) {
         let models = self.rpc.available_models().to_vec();
         let cursor = self.model_cursor;
-        let current_model = self.rpc.current_model().clone();
+        let current_model = self.rpc.current_model().cloned();
         let n = models.len();
 
-        // Selected index: which model is currently active (shown yellow)
-        let selected_idx = models.iter().position(|m| m == &current_model).unwrap_or(0);
+        // Selected index: which model is currently active (shown in focus)
+        let selected_idx = match &current_model {
+            Some(cm) => models.iter().position(|m| m == cm),
+            None => None,
+        };
 
         egui::CentralPanel::default()
             .frame(
@@ -462,17 +468,20 @@ impl App {
                             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 for (i, model) in models.iter().enumerate() {
-                                    let is_selected = i == selected_idx;
+                                    let is_selected = selected_idx == Some(i);
                                     let is_cursor = i == cursor;
 
-                                    // Determine display: yellow if selected (current active),
-                                    // or marker if it's the cursor target
+                                    // Display:
+                                    // - selected + cursor: "▶ " (yellow, primary focus)
+                                    // - selected only:    "★ " (yellow, current active model)
+                                    // - cursor only:      "→ " (white, navigating)
+                                    // - normal:           "  "
                                     let prefix = if is_selected && is_cursor {
-                                        "▶ " // selected + cursor — current and pointing
+                                        "\u{25B6} "
                                     } else if is_selected {
-                                        "★ "  // selected = yellow, always focused
+                                        "\u{2605} "
                                     } else if is_cursor {
-                                        "→ "  // cursor target (will become selected)
+                                        "\u{2192} "
                                     } else {
                                         "  "
                                     };

@@ -46,6 +46,9 @@ pub struct TokenUsage {
 
 impl TokenUsage {
     pub fn display_short(&self) -> String {
+        if self.limit == 0 {
+            return "\u{2014} / \u{2014}  \u{2014}".to_string(); // — / —  —
+        }
         if self.limit >= 1_000_000 {
             format!("{:.0}k/{}M {:.2}$",
                 self.used as f64 / 1000.0,
@@ -154,7 +157,7 @@ impl Default for RpcConfig {
 /// - We read events/responses on read half.
 pub struct PiRpcClient {
     state: RpcState,
-    current_model: Model,
+    current_model: Option<Model>,
     available_models: Vec<Model>,
     token_usage: TokenUsage,
     current_session: Option<Session>,
@@ -181,11 +184,10 @@ impl PiRpcClient {
     /// Create a new client (disconnected). Connect on first poll().
     pub fn new() -> Self {
         let config = RpcConfig::default();
-        let models = Self::default_models();
         Self {
             state: RpcState::Disconnected,
-            current_model: Model::new("anthropic", "claude-sonnet-4"),
-            available_models: models,
+            current_model: None,
+            available_models: Self::default_models(),
             token_usage: TokenUsage::default(),
             current_session: None,
             stream: None,
@@ -224,7 +226,7 @@ impl PiRpcClient {
     // ── Public interface (same as before, plus new methods) ──
 
     pub fn state(&self) -> &RpcState { &self.state }
-    pub fn current_model(&self) -> &Model { &self.current_model }
+    pub fn current_model(&self) -> Option<&Model> { self.current_model.as_ref() }
     pub fn available_models(&self) -> &[Model] { &self.available_models }
     pub fn token_usage(&self) -> &TokenUsage { &self.token_usage }
     pub fn current_session(&self) -> Option<&Session> { self.current_session.as_ref() }
@@ -232,7 +234,7 @@ impl PiRpcClient {
 
     /// Set model — sends `set_model` command to PI daemon.
     pub fn set_model(&mut self, model: Model) {
-        self.current_model = model.clone();
+        self.current_model = Some(model.clone());
         self.token_usage = TokenUsage::default();
         if self.state == RpcState::Connected {
             let cmd = format!(
@@ -614,17 +616,20 @@ impl PiRpcClient {
                 if let Some(data) = json_extract_object(json, "data") {
                     if let Some(model_obj) = json_extract_object(&data, "model") {
                         let provider = json_str_field(&model_obj, "provider")
-                            .unwrap_or_else(|| self.current_model.provider.clone());
+                            .unwrap_or_else(|| "".to_string());
                         let model_id = json_str_field(&model_obj, "id")
-                            .unwrap_or_else(|| self.current_model.model.clone());
-                        self.current_model = Model::new(&provider, &model_id);
+                            .unwrap_or_else(|| "".to_string());
+                        if !provider.is_empty() && !model_id.is_empty() {
+                            self.current_model = Some(Model::new(&provider, &model_id));
+                        }
 
                         if let Some(cw) = json_num_field(&model_obj, "contextWindow") {
                             self.token_usage.limit = cw;
                         }
                     }
                 }
-                eprintln!("[pi-rpc] Current model: {}", self.current_model.display_name());
+                eprintln!("[pi-rpc] Current model: {}", 
+                    self.current_model.as_ref().map(|m| m.display_name()).unwrap_or_else(|| "(none)".into()));
             }
             Some("get_available_models") => {
                 // Parse array of model objects

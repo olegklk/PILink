@@ -100,33 +100,27 @@ impl Dashboard {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
 
-                // Reserve space for the bottom hint bar (always present).
-                let content_h = ui.available_height() - HINT_BAR_H - HINT_MARGIN;
+                // ── Header: connection dot | model name | tokens ──
+                self.draw_header(ui, rpc, focused);
 
-                // ── Main content inside a fixed-height box ──────────────
-                ui.allocate_ui(
-                    egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
-                    |ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                ui.add_space(8.0);
 
-                        // ── Header: connection dot | model name | tokens ──
-                        self.draw_header(ui, rpc, focused);
+                // ── Last session card (full width) ──────────────
+                if has_session {
+                    self.draw_last_session_card(ui, rpc, ctx, focused);
+                    ui.add_space(6.0);
+                }
 
-                        ui.add_space(8.0);
+                // ── New session button (small square, left-aligned) ──
+                self.draw_new_session_button(ui, focused);
 
-                        // ── Last session card (full width) ──────────────
-                        if has_session {
-                            self.draw_last_session_card(ui, rpc, ctx, focused);
-                            ui.add_space(6.0);
-                        }
+                // ── Push hint bar to bottom edge ───────────────────
+                let remaining = ui.available_height() - (HINT_BAR_H + HINT_MARGIN);
+                if remaining > 0.0 {
+                    ui.add_space(remaining);
+                }
 
-                        // ── New session button (small square, left-aligned) ──
-                        self.draw_new_session_button(ui, focused);
-                    },
-                );
-
-                // ── Bottom hint bar ─────────────────────────────────────
-                ui.add_space(HINT_MARGIN);
+                // ── Bottom hint bar ─────────────────────────────────
                 self.draw_hint_bar(ui);
             });
 
@@ -141,7 +135,10 @@ impl Dashboard {
         rpc: &PiRpcClient,
         focused: DashboardSection,
     ) {
-        let model_text = rpc.current_model().display_name();
+        // Show placeholder until handshake delivers current model from PI daemon
+        let model_text = rpc.current_model()
+            .map(|m| m.display_name())
+            .unwrap_or_else(|| "\u{2026}".to_string());
         let tokens_text = rpc.token_usage().display_short();
 
         ui.horizontal(|ui| {
@@ -277,20 +274,21 @@ impl Dashboard {
                     if new_session_focused { ACCENT_YELLOW } else { STATUS_WORKING },
                 ))
                 .rounding(egui::Rounding::same(10.0))
-                .inner_margin(egui::Margin::same(6.0));
+                .inner_margin(egui::Margin::same(0.0));
 
             ns_frame.show(ui, |ui| {
-                ui.set_width(btn_size);
-                ui.set_height(btn_size);
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    ui.add_space((btn_size - 48.0) / 2.0);
-                    ui.label(
-                        egui::RichText::new("+")
-                            .color(WHITE)
-                            .size(FONT_HUGE)
-                            .strong(),
-                    );
-                });
+                // Allocate exact button size, then center text inside
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(btn_size, btn_size),
+                    egui::Sense::hover(),
+                );
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "+",
+                    egui::FontId::proportional(FONT_HUGE),
+                    WHITE,
+                );
             });
         });
     }
