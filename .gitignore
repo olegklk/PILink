@@ -1,0 +1,16 @@
+# Rust build output
+stt-comparator/target/
+
+# Staging dir for PortMaster packaging
+stt-comparator/_stage/
+
+# Binary artifacts
+*.aarch64
+*.o
+*.so
+
+# OS
+.DS_Store
+
+# Node (if any)
+node_modules/

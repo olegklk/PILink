@@ -1,0 +1,27 @@
+{
+    "version": 2,
+    "name": "sttcomparator.zip",
+    "items": [
+        "STT Comparator.sh",
+        "sttcomparator"
+    ],
+    "items_opt": null,
+    "attr": {
+        "title": "STT Comparator",
+        "desc": "On-device Russian speech-to-text comparator using sherpa-onnx Zipformer models (int8 vs small). Records from USB mic and shows recognized text + timing side by side.",
+        "inst": "Ready to run. Requires sherpa-onnx models installed in /storage/sherpa-onnx and a USB microphone.",
+        "genres": [
+            "utility"
+        ],
+        "porter": [
+            "PIAssistent"
+        ],
+        "image": {},
+        "rtr": true,
+        "runtime": null,
+        "reqs": [],
+        "arch": [
+            "aarch64"
+        ]
+    }
+}
