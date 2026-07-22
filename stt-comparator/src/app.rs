@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use crate::dashboard::{Dashboard, DashboardSection};
 use crate::session::PiRpcClient;
+use crate::stt::SttPhase;
 use crate::theme::*;
 use crate::voice_input::VoiceInput;
 
@@ -49,6 +50,8 @@ pub struct App {
     rpc: PiRpcClient,
     /// Voice input component for NewSession mode (rebuilt when entering the mode).
     new_session_input: Option<VoiceInput>,
+    /// Fallback text buffer when VoiceInput (STT) is not available (e.g. on Mac).
+    text_input_buffer: Option<String>,
     /// Draft text (saved when exiting NewSession with unsent text).
     draft: Option<String>,
     /// Scroll position for session view (page offset in messages).
@@ -67,6 +70,7 @@ impl App {
             dashboard: Dashboard::new(),
             rpc: PiRpcClient::new(),
             new_session_input: None,
+            text_input_buffer: None,
             draft: None,
             session_scroll: 0,
             model_cursor: 0,
@@ -136,6 +140,7 @@ impl App {
                         DashboardSection::NewSession => {
                             let text = self.draft.take().unwrap_or_default();
                             self.new_session_input = Some(VoiceInput::new_with_text(&text));
+                            self.text_input_buffer = Some(text);
                             self.mode = Mode::NewSession;
                         }
                     }
@@ -188,36 +193,37 @@ impl App {
                 }
             }
             Mode::NewSession => {
+                // Compute voice usability BEFORE taking mutable borrow
+                let voice_ok = self.voice_is_usable();
+
                 // Update engine first (immutable borrows are fine)
                 if let Some(ref mut vi) = self.new_session_input {
                     vi.update_engine();
-                    if toggle { vi.toggle(); }
+                    if toggle && voice_ok { vi.toggle(); }
                 }
                 // Then handle actions that may replace/kill the input.
                 // Clone the text up-front so we don't hold a borrow.
-                let current_text = self.new_session_input.as_ref().map(|vi| vi.text_buffer.clone());
+                let current_text = self.current_input_text();
                 if submit {
-                    if let Some(text) = current_text {
-                        if !text.is_empty() {
-                            // Drop the input before starting session
-                            if let Some(mut vi) = self.new_session_input.take() {
-                                vi.kill_server();
-                            }
-                            self.rpc.start_session(&text);
-                            self.session_scroll = 0;
-                            self.mode = Mode::SessionView;
+                    if !current_text.is_empty() {
+                        // Drop the input before starting session
+                        if let Some(mut vi) = self.new_session_input.take() {
+                            vi.kill_server();
                         }
+                        self.text_input_buffer = None;
+                        self.rpc.start_session(&current_text);
+                        self.session_scroll = 0;
+                        self.mode = Mode::SessionView;
                     }
                 } else if back {
-                    if let Some(text) = current_text {
-                        if !text.is_empty() {
-                            self.dialog = Dialog::ExitSaveDraft;
-                        } else {
-                            if let Some(mut vi) = self.new_session_input.take() {
-                                vi.kill_server();
-                            }
-                            self.mode = Mode::Dashboard;
+                    if !current_text.is_empty() {
+                        self.dialog = Dialog::ExitSaveDraft;
+                    } else {
+                        if let Some(mut vi) = self.new_session_input.take() {
+                            vi.kill_server();
                         }
+                        self.text_input_buffer = None;
+                        self.mode = Mode::Dashboard;
                     }
                 } else if clear {
                     self.dialog = Dialog::ClearConfirm { target: ClearTarget::NewSessionInput };
@@ -252,6 +258,9 @@ impl App {
                             if let Some(ref mut vi) = self.new_session_input {
                                 vi.clear_all();
                             }
+                            if let Some(ref mut tb) = self.text_input_buffer {
+                                tb.clear();
+                            }
                         }
                     }
                     // Dialog cleared, continue
@@ -263,10 +272,12 @@ impl App {
             Dialog::ExitSaveDraft => {
                 if yes {
                     // Save draft and exit
-                    if let Some(vi) = self.new_session_input.take() {
-                        self.draft = Some(vi.text_buffer.clone());
-                        // kill_server via drop — VoiceInput has no Drop, but SttEngine does
+                    let text = self.current_input_text();
+                    self.draft = Some(text);
+                    if let Some(mut vi) = self.new_session_input.take() {
+                        vi.kill_server();
                     }
+                    self.text_input_buffer = None;
                     self.mode = Mode::Dashboard;
                 }
                 if no {
@@ -274,6 +285,7 @@ impl App {
                     if let Some(mut vi) = self.new_session_input.take() {
                         vi.kill_server();
                     }
+                    self.text_input_buffer = None;
                     self.mode = Mode::Dashboard;
                 }
             }
@@ -287,6 +299,30 @@ impl App {
             .iter()
             .position(|m| m == current)
             .unwrap_or(0)
+    }
+
+    /// Returns true if STT is ready/usable. False if Loading too long or Failed.
+    fn voice_is_usable(&self) -> bool {
+        if let Some(ref vi) = self.new_session_input {
+            let elapsed = vi.born.elapsed().as_secs();
+            match vi.phase() {
+                SttPhase::Failed(_) => false,
+                SttPhase::Loading if elapsed > 5 => false,
+                _ => true,
+            }
+        } else {
+            true // no VoiceInput created yet, assume ok
+        }
+    }
+
+    /// Get current input text — from VoiceInput buffer or fallback text buffer.
+    fn current_input_text(&self) -> String {
+        if let Some(ref vi) = self.new_session_input {
+            if !vi.text_buffer.is_empty() {
+                return vi.text_buffer.clone();
+            }
+        }
+        self.text_input_buffer.clone().unwrap_or_default()
     }
 
     // ── rendering ───────────────────────────────────────────────────────
@@ -540,19 +576,56 @@ impl eframe::App for App {
                     )
                     .show(ctx, |ui| {
                         let avail = ui.available_size();
-                        if let Some(ref mut vi) = self.new_session_input {
-                            vi.update_engine();
-                            vi.draw(ui, avail);
-                        }
 
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
+                        // Determine if VoiceInput is usable (STT loaded)
+                        // or if we need to fall back to text input.
+                        let use_voice = self.voice_is_usable();
+                        if use_voice {
+                            if let Some(ref mut vi) = self.new_session_input {
+                                vi.update_engine();
+                                vi.draw(ui, avail);
+                            }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("A:Record  X:Send  Y:Clear  B:Back(Draft)")
+                                        .color(MUTED)
+                                        .size(FONT_MICRO),
+                                );
+                            });
+                        } else {
+                            // ── Text input fallback (Mac, or STT failed) ──
                             ui.label(
-                                egui::RichText::new("X:Send  Y:Clear  B:Back(Draft)")
-                                    .color(MUTED)
-                                    .size(FONT_MICRO),
+                                egui::RichText::new("✎ Text Input")
+                                    .color(WHITE)
+                                    .size(FONT_BODY)
+                                    .strong(),
                             );
-                        });
+                            ui.add_space(4.0);
+                            let metrics_h = 40.0;
+                            let text_h = (avail.y - metrics_h - 4.0).max(120.0);
+
+                            frame_panel().show(ui, |ui| {
+                                ui.set_height(text_h);
+                                ui.set_max_height(text_h);
+                                if let Some(ref mut text) = self.text_input_buffer {
+                                    egui::TextEdit::multiline(text)
+                                        .hint_text("Type your prompt here…")
+                                        .desired_width(f32::INFINITY)
+                                        .desired_rows(10)
+                                        .show(ui);
+                                }
+                            });
+
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("X:Send  Y:Clear  B:Back(Draft)")
+                                        .color(MUTED)
+                                        .size(FONT_MICRO),
+                                );
+                            });
+                        }
                     });
             }
         }

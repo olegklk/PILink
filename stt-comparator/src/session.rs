@@ -371,6 +371,9 @@ impl PiRpcClient {
                             content: "✓ Connected to PI daemon".into(),
                         });
                     }
+                    // Request current state and available models from PI
+                    self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
+                    self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
                 }
                 return;
             }
@@ -531,7 +534,7 @@ impl PiRpcClient {
                 }
             }
             Some("extension_ui_request") => self.handle_extension_ui(json),
-            Some("response") => { /* command acknowledgment — ignore for now */ }
+            Some("response") => self.handle_response(json),
             _ => {} // Unknown event type, ignore
         }
     }
@@ -600,6 +603,57 @@ impl PiRpcClient {
         }
     }
 
+    /// Handle command responses (get_state, get_available_models, etc.)
+    fn handle_response(&mut self, json: &str) {
+        let command = json_str_field(json, "command");
+        let id = json_str_field(json, "id");
+
+        match command.as_deref() {
+            Some("get_state") => {
+                // Extract model info and update current model
+                if let Some(data) = json_extract_object(json, "data") {
+                    if let Some(model_obj) = json_extract_object(&data, "model") {
+                        let provider = json_str_field(&model_obj, "provider")
+                            .unwrap_or_else(|| self.current_model.provider.clone());
+                        let model_id = json_str_field(&model_obj, "id")
+                            .unwrap_or_else(|| self.current_model.model.clone());
+                        self.current_model = Model::new(&provider, &model_id);
+
+                        if let Some(cw) = json_num_field(&model_obj, "contextWindow") {
+                            self.token_usage.limit = cw;
+                        }
+                    }
+                }
+                eprintln!("[pi-rpc] Current model: {}", self.current_model.display_name());
+            }
+            Some("get_available_models") => {
+                // Parse array of model objects
+                if let Some(data) = json_extract_object(json, "data") {
+                    if let Some(models_json) = json_extract_array_raw(&data, "models") {
+                        let mut new_models: Vec<Model> = Vec::new();
+                        for model_json in split_json_array(&models_json) {
+                            let provider = json_str_field(&model_json, "provider");
+                            let model_id = json_str_field(&model_json, "id");
+                            if let (Some(p), Some(m)) = (provider, model_id) {
+                                new_models.push(Model::new(&p, &m));
+                            }
+                        }
+                        if !new_models.is_empty() {
+                            self.available_models = new_models;
+                            eprintln!("[pi-rpc] {} models available", self.available_models.len());
+                        }
+                    }
+                }
+            }
+            _ => {
+                // Other responses (set_model, prompt ack) — log but ignore
+                if let Some(ref cmd) = command {
+                    eprintln!("[pi-rpc] response: {} (id: {:?})", cmd, id);
+                }
+            }
+        }
+    }
+
     fn handle_tool_end(&mut self, json: &str) {
         let is_error = json_bool_field(json, "isError");
         let result_text = json_nested_str(json, "result", "text")
@@ -654,28 +708,28 @@ impl PiRpcClient {
     }
 
     fn try_update_usage(&mut self, json: &str) {
-        // Try to extract usage from nested message object
-        if let Some(usage_block) = json_extract_object(json, "usage") {
-            let input = json_num_field(&usage_block, "input").unwrap_or(0);
-            let output = json_num_field(&usage_block, "output").unwrap_or(0);
-            let cache_read = json_num_field(&usage_block, "cacheRead").unwrap_or(0);
+        // Usage is in message.usage (not top-level)
+        if let Some(msg) = json_extract_object(json, "message") {
+            if let Some(usage_block) = json_extract_object(&msg, "usage") {
+                let input = json_num_field(&usage_block, "input").unwrap_or(0);
+                let output = json_num_field(&usage_block, "output").unwrap_or(0);
+                let cache_read = json_num_field(&usage_block, "cacheRead").unwrap_or(0);
 
-            let total = input + output + cache_read;
-            if total > 0 {
-                self.token_usage.used = total;
-            }
+                let total = input + output + cache_read;
+                if total > 0 {
+                    self.token_usage.used = total;
+                }
 
-            // Extract cost if present
-            if let Some(cost_block) = json_extract_object(&usage_block, "cost") {
-                let total_cost = json_num_field_as_f64(&cost_block, "total").unwrap_or(0.0);
-                if total_cost > 0.0 {
-                    self.token_usage.cost_usd = total_cost;
+                // Extract cost if present
+                if let Some(cost_block) = json_extract_object(&usage_block, "cost") {
+                    let total_cost = json_num_field_as_f64(&cost_block, "total").unwrap_or(0.0);
+                    if total_cost > 0.0 {
+                        self.token_usage.cost_usd = total_cost;
+                    }
                 }
             }
-        }
 
-        // Extract contextWindow from message model info if present
-        if let Some(msg) = json_extract_object(json, "message") {
+            // Extract contextWindow from message if present
             if let Some(cw) = json_num_field(&msg, "contextWindow") {
                 self.token_usage.limit = cw;
             }
@@ -813,6 +867,67 @@ fn json_extract_object(json: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Extract the content of a nested JSON array by key (returns raw array string including brackets).
+fn json_extract_array_raw(json: &str, key: &str) -> Option<String> {
+    let pattern = format!("\"{}\"", key);
+    let pos = json.find(&pattern)?;
+    let after_key = &json[pos + pattern.len()..];
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    if !after_colon.starts_with('[') {
+        return None;
+    }
+    let mut depth = 0;
+    let mut in_string = false;
+    let mut escape = false;
+    for (i, c) in after_colon.char_indices() {
+        if escape { escape = false; continue; }
+        match c {
+            '\\' if in_string => escape = true,
+            '"' => in_string = !in_string,
+            '[' if !in_string => depth += 1,
+            ']' if !in_string => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(after_colon[..=i].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Split a JSON array string into individual object strings.
+fn split_json_array(array_json: &str) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut depth = 0;
+    let mut start = None;
+    let mut in_string = false;
+    let mut escape = false;
+    for (i, c) in array_json.char_indices() {
+        if escape { escape = false; continue; }
+        match c {
+            '\\' if in_string => escape = true,
+            '"' => in_string = !in_string,
+            '{' if !in_string => {
+                if depth == 0 { start = Some(i); }
+                depth += 1;
+            }
+            '}' if !in_string => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(s) = start {
+                        results.push(array_json[s..=i].to_string());
+                    }
+                    start = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    results
 }
 
 /// Find the position of the next unescaped quote in a string.

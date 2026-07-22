@@ -824,6 +824,36 @@ Extensions могут запрашивать user interaction через `extens
 | `get_available_models()` | `{"type": "get_available_models"}` | Список моделей |
 | `get_session_stats()` | `{"type": "get_session_stats"}` | Токены, стоимость |
 
+### 10.8a Реализовано в Task 05 (2026-07-23)
+
+**PTY Relay (`_stage/relay/pi_relay.py`)**
+
+PI agent требует PTY (pseudo-terminal) — через обычный pipe stdin он не обрабатывает RPC команды (зависает). Поэтому используется Python relay:
+
+```bash
+# На Mac:
+PYTHONUNBUFFERED=1 python3 _stage/relay/pi_relay.py --port 9900
+```
+
+Relay:
+- `fork()` → дочерний процесс запускает `pi --mode rpc --no-session` внутри PTY slave (`pty.openpty()`)
+- Принимает TCP соединение от PI Link
+- Мостит: TCP → PTY master → PI stdin, PI stdout → TCP
+- Стрипает ANSI escape sequences из потока (PI в PTY может слать TUI-symbols)
+
+**PI Link (Rust client)**
+
+При подключении автоматически запрашивает `get_state` + `get_available_models`.
+Реальные данные о текущей модели и список доступных моделей загружаются в `PiRpcClient`.
+
+Конфигурация через переменные окружения:
+- `PI_RPC_HOST` — host relay (default: `192.168.1.2` — Anbernic по USB)
+- `PI_RPC_PORT` — порт relay (default: `9900`)
+
+**Текстовый ввод на Mac (fallback)**
+
+На Mac STT (sherpa-onnx) недоступен. При запуске `NewSession > 5s`: VoiceInput показывает текстовое поле для ввода вместо голосового. Пользователь может набрать промпт клавиатурой.
+
 ### 10.9 Следующие шаги (implementation plan)
 
 1. Написать Rust JSONL reader (ручной, по `\n`, без readline-подобных библиотек)

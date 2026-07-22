@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-PI RPC TCP Relay — bridges a TCP connection to `pi --mode rpc` stdin/stdout.
+PI RPC Pseudo-Terminal Relay — bridges a TCP connection to `pi --mode rpc`
+through a PTY so the agent thinks it's connected to a real terminal.
 
 Usage:
     python3 pi_relay.py [--port PORT] [--pi-cmd CMD]
@@ -9,117 +10,304 @@ Defaults:
     port:    9900
     pi-cmd:  pi --mode rpc --no-session
 
-The relay accepts one TCP connection at a time. Data from TCP → pi stdin,
-data from pi stdout → TCP. When either side closes, the other is terminated.
+Why PTY? The PI agent checks isatty() on stdin before activating RPC JSONL mode.
+Plain pipes (subprocess.PIPE) → PI doesn't process commands → silent hang.
+PTY = PI sees a terminal → RPC activates immediately.
+
+Protocol: JSONL over TCP (LF-delimited). One TCP client at a time.
 """
 
 import sys
+import os
 import socket
-import subprocess
-import threading
-import argparse
+import select
 import signal
+import argparse
+import pty
+import termios
+import struct
+import fcntl
+import errno
+
+DEFAULT_CMD = "pi --mode rpc --no-session"
 
 
-def relay(sock, proc):
-    """Bridge TCP socket ↔ pi subprocess stdio."""
-    done = threading.Event()
+def set_pty_raw(fd):
+    """Put PTY master in raw mode (no line editing, no echo)."""
+    try:
+        attr = termios.tcgetattr(fd)
+        # Raw mode: disable all input/output processing
+        attr[0] = 0  # iflag
+        attr[1] = 0  # oflag
+        attr[2] = termios.CS8 | termios.CREAD | termios.CLOCAL  # cflag
+        attr[3] = 0  # lflag (no echo, no canonical, no signals)
+        attr[4] = termios.NCCS  # ispeed
+        attr[5] = termios.B9600  # ospeed
+        attr[6][termios.VMIN] = 1
+        attr[6][termios.VTIME] = 0
+        termios.tcsetattr(fd, termios.TCSANOW, attr)
+    except (termios.error, OSError):
+        pass  # some fds may not be settable
 
-    def tcp_to_pi():
-        """TCP client → pi stdin."""
+
+def set_window_size(fd, rows=24, cols=200):
+    """Set pseudo terminal size (some programs behave differently with tiny sizes)."""
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ,
+                     struct.pack("HHHH", rows, cols, 0, 0))
+    except (OSError, termios.error):
+        pass
+
+
+def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts):
+    """
+    Fork PI into a PTY slave, relay between TCP socket ↔ PTY master.
+
+    Data flow:
+      TCP client → socket → pty_master → pi stdin
+      pi stdout → pty_master → socket → TCP client
+    """
+    # Fork the child
+    pid = os.fork()
+
+    if pid == 0:
+        # ── Child process: run PI with PTY slave as stdin/stdout/stderr ──
+        os.close(pty_master)
+
+        # Create a new session so PTY becomes our controlling terminal
+        os.setsid()
+
+        # Set PTY slave as controlling terminal
         try:
-            while not done.is_set():
-                data = sock.recv(4096)
-                if not data:
-                    break
-                proc.stdin.write(data)
-                proc.stdin.flush()
-        except (BrokenPipeError, OSError):
+            fcntl.ioctl(pty_slave_fd, termios.TIOCSCTTY, 0)
+        except (OSError, termios.error):
             pass
-        finally:
-            done.set()
-            try:
-                proc.stdin.close()
-            except Exception:
-                pass
 
-    def pi_to_tcp():
-        """pi stdout → TCP client."""
+        # Redirect stdin/stdout/stderr to PTY slave
+        os.dup2(pty_slave_fd, 0)
+        os.dup2(pty_slave_fd, 1)
+        os.dup2(pty_slave_fd, 2)
+
+        if pty_slave_fd > 2:
+            os.close(pty_slave_fd)
+
+        # Execute PI
         try:
-            while not done.is_set():
-                data = proc.stdout.read(4096)
-                if not data:
+            os.execvp(pi_cmd_parts[0], pi_cmd_parts)
+        except FileNotFoundError:
+            os._exit(127)
+        except Exception:
+            os._exit(1)
+    else:
+        # ── Parent: relay between socket and PTY master ──
+        os.close(pty_slave_fd)
+
+        # Set PTY master to raw mode
+        set_pty_raw(pty_master)
+        set_window_size(pty_master, rows=48, cols=200)
+
+        # Non-blocking mode for PTY master
+        flags = fcntl.fcntl(pty_master, fcntl.F_GETFL)
+        fcntl.fcntl(pty_master, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+
+        # Non-blocking socket
+        sock.setblocking(False)
+
+        print(f"[relay] PI child PID: {pid}")
+
+        pty_buf = bytearray()
+        sock_buf = bytearray()
+        child_alive = True
+
+        try:
+            while True:
+                # Build fd set for select
+                read_fds = [pty_master, sock]
+
+                try:
+                    readable, _, _ = select.select(read_fds, [], [], 0.5)
+                except (select.error, OSError) as e:
+                    if getattr(e, 'errno', None) == errno.EINTR:
+                        continue
                     break
-                sock.sendall(data)
-        except (BrokenPipeError, OSError):
-            pass
+
+                # ── PTY master → socket (PI stdout → TCP client) ──
+                if pty_master in readable:
+                    try:
+                        data = os.read(pty_master, 4096)
+                        if data:
+                            # Strip terminal control sequences that confuse JSONL parser
+                            # ANSI CSI sequences: ESC [ ... letter
+                            cleaned = strip_ansi(data)
+                            if cleaned:
+                                try:
+                                    sock.sendall(cleaned)
+                                except (BrokenPipeError, OSError):
+                                    break
+                            # Keep raw for debug: also write to stderr
+                            # sys.stderr.buffer.write(data)
+                        else:
+                            print("[relay] PTY master EOF — PI exited")
+                            child_alive = False
+                            break
+                    except OSError as e:
+                        if e.errno in (errno.EIO, errno.EBADF):
+                            print("[relay] PTY closed (PI exited)")
+                            child_alive = False
+                            break
+                        elif e.errno != errno.EAGAIN:
+                            raise
+
+                # ── socket → PTY master (TCP client → PI stdin) ──
+                if sock in readable:
+                    try:
+                        data = sock.recv(4096)
+                        if data:
+                            try:
+                                os.write(pty_master, data)
+                            except OSError as e:
+                                if e.errno == errno.EIO:
+                                    print("[relay] PTY write failed — PI may have exited")
+                                    child_alive = False
+                                    break
+                                raise
+                        else:
+                            print("[relay] TCP client disconnected")
+                            break
+                    except (ConnectionResetError, BrokenPipeError):
+                        print("[relay] TCP connection reset")
+                        break
+
+        except Exception as e:
+            print(f"[relay] Error: {e}")
         finally:
-            done.set()
+            # Kill PI child if still alive
+            if child_alive:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                    os.waitpid(pid, 0)
+                except Exception:
+                    pass
 
-    t1 = threading.Thread(target=tcp_to_pi, daemon=True)
-    t2 = threading.Thread(target=pi_to_tcp, daemon=True)
-    t1.start()
-    t2.start()
+            # Reap child if PI exited on its own
+            if not child_alive:
+                try:
+                    os.waitpid(pid, 0)
+                except ChildProcessError:
+                    pass
 
-    # Wait for either direction to finish
-    t1.join()
-    t2.join()
+
+def strip_ansi(data: bytes) -> bytes:
+    """Strip ANSI escape sequences from byte data.
+    Keeps normal printable bytes and LF.
+    Removes: ESC[...X, ESC]...ST, etc.
+    """
+    out = bytearray()
+    i = 0
+    while i < len(data):
+        b = data[i]
+        if b == 0x1b:  # ESC
+            # CSI sequence: ESC [ ... letter
+            if i + 1 < len(data) and data[i + 1] == ord('['):
+                # Skip ESC [ and all params until a letter
+                i += 2
+                while i < len(data):
+                    if data[i] < 0x20 or (0x40 <= data[i] <= 0x7e):
+                        i += 1  # skip the final letter
+                        break
+                    i += 1
+                continue
+            # OSC sequence: ESC ] ... ST  (ST = ESC \ or BEL)
+            elif i + 1 < len(data) and data[i + 1] == ord(']'):
+                i += 2
+                while i < len(data):
+                    if data[i] == 0x07:  # BEL
+                        i += 1
+                        break
+                    if data[i] == 0x1b and i + 1 < len(data) and data[i + 1] == ord('\\'):
+                        i += 2
+                        break
+                    i += 1
+                continue
+            # Other ESC sequences — skip 2 bytes
+            i += 2
+            continue
+        elif b == 0x08:  # Backspace — skip and also remove previous byte from out
+            if out:
+                out.pop()
+            i += 1
+            continue
+        elif b == 0x0d:  # CR — skip (we use LF only)
+            i += 1
+            continue
+        else:
+            out.append(b)
+            i += 1
+    return bytes(out)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="PI RPC TCP Relay")
+    parser = argparse.ArgumentParser(description="PI RPC Pseudo-Terminal Relay")
     parser.add_argument("--port", type=int, default=9900,
                         help="TCP listen port (default: 9900)")
-    parser.add_argument("--pi-cmd", default="pi --mode rpc --no-session",
-                        help="Command to start PI RPC (default: 'pi --mode rpc --no-session')")
+    parser.add_argument("--pi-cmd", default=DEFAULT_CMD,
+                        help=f"Command to start PI RPC (default: '{DEFAULT_CMD}')")
     parser.add_argument("--bind", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
+    parser.add_argument("--debug", action="store_true",
+                        help="Print all data flowing through relay to stderr")
     args = parser.parse_args()
 
     pi_cmd = args.pi_cmd.split()
-    print(f"[relay] Starting PI: {' '.join(pi_cmd)}")
-    print(f"[relay] Listening on {args.bind}:{args.port}")
+    print(f"[relay] PI command: {' '.join(pi_cmd)}")
+    print(f"[relay] Listening on {args.bind}:{args.port} (PTY mode)")
+    print(f"[relay] Connect TCP client → PTY → PI JSONL RPC")
 
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((args.bind, args.port))
     server.listen(1)
+    server.settimeout(1.0)
 
-    def handle_sigint(sig, frame):
-        print("\n[relay] Shutting down")
+    running = True
+
+    def handle_signal(sig, frame):
+        nonlocal running
+        print(f"\n[relay] Signal {sig}, shutting down")
+        running = False
         server.close()
-        sys.exit(0)
 
-    signal.signal(signal.SIGINT, handle_sigint)
-    signal.signal(signal.SIGTERM, handle_sigint)
+    signal.signal(signal.SIGINT, handle_signal)
+    signal.signal(signal.SIGTERM, handle_signal)
 
-    while True:
+    while running:
         try:
             conn, addr = server.accept()
+        except socket.timeout:
+            continue
         except OSError:
             break
+
         print(f"[relay] Connection from {addr[0]}:{addr[1]}")
 
-        proc = subprocess.Popen(
-            pi_cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            bufsize=0,
-        )
+        # Create PTY pair
+        master_fd, slave_fd = pty.openpty()
 
         try:
-            relay(conn, proc)
+            relay_with_pty(master_fd, slave_fd, conn, pi_cmd)
         except Exception as e:
             print(f"[relay] Error: {e}")
+            import traceback
+            traceback.print_exc()
         finally:
             conn.close()
-            proc.terminate()
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+                os.close(master_fd)
+            except OSError:
+                pass
             print("[relay] Connection closed")
+
+    print("[relay] Server stopped")
 
 
 if __name__ == "__main__":
