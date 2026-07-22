@@ -1,8 +1,8 @@
-// STT Single (streaming) — PortMaster app for Anbernic RG35XX Pro.
+// PI Link — on-device Russian streaming speech-to-text for Anbernic RG35XX Pro.
 //
-// One app = one model. The model is selected by a CLI argument ("int8" or "full")
-// and is loaded at startup (the sherpa-onnx-online-websocket-server is spawned in
-// App::new). The whole screen is one text field.
+// One app = one model (sherpa-onnx streaming Zipformer, int8 quantized). The
+// sherpa-onnx-online-websocket-server is spawned in App::new and the whole
+// screen is one text field.
 //
 // Controls:
 //   A / Enter / Space = start/stop streaming
@@ -31,41 +31,15 @@ const ARECORD_DEV: &str = "plughw:1,0";
 const CHUNK_SAMPLES: usize = 8000;
 const SERVER_PORT: u16 = 6001;
 const TEXT_FONT: f32 = 30.0;
+const APP_TITLE: &str = "PI Link";
+const APP_SUBTITLE: &str = "streaming RU · int8";
+// sherpa-onnx streaming Zipformer (Russian, int8 quantized).
+const MODEL_DIR: &str = "sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16";
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ModelKind { Int8, Full }
-
-impl ModelKind {
-    fn from_arg(s: &str) -> Self {
-        match s.to_ascii_lowercase().as_str() {
-            "full" | "fp32" => Self::Full,
-            _ => Self::Int8,
-        }
-    }
-    fn dir(self) -> &'static str {
-        match self {
-            Self::Int8 => "sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16",
-            Self::Full => "sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16",
-        }
-    }
-    fn label(self) -> &'static str { match self { Self::Int8 => "INT8", Self::Full => "FULL" } }
-    fn subtitle(self) -> &'static str { match self { Self::Int8 => "25 MB · quantized", Self::Full => "87 MB · fp32" } }
-    fn title(self) -> &'static str { match self { Self::Int8 => "STT INT8", Self::Full => "STT FULL" } }
-    fn encoder(self) -> String {
-        match self {
-            Self::Int8 => format!("{}/{}/encoder.int8.onnx", SHERPA_ROOT, self.dir()),
-            Self::Full => format!("{}/{}/encoder.onnx", SHERPA_ROOT, self.dir()),
-        }
-    }
-    fn decoder(self) -> String { format!("{}/{}/decoder.onnx", SHERPA_ROOT, self.dir()) }
-    fn joiner(self) -> String {
-        match self {
-            Self::Int8 => format!("{}/{}/joiner.int8.onnx", SHERPA_ROOT, self.dir()),
-            Self::Full => format!("{}/{}/joiner.onnx", SHERPA_ROOT, self.dir()),
-        }
-    }
-    fn tokens(self) -> String { format!("{}/{}/tokens.txt", SHERPA_ROOT, self.dir()) }
-}
+fn model_encoder() -> String { format!("{}/{}/encoder.int8.onnx", SHERPA_ROOT, MODEL_DIR) }
+fn model_decoder() -> String { format!("{}/{}/decoder.onnx", SHERPA_ROOT, MODEL_DIR) }
+fn model_joiner() -> String { format!("{}/{}/joiner.int8.onnx", SHERPA_ROOT, MODEL_DIR) }
+fn model_tokens() -> String { format!("{}/{}/tokens.txt", SHERPA_ROOT, MODEL_DIR) }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Phase {
@@ -93,7 +67,6 @@ impl StreamState {
 }
 
 struct App {
-    model: ModelKind,
     phase: Phase,
     state: Arc<Mutex<StreamState>>,
     stop_flag: Arc<std::sync::atomic::AtomicBool>,
@@ -108,9 +81,9 @@ struct App {
 }
 
 impl App {
-    fn new(model: ModelKind) -> Self {
+    fn new() -> Self {
         let mut s = Self {
-            model, phase: Phase::Loading,
+            phase: Phase::Loading,
             state: Arc::new(Mutex::new(StreamState::new())),
             stop_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             sender_thread: None, recv_thread: None, arecord_child: None, server: None,
@@ -122,16 +95,15 @@ impl App {
     }
 
     fn spawn_server(&mut self) {
-        let model = self.model;
-        let log_path = "/tmp/stt_ws_server.log";
+        let log_path = "/tmp/pilink_ws_server.log";
         let child = Command::new(BIN_WS)
             .args([
                 format!("--port={}", SERVER_PORT),
                 "--num-work-threads=2".into(),
-                format!("--tokens={}", model.tokens()),
-                format!("--encoder={}", model.encoder()),
-                format!("--decoder={}", model.decoder()),
-                format!("--joiner={}", model.joiner()),
+                format!("--tokens={}", model_tokens()),
+                format!("--encoder={}", model_encoder()),
+                format!("--decoder={}", model_decoder()),
+                format!("--joiner={}", model_joiner()),
                 "--max-batch-size=2".into(),
                 "--loop-interval-ms=10".into(),
                 format!("--log-file={}", log_path),
@@ -414,7 +386,7 @@ impl eframe::App for App {
             }
             if do_clear { self.clear_text(); }
             if quit {
-                eprintln!("[STT] quit requested (Esc/Q pressed)");
+                eprintln!("[PI Link] quit requested (Esc/Q pressed)");
                 if self.phase == Phase::Listening { self.stop_listening(); }
                 self.kill_server();
                 std::process::exit(0);
@@ -431,7 +403,6 @@ impl eframe::App for App {
         let muted = egui::Color32::from_rgb(148, 163, 184);
         ctx.set_visuals(egui::Visuals::dark());
 
-        let model = self.model;
         let phase = self.phase.clone();
         let st = self.state.lock().unwrap();
         let final_text = st.final_segments.clone();
@@ -463,8 +434,8 @@ impl eframe::App for App {
                 // Header row: title + subtitle on the left, big status pill on the right.
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    ui.label(egui::RichText::new(model.label()).color(egui::Color32::WHITE).size(22.0).strong());
-                    ui.label(egui::RichText::new(model.subtitle()).color(muted).size(13.0));
+                    ui.label(egui::RichText::new(APP_TITLE).color(egui::Color32::WHITE).size(22.0).strong());
+                    ui.label(egui::RichText::new(APP_SUBTITLE).color(muted).size(13.0));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (pill_text, pill_col) = match &phase {
                             Phase::Loading => ("LOADING…", accent_load),
@@ -571,13 +542,10 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
-    eprintln!("[STT] start args={:?}", std::env::args().collect::<Vec<_>>());
-    let arg = std::env::args().nth(1).unwrap_or_else(|| "int8".into());
-    let model = ModelKind::from_arg(&arg);
-    eprintln!("[STT] model={:?} title={}", model, model.title());
+    eprintln!("[PI Link] start args={:?}", std::env::args().collect::<Vec<_>>());
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([SCREEN_W, SCREEN_H]).with_resizable(false).with_fullscreen(false),
         ..Default::default()
     };
-    eframe::run_native(model.title(), opts, Box::new(move |_cc| Ok(Box::new(App::new(model)))))
+    eframe::run_native(APP_TITLE, opts, Box::new(move |_cc| Ok(Box::new(App::new()))))
 }

@@ -1,10 +1,10 @@
 [package]
-name = "stt-comparator"
+name = "pi-link"
 version = "0.1.0"
 edition = "2021"
 
 [[bin]]
-name = "stt-comparator"
+name = "pi-link"
 path = "src/main.rs"
 
 [dependencies]

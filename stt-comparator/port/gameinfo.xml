@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <gameList>
   <game>
-    <path>./STT Comparator.sh</path>
-    <name>STT Comparator</name>
-    <desc>On-device Russian speech-to-text comparator using sherpa-onnx Zipformer models (int8 2025-04-20 vs small 2024-09-18). Records from USB mic and shows recognized text + timing side by side for visual quality/speed comparison.</desc>
-    <releasedate>20260717T000000</releasedate>
+    <path>./PI-Link.sh</path>
+    <name>PI Link</name>
+    <desc>On-device Russian streaming speech-to-text using the sherpa-onnx Zipformer int8 quantized model. Records from the USB mic and shows recognized text in real time as you speak.</desc>
+    <releasedate>20260722T000000</releasedate>
     <developer>PIAssistent</developer>
     <publisher>PIAssistent</publisher>
     <genre>Utility</genre>
-    <image>./sttcomparator/cover.png</image>
+    <image>./pilink/cover.png</image>
   </game>
 </gameList>

@@ -1,12 +1,11 @@
 ## Notes
 
-On-device Russian speech-to-text comparator for the Anbernic RG35XX Pro (ROCKNIX).
+**PI Link** — on-device Russian streaming speech-to-text for the Anbernic RG35XX Pro (ROCKNIX).
 
 Uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) Zipformer transducer models running fully on-device (no cloud):
-- **int8** — `sherpa-onnx-zipformer-ru-int8-2025-04-20` (encoder 67.6 MB)
-- **small** — `sherpa-onnx-small-zipformer-ru-2024-09-18` int8 (encoder 23.9 MB)
+- **int8** (streaming) — `sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16` (~25 MB encoder)
 
-Two stacked panels each record 5 seconds from the USB microphone and run offline recognition, showing the recognized text in a scrollable field along with inference time and RTF — so you can visually compare quality and speed of the two models by saying the same phrase into each.
+Text is recognized in real time as you speak (streaming). The previous recognized text is NOT erased when starting a new recording — new text is appended. Clear explicitly with Y / Backspace.
 
 Thanks to the [k2-fsa / sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) team for the ONNX speech recognition runtime and pretrained Russian Zipformer models.
 
@@ -14,23 +13,21 @@ Thanks to the [k2-fsa / sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) team
 
 - ROCKNIX on Anbernic RG35XX Pro (Allwinner H700, aarch64).
 - sherpa-onnx static build installed at `/storage/sherpa-onnx/sherpa-onnx-v1.10.45-linux-aarch64-static/`.
-- Russian models unpacked at `/storage/sherpa-onnx/sherpa-onnx-zipformer-ru-int8-2025-04-20/` and `/storage/sherpa-onnx/sherpa-onnx-small-zipformer-ru-2024-09-18/`.
-- silero VAD at `/storage/sherpa-onnx/silero_vad.onnx` (not used by this app yet, but part of the standard install).
+- Russian streaming int8 model unpacked at `/storage/sherpa-onnx/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16/`.
 - A USB microphone connected (appears as ALSA `plughw:1,0`). The built-in H616 codec has playback only.
 
 ## Controls
 
 | Button | Action |
-|----|
-| A | Record 5 s on focused panel + recognize |
-| D-Pad Up/Down / L1 / R1 | Cycle focus between panels |
-| Y | Clear focused panel |
-| X | Clear all |
-| B | Exit |
-| Start | Exit |
+|----|--------|
+| A / Enter | Start / stop streaming |
+| D-Pad Up/Down / L2 / R2 | Scroll text |
+| Y / Backspace | Clear text |
+| X | Clear text (alias) |
+| B / Start | Exit |
 
 ## How it works
 
-The app spawns `arecord -D plughw:1,0 -r 16000 -f S16_LE -c 1 -d 5 /tmp/stt_<panel>.wav` and then `sherpa-onnx-offline --tokens … --encoder … --decoder … --joiner … /tmp/stt_<panel>.wav`, parses the JSON `{ "text": … }` line and the `Elapsed seconds:` / `Real time factor (RTF):` lines from stderr. Each panel runs in its own background thread so the UI stays responsive.
+The app spawns a local `sherpa-onnx-online-websocket-server` with the int8 streaming model, then streams raw PCM (16 kHz, mono, int16) from `arecord -D plughw:1,0` to the server over a WebSocket. The server returns partial (yellow) and final (white) text segments in real time.
 
-First recognition after launch takes ~40–45 s (onnxruntime + model load from SD). Subsequent recognitions on the same process are real-time (RTF ≈ 0.2–0.3).
+First launch takes ~40–45 s (onnxruntime + model load from SD). After that, recognition is real time (RTF ≈ 0.2–0.3).

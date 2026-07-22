@@ -1,6 +1,6 @@
 # Anbernic RG35XX Pro (ROCKNIX) — подключение по USB к macOS
 
-Дата: 2026-07-16 (обновлено 2026-07-17: клонирование второй SD на новую 64G карту; 2026-07-17: установка sherpa-onnx STT для русского; 2026-07-17: подтверждено распознавание речи с USB-микрофона)
+Дата: 2026-07-16 (обновлено 2026-07-17: клонирование второй SD на новую 64G карту; 2026-07-17: установка sherpa-onnx STT для русского; 2026-07-17: подтверждено распознавание речи с USB-микрофона; 2026-07-22: ребрендинг STT-порта в «PI Link», оставлена только int8-модель)
 Хост: MacBook Pro (macOS 26.5.2, Build 25F84)
 Устройство: Anbernic RG35XX Pro, Allwinner H700, aarch64
 Прошивка: ROCKNIX 20260628 nightly, branch `next`, build `1a4caf27922c0d097795de22399e041c353cce8d`
@@ -535,12 +535,15 @@ sherpa-onnx-v1.10.45-linux-aarch64-static/bin/sherpa-onnx-offline \
 
 ---
 
-## 9. STT-приложение — PortMaster-порт (streaming, single-model) (обновлено 2026-07-18)
+## 9. STT-приложение «PI Link» — PortMaster-порт (streaming, int8) (обновлено 2026-07-22)
 
 ### 9.1 Что это
-PortMaster-порт на **Rust + egui** (eframe), кросс-компилированный с Mac под aarch64-unknown-linux-gnu. Архитектура изменена: **два отдельных приложения** (`STT INT8` / `STT FULL`) — один бинарь, модель выбирается аргументом CLI (`int8` / `full`). UI 640×480 — **одно полноэкранное текстовое поле**, модель грузится при старте приложения (спавн `sherpa-onnx-online-websocket-server` в `App::new`). Статус — увеличенная pill-плашка справа сверху (LOADING… / READY / ● LISTENING / DONE / ERROR). Кнопка-микрофон убрана. Управление: A=Start/Stop, Y=Clear, L2/R2=Scroll, B=Exit.
+PortMaster-порт на **Rust + egui** (eframe), кросс-компилированный с Mac под aarch64-unknown-linux-gnu. **Одно приложение — PI Link** — использует только int8 streaming-модель (sherpa-onnx Zipformer small ru vosk int8). UI 640×480 — **одно полноэкранное текстовое поле**, модель грузится при старте приложения (спавн `sherpa-onnx-online-websocket-server` в `App::new`). Статус — увеличенная pill-плашка справа сверху (LOADING… / READY / ● LISTENING / DONE / ERROR). Кнопка-микрофон убрана. Управление: A=Start/Stop, Y=Clear, L2/R2=Scroll, B=Exit.
 
-**История:** предыдущая версия (2026-07-17) — «STT Comparator» с двумя панелями и кнопкой-микрофоном, переключение моделей сменой фокуса. Устарела — заменена на single-model для независимой проверки каждой модели.
+**История:**
+- (2026-07-17) «STT Comparator» — две панели, кнопка-микрофон, переключение моделей сменой фокуса. Устарела.
+- (2026-07-18) Single-model, два приложения `STT INT8` / `STT FULL` (модель — аргумент CLI).
+- (2026-07-22) **Ребрендинг в «PI Link»**: оставлена только int8-модель, full-вариант убран. Cargo-пакет/бинарь `stt-comparator` → `pi-link`, директория порта `sttcomparator/` → `pilink/`, gptk `sttcomparator.gptk` → `pilink.gptk`, launch-скрипт `PI-Link.sh`, заголовок окна/UI «PI Link». Старые `STT Comparator.sh` / `STT INT8.sh` / `STT FULL.sh` удалены.
 
 ### 9.1.1 Сохранение текста при новой записи
 Старт новой записи (A) **НЕ стирает** предыдущий распознанный текст (`final_segments` сохраняется в `start_listening`). Новый текст дописывается через пробел. Очистка — только по Y/Backspace (`clear_text`).
@@ -555,50 +558,51 @@ PortMaster-порт на **Rust + egui** (eframe), кросс-компилиро
   ```bash
   cd ~/Projects/PIAssistent/stt-comparator
   cargo zigbuild --release --target aarch64-unknown-linux-gnu
-  # бинарник: target/aarch64-unknown-linux-gnu/release/stt-comparator  (7.9 MB, ELF aarch64, glibc 2.0.0)
+  # бинарник: target/aarch64-unknown-linux-gnu/release/pi-link  (8.3 MB, ELF aarch64, glibc 2.0.0)
   ```
 - Динамические зависимости только `libc/libm/libpthread/libdl` — всё есть в ROCKNIX. egui/winit тянет libwayland-client/libxkbcommon/libX11/libEGL/libGLESv2/libgbm — **все присутствуют** в `/usr/lib` устройства.
 
 ### 9.3 Дисплей-сервер на устройстве — **Sway (Wayland)**, не X11
 - ROCKNIX поднимает `sway` (Wayland compositor) + `essway.service` (EmulationStation under Sway).
 - Окружение ES-сессии: `WAYLAND_DISPLAY=wayland-1`, `DISPLAY=:0.0`, `XDG_RUNTIME_DIR=/var/run/0-runtime-dir`, `SDL_VIDEODRIVER=wayland`. **Это окружение наследуется портами при запуске из ES.**
-- eframe/winit успешно коннектится к `wayland-1` и создаёт окно (проверено: окно `floating_con name="STT Comparator"` 640×480, app_id=null).
-- **Грабль #1 — app_id=null:** winit не задаёт app_id, поэтому `swaymsg "[app_id=\"…\"] focus"` не работает. Фокусировать нужно по title: `[title="STT Comparator"]`.
-- **Грабль #2 — ES удерживает фокус:** при запуске приложения из SSH (ES уже запущена) Sway НЕ автофокусит новое окно, ES остаётся `focused=True`. gptokeyb инжектирует клавиши, но они не доходят до нашего окна. Решение — в launch-скрипте явный `swaymsg '[title="STT Comparator"] focus,fullscreen enable'` после старта. При запуске из ES-меню портов фокус, скорее всего, перейдёт сам, но swaymsg-блок в скрипте — как страховка.
+- eframe/winit успешно коннектится к `wayland-1` и создаёт окно (проверено: окно `floating_con name="PI Link"` 640×480, app_id=null).
+- **Грабль #1 — app_id=null:** winit не задаёт app_id, поэтому `swaymsg "[app_id=\"…\"] focus"` не работает. Фокусировать нужно по title: `[title="PI Link"]`.
+- **Грабль #2 — ES удерживает фокус:** при запуске приложения из SSH (ES уже запущена) Sway НЕ автофокусит новое окно, ES остаётся `focused=True`. gptokeyb инжектирует клавиши, но они не доходят до нашего окна. Решение — в launch-скрипте явный `swaymsg '[title="PI Link"] focus,fullscreen enable'` после старта. При запуске из ES-меню портов фокус, скорее всего, перейдёт сам, но swaymsg-блок в скрипте — как страховка.
 - Скриншот: `grim /tmp/x.png` (Wayland). Чёрный 972-байтный PNG = окно не в фокусе/не отрендерено; ~50 КБ = реальный UI. Для анализа цвета без PIL: Python `zlib.decompress` IDAT + scanlines.
 
 ### 9.4 Управление (геймпад → gptokeyb → клавиши)
-gptokeyb читает геймпад через evdev и инжектит клавиши через uinput; sway видит uinput-устройство; winit получает key events. Файл маппинга `sttcomparator.gptk`:
+gptokeyb читает геймпад через evdev и инжектирует клавиши через uinput; sway видит uinput-устройство; winit получает key events. Файл маппинга `pilink.gptk`:
 ```
-a = enter          # trigger record+recognize on focused panel
+a = enter          # start/stop streaming
 b = esc            # exit
-x = x              # clear all
-y = backspace      # clear focused panel
-up/down = up/down  # cycle focus
-l1 = tab           # cycle focus (alt)
-start = enter
+x = x              # clear text (alias)
+y = backspace      # clear text
+up/down = up/down  # scroll text field
+l2 = pageup        # scroll up
+r2 = pagedown      # scroll down
+start = esc        # exit
 ```
 Приложение слушает: `Enter/Space` → trigger, `ArrowUp/Down/Tab` → focus, `Backspace` → clear, `X` → clear all, `Esc` → exit.
 
 ### 9.5 Структура порта на устройстве
 ```
 /storage/roms/ports/
-  STT Comparator.sh          ← launch-скрипт (ES сканирует .sh в КОРНЕ ports)
+  PI-Link.sh          ← launch-скрипт (ES сканирует .sh в КОРНЕ ports)
   gamelist.xml               ← metadata для ES (имя/описание/cover)
-  sttcomparator/
-    stt-comparator.aarch64   ← 7.9 MB бинарник
-    sttcomparator.gptk       ← маппинг геймпада
+  pilink/
+    pi-link.aarch64   ← 8.3 MB бинарник
+    pilink.gptk       ← маппинг геймпада
     port.json                ← PortMaster-метаданные
     gameinfo.xml             ← ES-метаданные (альтернативно gamelist)
     README.md                ← описание порта
     cover.png                ← 640×480 обложка для ES (из screenshot)
     screenshot.png           ← скриншот для PortMaster-каталога
 ```
-**Грабль #3 — ES сканирует только .sh в корне `/storage/roms/ports/`, не в подкаталогах.** Поэтому launch-скрипт лежит в корне, а бинарник — в `sttcomparator/`. Путь `/$directory/ports/sttcomparator` ($directory=roms) работает, т.к. `/roms` → `/storage/roms` (symlink).
+**Грабль #3 — ES сканирует только .sh в корне `/storage/roms/ports/`, не в подкаталогах.** Поэтому launch-скрипт лежит в корне, а бинарник — в `pilink/`. Путь `/$directory/ports/pilink` ($directory=roms) работает, т.к. `/roms` → `/storage/roms` (symlink).
 
 ### 9.6 Запуск
-Из EmulationStation: **Ports** → **STT Comparator** → A. После старта — swaymsg фокусит/фуллскринит окно. Первый запуск: ~45 с загрузка модели (onnxruntime + encoder с SD), затем 5 с запись, ~2 с распознавание. На B/Esc — выход, возврат в ES.
-Прямой запуск по SSH (для теста): `/storage/roms/ports/STT\ Comparator.sh`.
+Из EmulationStation: **Ports** → **PI Link** → A. После старта — swaymsg фокусит/фуллскринит окно. Первый запуск: ~45 с загрузка модели (onnxruntime + encoder с SD), затем streaming-распознавание в реальном времени (текст появляется по мере речи). На B/Esc — выход, возврат в ES.
+Прямой запуск по SSH (для теста): `/storage/roms/ports/PI-Link.sh`.
 
 ### 9.7 Переменные окружения из control.txt (для справки)
 - `GPTOKEYB=" /roms/ports/PortMaster/gptokeyb -1"` (пробел в начале — норма для control.txt)

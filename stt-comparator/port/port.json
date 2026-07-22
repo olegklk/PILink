@@ -1,14 +1,14 @@
 {
     "version": 2,
-    "name": "sttcomparator.zip",
+    "name": "pilink.zip",
     "items": [
-        "STT Comparator.sh",
-        "sttcomparator"
+        "PI-Link.sh",
+        "pilink"
     ],
     "items_opt": null,
     "attr": {
-        "title": "STT Comparator",
-        "desc": "On-device Russian speech-to-text comparator using sherpa-onnx Zipformer models (int8 vs small). Records from USB mic and shows recognized text + timing side by side.",
+        "title": "PI Link",
+        "desc": "On-device Russian streaming speech-to-text using the sherpa-onnx Zipformer int8 quantized model. Records from the USB mic and shows recognized text in real time as you speak.",
         "inst": "Ready to run. Requires sherpa-onnx models installed in /storage/sherpa-onnx and a USB microphone.",
         "genres": [
             "utility"
