@@ -1,0 +1,17 @@
+{
+  "nextId": 12,
+  "tasks": [
+    {
+      "id": "11",
+      "subject": "Write 6 standalone task documents",
+      "description": "Create TASKS/01-06.md — fully standalone documents for each remaining piece of work",
+      "status": "pending",
+      "activeForm": "Writing task documents",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784715635641,
+      "updatedAt": 1784715635641
+    }
+  ]
+}

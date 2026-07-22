@@ -85,5 +85,5 @@ src/                    2057 строк
 | 2 | Тест NewSession (голосовой ввод) | `02-new-session-test.md` | PENDING |
 | 3 | Тест ModelSelector | `03-model-selector-test.md` | PENDING |
 | 4 | Persist draft (черновики в файл) | `04-persist-draft.md` | PENDING |
-| 5 | Реальный PI RPC клиент | `05-real-rpc-client.md` | PENDING |
+| 5 | Реальный PI RPC клиент | `05-real-rpc-client.md` | **IN PROGRESS** — PiRpcClient + relay реализованы |
 | 6 | AnswerSelector (ответы PI) | `06-answer-selector.md` | PENDING |

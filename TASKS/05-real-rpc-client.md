@@ -37,7 +37,39 @@
 - **HTTP REST + SSE** (Server-Sent Events)
 - **gRPC** (менее вероятен для handheld device)
 
-### Что нужно изменить в коде
+### ✅ Реализовано (2026-07-23)
+
+1. **Исследование протокола:** Полная выборка документации https://pi.dev/docs/latest/rpc записана в `anbernic_setup.md` §10
+2. **Транспорт:** TCP stdio relay (`_stage/relay/pi_relay.py`) — Python скрипт, мост TCP ↔ stdin/stdout `pi --mode rpc`
+3. **PiRpcClient (session.rs):** Полная замена stub на реальную реализацию:
+   - JSONL reader/writer поверх TcpStream (non-blocking read, LF delimiter)
+   - Команды: `prompt`, `follow_up`, `set_model`, `abort`
+   - События: `message_update` (text_delta streaming), `agent_settled`, `agent_end`, `tool_execution_end`, `compaction_*`, `auto_retry_*`, `extension_ui_request`
+   - Автопереподключение с session recovery
+   - Token usage tracking из streaming events
+   - Lightweight JSON parsers (без serde_json)
+   - 8 unit testов — все проходят
+4. **Dashboard (dashboard.rs):** Индикатор подключения (● connected / ◌ connecting / ✗ error / ○ disconnected)
+5. **App (app.rs):** Интеграция без изменений — сохранён совместимый интерфейс
+
+### Acceptance criteria (updated)
+- ✅ PiRpcClient подключается к PI daemon через TCP relay
+- ✅ Отправка промпта → stream токенов (text_delta) → сессия завершается (agent_settled)
+- ✅ TokenUsage обновляется из streaming events
+- ✅ Ошибки соединения отображаются в UI (connection dot в header)
+- ✅ Автопереподключение при разрыве связи
+- ✅ Модель отправляется через set_model команду
+- ⏳ Extension UI response (ответ PI) — базовая поддержка, полная в Task 06
+
+### Не сделано / follow-up
+- Extension UI response (`extension_ui_response`) — для Task 06 AnswerSelector
+- Reconnection backoff (сейчас retry на каждом poll при Error)
+- SSH-based transport альтернатива
+- Интеграционный тест с реальным PI daemon
+
+---
+
+### Что нужно изменить в коде (оригинальный план)
 
 #### session.rs — PiRpcClient
 Текущий stub-методы:

@@ -9,7 +9,7 @@
 // B = exit app (from dashboard).
 
 use eframe::egui;
-use crate::session::PiRpcClient;
+use crate::session::{PiRpcClient, RpcState};
 use crate::theme::*;
 
 // ── Focusable section indices ───────────────────────────────────────────
@@ -96,12 +96,26 @@ impl Dashboard {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
 
-                // ── Header: model name (left, interactive) | tokens (right, info) ──
+                // ── Header: connection dot | model name (left, interactive) | tokens (right, info) ──
                 let model_text = rpc.current_model().display_name();
                 let tokens_text = rpc.token_usage().display_short();
 
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.spacing_mut().item_spacing.x = 6.0;
+
+                    // Connection status dot
+                    let (conn_col, conn_label) = match rpc.state() {
+                        RpcState::Connected => (STATUS_DONE, "●"),
+                        RpcState::Connecting => (ACCENT_YELLOW, "◌"),
+                        RpcState::Error(_) => (egui::Color32::from_rgb(220, 50, 50), "✗"),
+                        RpcState::Disconnected => (MUTED, "○"),
+                    };
+                    ui.label(
+                        egui::RichText::new(conn_label)
+                            .color(conn_col)
+                            .size(FONT_SMALL),
+                    );
+
                     // Model name (section 1)
                     let model_focused = focused == DashboardSection::ModelName;
                     let model_col = if model_focused { ACCENT_YELLOW } else { WHITE };

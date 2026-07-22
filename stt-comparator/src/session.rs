@@ -1,10 +1,15 @@
-// PI Link — session types and PI RPC thin client.
+// PI Link — session types and PI RPC client.
 //
-// Defines the data model for sessions, messages, models, and a stub
-// PI RPC client. The RPC layer will be connected to the real PI daemon
-// protocol once the wire format is confirmed.
+// Data model for sessions, messages, models, token usage.
+// PiRpcClient communicates with PI daemon via `pi --mode rpc` using
+// JSONL protocol over TCP (through pi_relay.py bridge on Mac side).
+//
+// Protocol reference: https://pi.dev/docs/latest/rpc
 
 use std::fmt;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
 
 // ── Models ──────────────────────────────────────────────────────────────
 
@@ -34,9 +39,9 @@ impl fmt::Display for Model {
 
 #[derive(Clone, Debug, Default)]
 pub struct TokenUsage {
-    pub used: u64,       // tokens used this session
-    pub limit: u64,      // model context limit
-    pub cost_usd: f64,   // approximate cost in USD
+    pub used: u64,
+    pub limit: u64,
+    pub cost_usd: f64,
 }
 
 impl TokenUsage {
@@ -93,7 +98,7 @@ pub struct Session {
     pub title: String,
     pub status: SessionStatus,
     pub messages: Vec<Message>,
-    pub scroll_position: usize,  // page offset for session viewer
+    pub scroll_position: usize,
 }
 
 impl Session {
@@ -104,7 +109,7 @@ impl Session {
             status: SessionStatus::Working,
             messages: vec![Message {
                 role: MessageRole::System,
-                content: "Starting session…".into(),
+                content: "Connecting to PI daemon…".into(),
             }],
             scroll_position: 0,
         }
@@ -112,10 +117,6 @@ impl Session {
 }
 
 // ── PI RPC Client ───────────────────────────────────────────────────────
-//
-// Stub implementation. The real protocol will communicate with the PI
-// daemon (possibly via WebSocket or Unix socket). For now we simulate
-// session lifecycle so the UI can be developed independently.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RpcState {
@@ -125,18 +126,88 @@ pub enum RpcState {
     Error(String),
 }
 
+/// Configuration for PI RPC connection.
+pub struct RpcConfig {
+    pub host: String,
+    pub port: u16,
+    /// PI launch command for relay (informational, used in logs).
+    pub pi_cmd: String,
+}
+
+impl Default for RpcConfig {
+    fn default() -> Self {
+        Self {
+            host: std::env::var("PI_RPC_HOST").unwrap_or_else(|_| "192.168.1.2".to_string()),
+            port: std::env::var("PI_RPC_PORT")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(9900),
+            pi_cmd: "pi --mode rpc --no-session".to_string(),
+        }
+    }
+}
+
+/// Real PI RPC client communicating over TCP → pi_relay.py → `pi --mode rpc`.
+///
+/// Protocol: JSONL over TCP. Each line (LF-terminated) is a JSON object.
+/// - We send commands on write half.
+/// - We read events/responses on read half.
 pub struct PiRpcClient {
     state: RpcState,
     current_model: Model,
     available_models: Vec<Model>,
     token_usage: TokenUsage,
     current_session: Option<Session>,
+
+    // TCP connection
+    stream: Option<TcpStream>,
+    read_buf: Vec<u8>,
+
+    // Session tracking
     session_counter: u32,
+    config: RpcConfig,
+
+    // Streaming assembly: accumulate text deltas into current assistant response
+    streaming_text: String,
+    streaming_active: bool,
+    // Track the current assistant message index for in-place updates
+    assistant_msg_idx: Option<usize>,
+
+    // Request correlation
+    next_req_id: u32,
 }
 
 impl PiRpcClient {
+    /// Create a new client (disconnected). Connect on first poll().
     pub fn new() -> Self {
-        let models = vec![
+        let config = RpcConfig::default();
+        let models = Self::default_models();
+        Self {
+            state: RpcState::Disconnected,
+            current_model: Model::new("anthropic", "claude-sonnet-4"),
+            available_models: models,
+            token_usage: TokenUsage::default(),
+            current_session: None,
+            stream: None,
+            read_buf: Vec::with_capacity(8192),
+            session_counter: 0,
+            config,
+            streaming_text: String::new(),
+            streaming_active: false,
+            assistant_msg_idx: None,
+            next_req_id: 1,
+        }
+    }
+
+    /// Create with custom config (for testing or different host/port).
+    pub fn with_config(config: RpcConfig) -> Self {
+        let mut client = Self::new();
+        client.config = config;
+        client
+    }
+
+    fn default_models() -> Vec<Model> {
+        vec![
             Model::new("anthropic", "claude-sonnet-4"),
             Model::new("anthropic", "claude-haiku-3.5"),
             Model::new("anthropic", "claude-opus-4"),
@@ -147,33 +218,61 @@ impl PiRpcClient {
             Model::new("google", "gemini-2.5-flash"),
             Model::new("meta", "llama-3.3-70b"),
             Model::new("xai", "grok-2"),
-        ];
-        Self {
-            state: RpcState::Connecting,
-            current_model: Model::new("anthropic", "claude-sonnet-4"),
-            available_models: models,
-            token_usage: TokenUsage::default(),
-            current_session: None,
-            session_counter: 0,
-        }
+        ]
     }
+
+    // ── Public interface (same as before, plus new methods) ──
 
     pub fn state(&self) -> &RpcState { &self.state }
     pub fn current_model(&self) -> &Model { &self.current_model }
-    pub fn set_model(&mut self, model: Model) {
-        self.current_model = model;
-        // Reset token usage on model change
-        self.token_usage = TokenUsage::default();
-    }
-
     pub fn available_models(&self) -> &[Model] { &self.available_models }
     pub fn token_usage(&self) -> &TokenUsage { &self.token_usage }
     pub fn current_session(&self) -> Option<&Session> { self.current_session.as_ref() }
     pub fn has_session(&self) -> bool { self.current_session.is_some() }
 
+    /// Set model — sends `set_model` command to PI daemon.
+    pub fn set_model(&mut self, model: Model) {
+        self.current_model = model.clone();
+        self.token_usage = TokenUsage::default();
+        if self.state == RpcState::Connected {
+            let cmd = format!(
+                r#"{{"id":"req-{}","type":"set_model","provider":"{}","modelId":"{}"}}"#,
+                self.next_req_id(), model.provider, model.model
+            );
+            self.send_raw(&cmd);
+        }
+    }
+
     /// Start a new session with the given prompt.
-    /// In real RPC this would send the prompt to PI and start streaming.
     pub fn start_session(&mut self, prompt: &str) {
+        // Auto-connect if needed
+        if self.state != RpcState::Connected {
+            self.try_connect();
+            if self.state != RpcState::Connected {
+                // Create a session showing the error
+                self.session_counter += 1;
+                let id = format!("sess-{:04}", self.session_counter);
+                self.current_session = Some(Session {
+                    id,
+                    title: prompt.chars().take(60).collect(),
+                    status: SessionStatus::Done,
+                    messages: vec![
+                        Message { role: MessageRole::User, content: prompt.to_string() },
+                        Message {
+                            role: MessageRole::System,
+                            content: format!("Cannot connect to PI daemon: {}",
+                                match &self.state {
+                                    RpcState::Error(e) => e.as_str(),
+                                    _ => "unknown error",
+                                }),
+                        },
+                    ],
+                    scroll_position: 0,
+                });
+                return;
+            }
+        }
+
         self.session_counter += 1;
         let id = format!("sess-{:04}", self.session_counter);
         let title = if prompt.len() > 60 {
@@ -181,60 +280,619 @@ impl PiRpcClient {
         } else {
             prompt.to_string()
         };
+
         self.current_session = Some(Session {
             id,
             title,
             status: SessionStatus::Working,
             messages: vec![
-                Message {
-                    role: MessageRole::User,
-                    content: prompt.to_string(),
-                },
-                Message {
-                    role: MessageRole::Assistant,
-                    content: "[RPC stub] Processing your request…".to_string(),
-                },
+                Message { role: MessageRole::User, content: prompt.to_string() },
+                Message { role: MessageRole::Assistant, content: String::new() },
             ],
             scroll_position: 0,
         });
-        // Simulate token usage
-        self.token_usage.used = 4200;
-        self.token_usage.limit = 200000;
-        self.token_usage.cost_usd = 0.12;
+        self.streaming_text.clear();
+        self.streaming_active = false;
+        self.assistant_msg_idx = Some(1); // index of the assistant message we'll append to
+
+        // Send prompt command
+        let escaped = json_escape(prompt);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"prompt","message":"{}"}}"#,
+            self.next_req_id(), escaped
+        );
+        self.send_raw(&cmd);
     }
 
     /// Send a follow-up message in the current session.
     pub fn send_message(&mut self, content: &str) {
+        if self.current_session.is_none() || self.state != RpcState::Connected {
+            return;
+        }
+
+        // Add user message locally
         if let Some(ref mut session) = self.current_session {
             session.messages.push(Message {
                 role: MessageRole::User,
                 content: content.to_string(),
             });
+            // Add empty assistant placeholder for streaming
             session.messages.push(Message {
                 role: MessageRole::Assistant,
-                content: format!("[RPC stub] Response to: {}", content),
+                content: String::new(),
             });
-            self.token_usage.used += 1500;
-            self.token_usage.cost_usd += 0.05;
+            self.assistant_msg_idx = Some(session.messages.len() - 1);
+            session.status = SessionStatus::Working;
+        }
+
+        self.streaming_text.clear();
+        self.streaming_active = false;
+
+        let escaped = json_escape(content);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"follow_up","message":"{}"}}"#,
+            self.next_req_id(), escaped
+        );
+        self.send_raw(&cmd);
+    }
+
+    /// Abort the current operation.
+    pub fn cancel(&mut self) {
+        if self.state == RpcState::Connected {
+            self.send_raw(r#"{"type":"abort"}"#);
+        }
+        self.finalize_streaming();
+        if let Some(ref mut session) = self.current_session {
+            session.status = SessionStatus::Done;
         }
     }
 
-    /// Poll state transitions (in real RPC this would process events).
+    /// Close current session and abort any running operation.
+    pub fn close_session(&mut self) {
+        self.cancel();
+        self.current_session = None;
+        self.streaming_text.clear();
+        self.streaming_active = false;
+        self.assistant_msg_idx = None;
+    }
+
+    /// Poll — read events from PI daemon, dispatch to session state.
+    /// Call this every frame from the UI loop.
     pub fn poll(&mut self) {
-        if self.state == RpcState::Connecting {
-            // Simulate connection after startup
-            self.state = RpcState::Connected;
+        // Auto-connect on first poll or auto-reconnect if dropped
+        match self.state {
+            RpcState::Disconnected => {
+                self.try_connect();
+                if self.state == RpcState::Connected {
+                    // Notify session that we reconnected
+                    if let Some(ref mut s) = self.current_session {
+                        s.messages.push(Message {
+                            role: MessageRole::System,
+                            content: "✓ Connected to PI daemon".into(),
+                        });
+                    }
+                }
+                return;
+            }
+            RpcState::Error(_) => {
+                // Retry connection after error (every ~5 seconds, roughly)
+                // Only if we have an active session
+                if self.current_session.is_some() {
+                    self.try_connect();
+                }
+                return;
+            }
+            _ => {}
         }
-        // Simulate session finishing after some time
+
+        // Non-blocking read from TCP stream
+        let stream = match self.stream.as_mut() {
+            Some(s) => s,
+            None => return,
+        };
+
+        let mut buf = [0u8; 4096];
+        loop {
+            match stream.read(&mut buf) {
+                Ok(0) => {
+                    // Connection closed by peer
+                    eprintln!("[pi-rpc] Connection closed by relay");
+                    self.state = RpcState::Disconnected;
+                    self.stream = None;
+                    return;
+                }
+                Ok(n) => {
+                    self.read_buf.extend_from_slice(&buf[..n]);
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    break; // No more data available
+                }
+                Err(e) => {
+                    eprintln!("[pi-rpc] Read error: {}", e);
+                    self.state = RpcState::Error(format!("Read error: {}", e));
+                    self.stream = None;
+                    return;
+                }
+            }
+        }
+
+        // Process complete JSONL lines from buffer
+        self.process_lines();
+    }
+
+    // ── Connection ──
+
+    fn try_connect(&mut self) {
+        use std::net::ToSocketAddrs;
+        let addr_str = format!("{}:{}", self.config.host, self.config.port);
+        eprintln!("[pi-rpc] Connecting to {}…", addr_str);
+
+        // Resolve host:port → SocketAddr (handles both IP and hostname)
+        let socket_addr = addr_str
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut addrs| addrs.next());
+
+        let Some(addr) = socket_addr else {
+            self.state = RpcState::Error(format!("Cannot resolve {}:{}", self.config.host, self.config.port));
+            return;
+        };
+
+        match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
+            Ok(stream) => {
+                // Set non-blocking with short read timeout for poll()-based reading
+                stream.set_nonblocking(true).ok();
+                stream.set_read_timeout(Some(Duration::from_millis(10))).ok();
+                stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
+
+                self.stream = Some(stream);
+                self.state = RpcState::Connected;
+                self.read_buf.clear();
+                eprintln!("[pi-rpc] Connected to PI relay at {}", addr);
+            }
+            Err(e) => {
+                eprintln!("[pi-rpc] Connection failed: {}", e);
+                self.state = RpcState::Error(format!("Connection failed: {}", e));
+            }
+        }
+    }
+
+    // ── JSONL Processing ──
+
+    fn process_lines(&mut self) {
+        loop {
+            // Find LF delimiter
+            let Some(nl_pos) = self.read_buf.iter().position(|&b| b == b'\n') else {
+                break;
+            };
+
+            // Extract line (strip trailing \r if present)
+            let mut line: Vec<u8> = self.read_buf.drain(..=nl_pos).collect();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+
+            let line_str = match String::from_utf8(line) {
+                Ok(s) => s,
+                Err(_) => continue, // Skip invalid UTF-8
+            };
+
+            let trimmed = line_str.trim();
+            if trimmed.is_empty() { continue; }
+
+            self.handle_event(trimmed);
+        }
+    }
+
+    fn handle_event(&mut self, json: &str) {
+        let event_type = json_str_field(json, "type");
+
+        match event_type.as_deref() {
+            Some("message_update") => self.handle_message_update(json),
+            Some("agent_settled") => self.handle_agent_settled(),
+            Some("agent_end") => self.handle_agent_end(json),
+            Some("tool_execution_end") => self.handle_tool_end(json),
+            Some("compaction_start") => {
+                if let Some(ref mut s) = self.current_session {
+                    s.messages.push(Message {
+                        role: MessageRole::System,
+                        content: "⟳ Compacting context…".into(),
+                    });
+                }
+            }
+            Some("compaction_end") => {
+                // Remove the compaction message and continue
+                if let Some(ref mut s) = self.current_session {
+                    if let Some(last) = s.messages.last() {
+                        if last.content.contains("Compacting") {
+                            s.messages.pop();
+                        }
+                    }
+                }
+            }
+            Some("auto_retry_start") => {
+                if let Some(ref mut s) = self.current_session {
+                    s.messages.push(Message {
+                        role: MessageRole::System,
+                        content: "⟳ Retrying (transient error)…".into(),
+                    });
+                }
+            }
+            Some("auto_retry_end") => {
+                // Remove retry notice
+                if let Some(ref mut s) = self.current_session {
+                    if let Some(last) = s.messages.last() {
+                        if last.content.contains("Retrying") {
+                            s.messages.pop();
+                        }
+                    }
+                }
+            }
+            Some("extension_ui_request") => self.handle_extension_ui(json),
+            Some("response") => { /* command acknowledgment — ignore for now */ }
+            _ => {} // Unknown event type, ignore
+        }
+    }
+
+    fn handle_message_update(&mut self, json: &str) {
+        // Extract assistantMessageEvent.type and delta
+        let amt_type = json_nested_str(json, "assistantMessageEvent", "type");
+        let delta = json_nested_str(json, "assistantMessageEvent", "delta");
+
+        match amt_type.as_deref() {
+            Some("text_start") => {
+                self.streaming_text.clear();
+                self.streaming_active = true;
+            }
+            Some("text_delta") => {
+                if let Some(d) = delta {
+                    self.streaming_text.push_str(&d);
+                    self.update_assistant_message();
+                }
+            }
+            Some("text_end") => {
+                if let Some(d) = delta {
+                    self.streaming_text.push_str(&d);
+                }
+                self.streaming_active = false;
+                self.update_assistant_message();
+            }
+            Some("done") => {
+                self.finalize_streaming();
+            }
+            Some("toolcall_start") | Some("toolcall_end") => {
+                // Tool calls — show as system message
+                let tool_name = json_nested_str(json, "assistantMessageEvent", "name")
+                    .or_else(|| json_nested_str(json, "toolCall", "name"));
+                if let Some(name) = tool_name {
+                    if let Some(ref mut s) = self.current_session {
+                        s.messages.push(Message {
+                            role: MessageRole::System,
+                            content: format!("⚙ Using tool: {}", name),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        // Extract token usage from the partial message if available
+        self.try_update_usage(json);
+    }
+
+    fn handle_agent_settled(&mut self) {
+        self.finalize_streaming();
         if let Some(ref mut session) = self.current_session {
-            let msg_count = session.messages.len();
-            if session.status == SessionStatus::Working && msg_count > 2 {
+            session.status = SessionStatus::Done;
+        }
+    }
+
+    fn handle_agent_end(&mut self, json: &str) {
+        // Check willRetry — if true, don't finalize yet
+        let will_retry = json_bool_field(json, "willRetry");
+        if !will_retry {
+            self.finalize_streaming();
+            if let Some(ref mut session) = self.current_session {
                 session.status = SessionStatus::Done;
             }
         }
     }
 
-    pub fn close_session(&mut self) {
-        self.current_session = None;
+    fn handle_tool_end(&mut self, json: &str) {
+        let is_error = json_bool_field(json, "isError");
+        let result_text = json_nested_str(json, "result", "text")
+            .or_else(|| json_nested_str(json, "result", "content"));
+
+        if is_error {
+            if let Some(ref mut s) = self.current_session {
+                let err = result_text.unwrap_or_else(|| "unknown error".into());
+                s.messages.push(Message {
+                    role: MessageRole::System,
+                    content: format!("⚠ Tool error: {}", &err[..err.len().min(200)]),
+                });
+            }
+        }
+        // Successful tool results are handled by the LLM in its next turn.
+    }
+
+    fn handle_extension_ui(&mut self, json: &str) {
+        let method = json_str_field(json, "method");
+        let title = json_str_field(json, "title")
+            .unwrap_or_else(|| "PI asks".into());
+
+        // For now, log the UI request. Full handling moves to Task 06 (AnswerSelector).
+        match method.as_deref() {
+            Some("select") | Some("confirm") => {
+                if let Some(ref mut s) = self.current_session {
+                    s.status = SessionStatus::WaitingUserInput;
+                    s.messages.push(Message {
+                        role: MessageRole::System,
+                        content: format!("❓ {}", title),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ── Helpers ──
+
+    fn finalize_streaming(&mut self) {
+        self.streaming_active = false;
+        self.streaming_text.clear();
+        self.assistant_msg_idx = None;
+    }
+
+    fn update_assistant_message(&mut self) {
+        if let (Some(idx), Some(ref mut session)) = (self.assistant_msg_idx, &mut self.current_session) {
+            if let Some(msg) = session.messages.get_mut(idx) {
+                msg.content = self.streaming_text.clone();
+            }
+        }
+    }
+
+    fn try_update_usage(&mut self, json: &str) {
+        // Try to extract usage from nested message object
+        if let Some(usage_block) = json_extract_object(json, "usage") {
+            let input = json_num_field(&usage_block, "input").unwrap_or(0);
+            let output = json_num_field(&usage_block, "output").unwrap_or(0);
+            let cache_read = json_num_field(&usage_block, "cacheRead").unwrap_or(0);
+
+            let total = input + output + cache_read;
+            if total > 0 {
+                self.token_usage.used = total;
+            }
+
+            // Extract cost if present
+            if let Some(cost_block) = json_extract_object(&usage_block, "cost") {
+                let total_cost = json_num_field_as_f64(&cost_block, "total").unwrap_or(0.0);
+                if total_cost > 0.0 {
+                    self.token_usage.cost_usd = total_cost;
+                }
+            }
+        }
+
+        // Extract contextWindow from message model info if present
+        if let Some(msg) = json_extract_object(json, "message") {
+            if let Some(cw) = json_num_field(&msg, "contextWindow") {
+                self.token_usage.limit = cw;
+            }
+        }
+    }
+
+    fn send_raw(&mut self, json: &str) {
+        if let Some(ref mut stream) = self.stream {
+            let mut data = json.as_bytes().to_vec();
+            data.push(b'\n');
+            if let Err(e) = stream.write_all(&data) {
+                eprintln!("[pi-rpc] Write error: {}", e);
+                self.state = RpcState::Error(format!("Write error: {}", e));
+            }
+        }
+    }
+
+    fn next_req_id(&mut self) -> u32 {
+        let id = self.next_req_id;
+        self.next_req_id += 1;
+        id
+    }
+}
+
+// ── Lightweight JSON helpers (no serde_json dependency) ──────────────
+
+/// Escape a string for embedding in JSON.
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 16);
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < '\x20' => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Extract a top-level string field value from flat JSON.
+/// e.g. json_str_field(r#"{"type":"text_delta","x":"y"}"#, "type") → Some("text_delta")
+fn json_str_field(json: &str, key: &str) -> Option<String> {
+    let pattern = format!("\"{}\"", key);
+    let pos = json.find(&pattern)?;
+    let after_key = &json[pos + pattern.len()..];
+    // Skip whitespace and colon
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    if after_colon.starts_with('"') {
+        // String value — find closing quote
+        let inner = &after_colon[1..];
+        let end = find_unescaped_quote(inner)?;
+        Some(inner[..end].to_string())
+    } else {
+        None // number, bool, null, object, array
+    }
+}
+
+/// Extract a string field from a nested object.
+/// e.g. json_nested_str(json, "assistantMessageEvent", "type")
+fn json_nested_str(json: &str, outer_key: &str, inner_key: &str) -> Option<String> {
+    let outer = json_extract_object(json, outer_key)?;
+    json_str_field(&outer, inner_key)
+}
+
+/// Extract a boolean field.
+fn json_bool_field(json: &str, key: &str) -> bool {
+    let pattern = format!("\"{}\"", key);
+    let Some(pos) = json.find(&pattern) else { return false; };
+    let after = &json[pos + pattern.len()..];
+    let after_colon = match after.trim_start().strip_prefix(':') {
+        Some(s) => s,
+        None => return false,
+    };
+    let trimmed = after_colon.trim_start();
+    trimmed.starts_with("true")
+}
+
+/// Extract a number field as u64.
+fn json_num_field(json: &str, key: &str) -> Option<u64> {
+    let pattern = format!("\"{}\"", key);
+    let pos = json.find(&pattern)?;
+    let after = &json[pos + pattern.len()..];
+    let after_colon = after.trim_start().strip_prefix(':')?.trim_start();
+    // Read digits
+    let num_str: String = after_colon.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    num_str.parse::<f64>().ok().map(|f| f as u64)
+}
+
+/// Extract a number field as f64.
+fn json_num_field_as_f64(json: &str, key: &str) -> Option<f64> {
+    let pattern = format!("\"{}\"", key);
+    let pos = json.find(&pattern)?;
+    let after = &json[pos + pattern.len()..];
+    let after_colon = after.trim_start().strip_prefix(':')?.trim_start();
+    let num_str: String = after_colon.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == 'e' || *c == 'E').collect();
+    num_str.parse::<f64>().ok()
+}
+
+/// Extract the content of a nested JSON object by key.
+/// Returns the raw substring including the braces.
+fn json_extract_object(json: &str, key: &str) -> Option<String> {
+    let pattern = format!("\"{}\"", key);
+    let pos = json.find(&pattern)?;
+    let after_key = &json[pos + pattern.len()..];
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    if !after_colon.starts_with('{') {
+        return None;
+    }
+    // Find matching closing brace
+    let mut depth = 0;
+    let mut in_string = false;
+    let mut escape = false;
+    for (i, c) in after_colon.char_indices() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        match c {
+            '\\' if in_string => escape = true,
+            '"' => in_string = !in_string,
+            '{' if !in_string => depth += 1,
+            '}' if !in_string => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(after_colon[..=i].to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Find the position of the next unescaped quote in a string.
+fn find_unescaped_quote(s: &str) -> Option<usize> {
+    let mut escape = false;
+    for (i, c) in s.char_indices() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        match c {
+            '\\' => escape = true,
+            '"' => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_json_escape() {
+        assert_eq!(json_escape(r#"hello "world""#), r#"hello \"world\""#);
+        assert_eq!(json_escape("line\nbreak"), r"line\nbreak");
+    }
+
+    #[test]
+    fn test_json_str_field() {
+        let json = r#"{"type":"text_delta","index":0,"delta":"Hello"}"#;
+        assert_eq!(json_str_field(json, "type"), Some("text_delta".into()));
+        assert_eq!(json_str_field(json, "delta"), Some("Hello".into()));
+    }
+
+    #[test]
+    fn test_json_nested_str() {
+        let json = r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Hi"}}"#;
+        assert_eq!(json_nested_str(json, "assistantMessageEvent", "type"), Some("text_delta".into()));
+        assert_eq!(json_nested_str(json, "assistantMessageEvent", "delta"), Some("Hi".into()));
+    }
+
+    #[test]
+    fn test_json_bool_field() {
+        assert!(json_bool_field(r#"{"willRetry":true}"#, "willRetry"));
+        assert!(!json_bool_field(r#"{"willRetry":false}"#, "willRetry"));
+        assert!(!json_bool_field(r#"{"other":true}"#, "willRetry"));
+    }
+
+    #[test]
+    fn test_json_num_field() {
+        let json = r#"{"input":100,"output":50,"cacheRead":0.3}"#;
+        assert_eq!(json_num_field(json, "input"), Some(100));
+        assert_eq!(json_num_field(json, "output"), Some(50));
+    }
+
+    #[test]
+    fn test_json_extract_object() {
+        let json = r#"{"message":{"role":"assistant","usage":{"input":100}}}"#;
+        let obj = json_extract_object(json, "usage").unwrap();
+        assert_eq!(json_num_field(&obj, "input"), Some(100));
+    }
+
+    #[test]
+    fn test_model_display() {
+        let m = Model::new("anthropic", "claude-sonnet-4");
+        assert_eq!(m.display_name(), "anthropic/claude-sonnet-4");
+        assert_eq!(m.to_string(), "anthropic/claude-sonnet-4");
+    }
+
+    #[test]
+    fn test_token_usage_display() {
+        let tu = TokenUsage { used: 42000, limit: 200000, cost_usd: 0.12 };
+        assert_eq!(tu.display_short(), "42k/200k 0.12$");
+        let tu_m = TokenUsage { used: 42000, limit: 2_000_000, cost_usd: 0.12 };
+        assert_eq!(tu_m.display_short(), "42k/2M 0.12$");
+        let tu2 = TokenUsage { used: 42000, limit: 50000, cost_usd: 0.12 };
+        assert_eq!(tu2.display_short(), "42k/50k 0.12$");
     }
 }

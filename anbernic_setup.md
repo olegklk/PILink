@@ -1,6 +1,6 @@
 # Anbernic RG35XX Pro (ROCKNIX) — подключение по USB к macOS
 
-Дата: 2026-07-16 (обновлено 2026-07-17: клонирование второй SD на новую 64G карту; 2026-07-17: установка sherpa-onnx STT для русского; 2026-07-17: подтверждено распознавание речи с USB-микрофона; 2026-07-22: ребрендинг STT-порта в «PI Link», оставлена только int8-модель)
+Дата: 2026-07-16 (обновлено 2026-07-23: §10 — PI RPC протокол по документации https://pi.dev/docs/latest/rpc)
 Хост: MacBook Pro (macOS 26.5.2, Build 25F84)
 Устройство: Anbernic RG35XX Pro, Allwinner H700, aarch64
 Прошивка: ROCKNIX 20260628 nightly, branch `next`, build `1a4caf27922c0d097795de22399e041c353cce8d`
@@ -614,3 +614,221 @@ start = esc        # exit
 - [ ] Тест с геймпада на устройстве: A → запись → текст. (Удалённо нельзя — нет ydotool/wtype для инжекта клавиш в Wayland-окно.)
 - [ ] Опц.: заменить glow-бэкенд eframe на wgpu, если возникнут GL-проблемы на GPU H700 (Mali-G31).
 - [ ] Опц.: live VAD-режим (continious listening) вместо push-to-talk 5 с.
+
+---
+
+## 10. PI RPC протокол (документация https://pi.dev/docs/latest/rpc)
+
+**Дата добавления:** 2026-07-23
+**Источник:** https://pi.dev/docs/latest/rpc (полная выборка)
+
+### 10.1 Архитектура RPC-режима
+
+PI agent запускается headless:
+```
+pi --mode rpc [options]
+```
+
+Ключевые опции:
+- `--provider <name>` — LLM provider (anthropic, openai, google, ...)
+- `--model <pattern>` — ID модели (`provider/id[:thinking]`)
+- `--name <name>` / `-n <name>` — display-name сессии
+- `--no-session` — без persistence
+- `--session-dir <path>` — кастомная директория сессий
+
+**Транспорт: JSONL через stdin/stdout.**
+- Команды → stdin (один JSON-объект на строку, разделитель `\n`)
+- Ответы ← stdout (JSON с `type: "response"`)
+- События ← stdout (JSON events, без поля `id`)
+
+⚠️ **Важно:** строго LF (`\n`) как разделитель. Node.js `readline` НЕ подходит (он сплитит также на `U+2028`/`U+2029`). Для Rust — использовать ручное чтение по `\n`.
+
+Все команды поддерживают опциональный `id` для request/response корреляции.
+
+### 10.2 Основные команды
+
+| Команда | Назначение |
+|---|---|
+| `prompt` | Отправить user prompt (с опц. images, streamingBehavior) |
+| `steer` | Steering-сообщение во время работы агента |
+| `follow_up` | Follow-up после завершения агента |
+| `abort` | Прервать текущую операцию |
+| `new_session` | Новая сессия |
+| `get_state` | Текущее состояние (модель, стриминг, компакция, ...) |
+| `get_messages` | Все сообщения разговора |
+| `set_model` | Переключить модель (provider + modelId) |
+| `cycle_model` | Следующая модель |
+| `get_available_models` | Список всех моделей |
+| `set_thinking_level` | off/minimal/low/medium/high/xhigh/max |
+| `set_steering_mode` | all / one-at-a-time |
+| `set_follow_up_mode` | all / one-at-a-time |
+| `compact` | Ручная компакция контекста |
+| `set_auto_compaction` | вкл/выкл авто-компакцию |
+| `set_auto_retry` | вкл/выкл авто-retry на 5xx/rate limit |
+| `bash` | Выполнить shell-команду (без LLM tool call) |
+| `abort_bash` | Отменить running bash |
+| `get_session_stats` | Токены, стоимость, контекст |
+| `export_html` | Экспорт в HTML |
+| `switch_session` | Переключить файл сессии |
+| `fork` | Форк от user message |
+| `clone` | Дублировать текущую ветку |
+| `get_entries` | Все entries (append-only, с курсором since) |
+| `get_tree` | Сессия как дерево |
+| `get_last_assistant_text` | Текст последнего assistant-ответа |
+| `set_session_name` | Display name сессии |
+| `get_commands` | Доступные команды (extensions, prompts, skills) |
+
+#### Формат prompt:
+```json
+{"id": "req-1", "type": "prompt", "message": "Hello!"}
+```
+
+С изображениями:
+```json
+{"type": "prompt", "message": "...", "images": [{"type": "image", "data": "base64...", "mimeType": "image/png"}]}
+```
+
+Во время streaming — указать `streamingBehavior`:
+- `"steer"` — доставить после текущего turn (tool calls), перед следующим LLM-вызовом
+- `"followUp"` — доставить когда агент полностью завершится
+
+### 10.3 События (events stream)
+
+| Событие | Описание |
+|---|---|
+| `agent_start` | Начало обработки |
+| `agent_end` | Один low-level run завершён (может быть retry) |
+| `agent_settled` | Полная стабилизация (нет retry, compaction retry, queued continuation) |
+| `turn_start` / `turn_end` | Turn = assistant response + tool calls + results |
+| `message_start` / `message_end` | Message begins/completes |
+| `message_update` | Streaming delta (text, thinking, toolcall) |
+| `tool_execution_start/update/end` | Tool execution lifecycle |
+| `queue_update` | Steering/follow-up queue changed |
+| `compaction_start` / `compaction_end` | Compaction lifecycle |
+| `auto_retry_start` / `auto_retry_end` | Auto-retry lifecycle |
+| `summarization_retry_*` | Retry для summarization ошибок |
+| `extension_error` | Extension threw error |
+
+#### Ключевой event для streaming: `message_update`
+```
+{
+  "type": "message_update",
+  "message": {...},
+  "assistantMessageEvent": {
+    "type": "text_delta",
+    "contentIndex": 0,
+    "delta": "Hello ",
+    "partial": {...}
+  }
+}
+```
+
+Delta types: `start`, `text_start`, `text_delta`, `text_end`, `thinking_start`, `thinking_delta`, `thinking_end`, `toolcall_start`, `toolcall_delta`, `toolcall_end`, `done`, `error`.
+
+#### agent_settled — главный сигнал завершения
+Когда приходит `agent_settled`, агент полностью завершил работу (нет pending retry, compaction, follow-up). Это сигнал для UI что сессия перешла в Done/WaitingUserInput.
+
+### 10.4 Extension UI протокол
+
+Extensions могут запрашивать user interaction через `extension_ui_request`/`extension_ui_response` (подпротокол поверх base JSONL).
+
+**Dialog methods** (блокирующие, требуют ответа):
+- `select` — выбор из списка → `value`
+- `confirm` — yes/no → `confirmed: true/false`
+- `input` — свободный текст → `value`
+- `editor` — multiline → `value`
+
+**Fire-and-forget** (без ответа):
+- `notify`, `setStatus`, `setWidget`, `setTitle`, `set_editor_text`
+
+Это важно для Task 06 (AnswerSelector) — PI agent через extension может запрашивать выбор варианта ответа.
+
+### 10.5 Типы сообщений
+
+#### UserMessage:
+```json
+{"role": "user", "content": "Hello!", "timestamp": 1733234567890, "attachments": []}
+```
+
+#### AssistantMessage:
+```json
+{
+  "role": "assistant",
+  "content": [
+    {"type": "text", "text": "Hello!"},
+    {"type": "thinking", "thinking": "..."},
+    {"type": "toolCall", "id": "call_123", "name": "bash", "arguments": {"command": "ls"}}
+  ],
+  "api": "anthropic-messages",
+  "provider": "anthropic",
+  "model": "claude-sonnet-4-20250514",
+  "usage": {"input": 100, "output": 50, ...},
+  "stopReason": "stop"
+}
+```
+
+#### ToolResultMessage:
+```json
+{
+  "role": "toolResult",
+  "toolCallId": "call_123",
+  "toolName": "bash",
+  "content": [{"type": "text", "text": "..."}],
+  "isError": false
+}
+```
+
+### 10.6 Модель (Model object):
+```json
+{
+  "id": "claude-sonnet-4-20250514",
+  "name": "Claude Sonnet 4",
+  "api": "anthropic-messages",
+  "provider": "anthropic",
+  "baseUrl": "https://api.anthropic.com",
+  "reasoning": true,
+  "input": ["text", "image"],
+  "contextWindow": 200000,
+  "maxTokens": 16384,
+  "cost": {"input": 3.0, "output": 15.0, "cacheRead": 0.3, "cacheWrite": 3.75}
+}
+```
+
+### 10.7 Транспорт для PI Link (Anbernic → Mac)
+
+**Факт:** PI RPC — это JSONL over stdin/stdout процесса. Anbernic подключается к Mac по WiFi (`192.168.1.209`) или по USB CDC-NCM (`192.168.44.2`).
+
+**Варианты моста:**
+
+| Вариант | Схема | Плюсы | Минусы |
+|---|---|---|---|
+| A: SSH + stdio relay | `ssh mac 'pi --mode rpc'` → stdin/stdout over SSH | Простейший, без доп. серверов | Один SSH per session, нужно управлять mux |
+| B: TCP stdio relay на Mac | На Mac: `socat TCP-LISTEN:9900 ... | pi --mode rpc`; на Anbernic: TCP socket → 9900 | Простой TCP, легко в Rust | Нужно держать relay-процесс на Mac |
+| C: WebSocket wrapper на Mac | На Mac: HTTP/WS server → relay в pi --mode rpc | Самый гибкий, мульти-сессия | Нужно писать WS-сервер |
+| D: HTTP SSE wrapper | На Mac: POST /prompt → SSE events | REST-подобный, легко отлаживать | Нужно писать HTTP-сервер |
+
+**Рекомендация: Вариант B (TCP stdio relay)** — минимальный код и на Mac, и на Anbernic. Rust `TcpStream` на Anbernic, `socat` или простейший relay-скрипт на Mac.
+
+Альтернатива: **Вариант A (SSH tunnel)** — если не хочется держать отдельный relay, можно `ssh -T mac 'pi --mode rpc --no-session'` и читать stdin/stdout через SSH-канал.
+
+### 10.8 Маппинг PiRpcClient методов (stub → real)
+
+| Stub метод | RPC команда | Комментарий |
+|---|---|---|
+| `new()` | `spawn("pi --mode rpc ...")` или TCP connect | Инициализация процесса/соединения |
+| `start_session(prompt)` | `{"type": "prompt", "message": "..."}` | + слушать events до `agent_settled` |
+| `send_message(content)` | `{"type": "follow_up", "message": "..."}` | Если агент ещё работает; или `prompt` если settled |
+| `poll()` | Читать stdout lines, парсить events | text_delta → append to msg, agent_settled → Done |
+| `close_session()` | `{"type": "abort"}` + close | Отмена + закрытие |
+| `set_model(model)` | `{"type": "set_model", "provider": "...", "modelId": "..."}` | Переключение модели |
+| `get_available_models()` | `{"type": "get_available_models"}` | Список моделей |
+| `get_session_stats()` | `{"type": "get_session_stats"}` | Токены, стоимость |
+
+### 10.9 Следующие шаги (implementation plan)
+
+1. Написать Rust JSONL reader (ручной, по `\n`, без readline-подобных библиотек)
+2. Реализовать spawn `pi --mode rpc` через `tokio::process::Command` (или через SSH)
+3. Написать encoder/decoder для команд и событий
+4. Реализовать event loop: stdin write commands → stdout read events → dispatch
+5. Маппить events на SessionEvent enum из Task 05
+6. Extension UI handling — для Task 06 (AnswerSelector)
