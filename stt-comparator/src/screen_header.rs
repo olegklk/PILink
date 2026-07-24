@@ -49,10 +49,11 @@ impl ConnectionDot {
     /// want to convey "connecting to PI / PI unreachable").
     pub fn show_from_availability(ui: &mut egui::Ui, av: &ModelAvailability<'_>) {
         let (col, glyph) = match av {
-            ModelAvailability::Connecting { .. }        => (ACCENT_YELLOW, "◌"),
-            ModelAvailability::RelayUnavailable { .. }  => (Color32::from_rgb(220, 50, 50), "✗"),
+            ModelAvailability::ConnectingRelay { .. }
+            | ModelAvailability::StartingPi { .. }       => (ACCENT_YELLOW, "◌"),
+            ModelAvailability::RelayUnavailable { .. }   => (Color32::from_rgb(220, 50, 50), "✗"),
             ModelAvailability::Available(models) if models.is_empty() => (MUTED, "○"),
-            ModelAvailability::Available(_)             => (STATUS_DONE,   "●"),
+            ModelAvailability::Available(_)              => (STATUS_DONE,   "●"),
         };
         ui.label(
             egui::RichText::new(glyph)
@@ -136,12 +137,15 @@ impl ScreenHeader {
 
     /// Render a header whose right side conveys model-handshake status
     /// instead of the generic connection dot. Used by [ModelSelector] to
-    /// show "◌ Connecting…", "✗ PI Unreachable", or "● 12 models"
-    /// instead of the generic RPC connection dot.
+    /// show "◌ Connecting relay…", "◌ Starting PI…", "✗ PI Unreachable",
+    /// or "● 12 models" instead of the generic RPC connection dot.
     pub fn draw_with_availability(&self, ui: &mut egui::Ui, av: &ModelAvailability<'_>) {
         let (av_text, av_color) = match av {
-            ModelAvailability::Connecting { elapsed_secs } => {
-                (format!("Connecting {elapsed_secs:.0}s…"), ACCENT_YELLOW)
+            ModelAvailability::ConnectingRelay { .. } => {
+                ("Connecting relay…".into(), ACCENT_YELLOW)
+            }
+            ModelAvailability::StartingPi { .. } => {
+                ("Starting PI…".into(), ACCENT_YELLOW)
             }
             ModelAvailability::RelayUnavailable { .. } => {
                 ("PI Unreachable".into(), Color32::from_rgb(220, 50, 50))

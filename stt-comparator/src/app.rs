@@ -411,21 +411,20 @@ impl App {
                     .draw_with_availability(ui, &av);
                 ui.add_space(SECTION_SPACING_Y);
 
-                let content_h = ui.available_height() - HINT_BAR_RESERVED;
+                let avail_after_header = ui.available_height();
+                let content_h = avail_after_header - HINT_BAR_RESERVED;
 
                 let models = self.rpc.available_models();
                 match av {
-                    crate::session::ModelAvailability::Connecting { elapsed_secs } => {
-                        ui.allocate_ui(
-                            egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
-                            |ui| {
-                                ui.label(
-                                    egui::RichText::new(format!("Connecting to PI relay… ({elapsed_secs:.0}s)"))
-                                        .color(ACCENT_YELLOW)
-                                        .size(FONT_BODY),
-                                );
-                            },
-                        );
+                    crate::session::ModelAvailability::ConnectingRelay { .. } => {
+                        let spinner = animate_spinner(ctx, &SPINNER_GLYPHS, SPINNER_FPS);
+                        draw_loading_area(ui, content_h, "Connecting to PI relay", spinner);
+                    }
+                    crate::session::ModelAvailability::StartingPi { elapsed_secs } => {
+                        eprintln!("[ui-model-sel] BRANCH: StartingPi ({elapsed_secs:.1}s)");
+                        let spinner = animate_spinner(ctx, &SPINNER_GLYPHS, SPINNER_FPS);
+                        let title = format!("Starting PI daemon  [{elapsed_secs:.0}s]");
+                        draw_loading_area(ui, content_h, &title, spinner);
                     }
                     crate::session::ModelAvailability::RelayUnavailable { .. } => {
                         ui.allocate_ui(
@@ -659,4 +658,52 @@ impl eframe::App for App {
             self.draw_dialog(ctx);
         }
     }
+}
+
+// ── Loading UI helpers ─────────────────────────────────────────────────────
+
+/// Return the current spinner character based on animation time.
+fn animate_spinner(ctx: &egui::Context, glyphs: &[char], fps: f64) -> char {
+    let t = ctx.input(|i| i.time);
+    let idx = (t * fps) as usize % glyphs.len();
+    glyphs[idx]
+}
+
+/// Draw a centered loading area with a title and an animated spinner character.
+///
+/// Layout:
+/// ```text
+///
+///       <title>
+///          <spinner>          ← large, accent-coloured
+///
+/// ```
+fn draw_loading_area(ui: &mut egui::Ui, content_h: f32, title: &str, spinner: char) {
+    ui.allocate_ui(
+        egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+        |ui| {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                // Push content down so the block sits roughly in the middle.
+                ui.add_space(content_h / 4.0);
+
+                // Title text
+                ui.label(
+                    egui::RichText::new(title)
+                        .color(ACCENT_YELLOW)
+                        .size(FONT_BODY)
+                        .strong(),
+                );
+
+                ui.add_space(12.0);
+
+                // Animated spinner character
+                ui.label(
+                    egui::RichText::new(spinner)
+                        .color(WHITE)
+                        .size(FONT_HUGE)
+                        .strong(),
+                );
+            });
+        },
+    );
 }

@@ -147,6 +147,13 @@ pub const MODEL_SELECTOR_HIGHLIGHT_PADDING_V: f32 = 2.0;
 /// Corner rounding of a highlighted model row.
 pub const MODEL_SELECTOR_HIGHLIGHT_ROUNDING: f32 = 4.0;
 
+// ── Loading spinner (PI startup phases) ─────────────────────────────────
+
+/// ASCII spinner frames — rotates at SPINNER_FPS hz during startup.
+pub const SPINNER_GLYPHS: [char; 4] = ['|', '/', '-', '\\'];
+/// Spinner rotation speed in Hz.
+pub const SPINNER_FPS: f64 = 8.0;
+
 // ── Session view ───────────────────────────────────────────────────────
 
 /// Number of messages shown per page.

@@ -129,16 +129,20 @@ pub enum RpcState {
     Error(String),
 }
 
-/// Result of querying the model list — distinguishes "still handshaking"
-/// from "relay unreachable" so the UI can show the right message.
+/// Result of querying the model list — two-phase startup + timeout.
 ///
 /// ```text
 ///          poll()
 ///             │
 ///   ┌─────────▼─────────────┐
-///   │ !models_handshake_done │
-///   │   → Connecting         │
+///   │ RpcState != Connected │
+///   │  → ConnectingRelay    │  (TCP handshake with relay)
 ///   └─────────┬─────────────┘
+///             │ connected
+///         ┌───▼───────────────┐
+///         │!handshake_done    │
+///         │ → StartingPi      │  (PI daemon booting, ~8s)
+///         └───┬───────────────┘
 ///             │ timeout exceeded?
 ///       ┌─────┴──────┐
 ///       │ NO       YES
@@ -149,17 +153,18 @@ pub enum RpcState {
 /// ```
 #[derive(Debug)]
 pub enum ModelAvailability<'a> {
-    /// First `get_available_models` response hasn't arrived yet.
-    Connecting { elapsed_secs: f32 },
+    /// TCP connection to the relay hasn't been established yet.
+    ConnectingRelay { elapsed_secs: f32 },
+    /// TCP connected but PI daemon hasn't responded to handshake yet.
+    StartingPi { elapsed_secs: f32 },
     /// Handshake timed out — the PI relay process is not reachable.
     RelayUnavailable { elapsed_secs: f32 },
     /// We have the real model list from PI.
     Available(&'a [Model]),
 }
 
-/// How long to wait for the initial `get_available_models` response
-/// before declaring the PI relay unreachable.
-pub const MODEL_HANDSHAKE_TIMEOUT_SECS: f32 = 10.0;
+/// How long to wait before declaring the PI relay unreachable.
+pub const MODEL_HANDSHAKE_TIMEOUT_SECS: f32 = 15.0;
 
 /// Configuration for PI RPC connection.
 pub struct RpcConfig {
@@ -217,6 +222,9 @@ pub struct PiRpcClient {
 
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
+
+    /// Instant of client creation (for elapsed time logging).
+    created_at: std::time::Instant,
 }
 
 impl PiRpcClient {
@@ -239,7 +247,13 @@ impl PiRpcClient {
             next_req_id: 1,
             models_handshake_done: false,
             first_poll_at: None,
+            created_at: std::time::Instant::now(),
         }
+    }
+
+    /// Time elapsed since client was created (for log timestamps).
+    fn elapsed_ms(&self) -> u64 {
+        self.created_at.elapsed().as_millis() as u64
     }
 
     /// Create with custom config (for testing or different host/port).
@@ -399,13 +413,12 @@ impl PiRpcClient {
         self.assistant_msg_idx = None;
     }
 
-    /// Handshake status for the UI.
-    /// Used by the ScreenHeader / ModelSelector to decide what to show when
-    /// the model list is requested before PI has responded.
+    /// Handshake status for the UI. Two-phase startup:
     ///
-    ///   Connecting         — we just started; give it a moment.
-    ///   RelayUnavailable   — timeout elapsed, no response from PI yet.
-    ///   Available(models)  — models were received.
+    ///   1. ConnectingRelay — TCP handshake with relay (fast, <1s on local)
+    ///   2. StartingPi — PI daemon booting after TCP connects (~5-10s)
+    ///   3. RelayUnavailable — timeout elapsed, nothing reachable
+    ///   4. Available(models) — models received
     pub fn model_availability(&self) -> ModelAvailability<'_> {
         if self.models_handshake_done {
             return ModelAvailability::Available(&self.available_models);
@@ -415,8 +428,12 @@ impl PiRpcClient {
             .unwrap_or(0.0);
         if elapsed > MODEL_HANDSHAKE_TIMEOUT_SECS {
             ModelAvailability::RelayUnavailable { elapsed_secs: elapsed }
+        } else if matches!(self.state, RpcState::Connected) {
+            // TCP connected but PI hasn't responded yet → PI daemon is starting
+            ModelAvailability::StartingPi { elapsed_secs: elapsed }
         } else {
-            ModelAvailability::Connecting { elapsed_secs: elapsed }
+            // TCP still connecting → relay phase
+            ModelAvailability::ConnectingRelay { elapsed_secs: elapsed }
         }
     }
 
@@ -441,6 +458,7 @@ impl PiRpcClient {
                         });
                     }
                     // Request current state and available models from PI
+                    eprintln!("[pi-rpc @{}ms] sending handshake: get_available_models + get_state", self.elapsed_ms());
                     self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
                     self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
                 }
@@ -468,7 +486,7 @@ impl PiRpcClient {
             match stream.read(&mut buf) {
                 Ok(0) => {
                     // Connection closed by peer
-                    eprintln!("[pi-rpc] Connection closed by relay");
+                    eprintln!("[pi-rpc @{}ms] Connection closed by relay", self.elapsed_ms());
                     self.state = RpcState::Disconnected;
                     self.stream = None;
                     return;
@@ -482,7 +500,7 @@ impl PiRpcClient {
                     break; // No more data available
                 }
                 Err(e) => {
-                    eprintln!("[pi-rpc] Read error: {}", e);
+                    eprintln!("[pi-rpc @{}ms] Read error: {}", self.elapsed_ms(), e);
                     self.state = RpcState::Error(format!("Read error: {}", e));
                     self.stream = None;
                     return;
@@ -499,7 +517,7 @@ impl PiRpcClient {
     fn try_connect(&mut self) {
         use std::net::ToSocketAddrs;
         let addr_str = format!("{}:{}", self.config.host, self.config.port);
-        eprintln!("[pi-rpc] Connecting to {}…", addr_str);
+        eprintln!("[pi-rpc @{}ms] Connecting to {}…", self.elapsed_ms(), addr_str);
 
         // Resolve host:port → SocketAddr (handles both IP and hostname)
         let socket_addr = addr_str
@@ -522,7 +540,7 @@ impl PiRpcClient {
                 self.stream = Some(stream);
                 self.state = RpcState::Connected;
                 self.read_buf.clear();
-                eprintln!("[pi-rpc] Connected to PI relay at {}", addr);
+                eprintln!("[pi-rpc @{}ms] Connected to PI relay at {}", self.elapsed_ms(), addr);
             }
             Err(e) => {
                 eprintln!("[pi-rpc] Connection failed: {}", e);
@@ -696,7 +714,8 @@ impl PiRpcClient {
                         }
                     }
                 }
-                eprintln!("[pi-rpc] Current model: {}", 
+                eprintln!("[pi-rpc @{}ms] Current model: {}", 
+                    self.elapsed_ms(),
                     self.current_model.as_ref().map(|m| m.display_name()).unwrap_or_else(|| "(none)".into()));
             }
             Some("get_available_models") => {
@@ -714,19 +733,19 @@ impl PiRpcClient {
                         if !new_models.is_empty() {
                             self.available_models = new_models;
                             self.models_handshake_done = true;
-                            eprintln!("[pi-rpc] {} models available", self.available_models.len());
+                            eprintln!("[pi-rpc @{}ms] {} models available", self.elapsed_ms(), self.available_models.len());
                         } else {
-                            eprintln!("[pi-rpc] get_available_models returned empty array, keeping defaults");
+                            eprintln!("[pi-rpc @{}ms] get_available_models returned empty array, keeping defaults", self.elapsed_ms());
                         }
                     }
                 } else {
-                    eprintln!("[pi-rpc] get_available_models: no data field in response");
+                    eprintln!("[pi-rpc @{}ms] get_available_models: no data field in response", self.elapsed_ms());
                 }
             }
             _ => {
                 // Other responses (set_model, prompt ack) — log but ignore
                 if let Some(ref cmd) = command {
-                    eprintln!("[pi-rpc] response: {} (id: {:?})", cmd, id);
+                    eprintln!("[pi-rpc @{}ms] response: {} (id: {:?})", self.elapsed_ms(), cmd, id);
                 }
             }
         }
@@ -819,7 +838,7 @@ impl PiRpcClient {
             let mut data = json.as_bytes().to_vec();
             data.push(b'\n');
             if let Err(e) = stream.write_all(&data) {
-                eprintln!("[pi-rpc] Write error: {}", e);
+                eprintln!("[pi-rpc @{}ms] Write error: {}", self.elapsed_ms(), e);
                 self.state = RpcState::Error(format!("Write error: {}", e));
             }
         }

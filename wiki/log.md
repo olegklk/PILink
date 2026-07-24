@@ -105,6 +105,34 @@ tags: [log, meta]
 
 *End of log*
 
+## [2026-07-24] feat | Two-phase loading indicator
+
+- `ModelAvailability` теперь имеет 2 фазы: `ConnectingRelay` и `StartingPi`
+- ASCII-спиннер (`|/-\` вращается) показывается во время ожидания подключения к PI
+- Текст меняется: "Connecting to PI relay" → "Starting PI daemon [Ns]"
+- `SPINNER_GLYPHS` и `SPINNER_FPS` в theme.rs
+- Функции `draw_loading_area()` и `animate_spinner()` в app.rs
+- Таймаут увеличен до 15 сек (PI daemon стартует ~8s на macOS)
+
+## [2026-07-24] fix | ModelSelector scroll offset (Pixel font issue)
+
+**Проблема:**
+При входе в ModelSelector после подключения PI (из Dashboard) список моделей был пустой.
+При входе в ModelSelector до подключения — всё работало.
+
+**Причина:**
+`MODEL_SELECTOR_ROW_H = 22.0` (захардкожено), но реальная высота строки Press Start 2P ≈ 14-15px.
+При `cursor=231`: `scroll_offset = (231 - 8) × 22 = 4906px`
+Реальная высота контента ≈ 277 × 15 ≈ **4155px**
+**4906 > 4155** → ScrollArea улетает за пределы → пустота.
+
+**Фикс:**
+1. Измерение реальной высоты строки через `ui.fonts()` перед расчётом offset
+2. Clamp `scroll_offset` по `content_size_y` (измерено после рендера)
+3. Поле `content_size_y: f32` в `CursorList` для отслеживания реальной высоты
+
+**Файлы:** `cursor_list.rs` — добавлено измерение + clamp
+
 ## [2026-07-24] refactor | HintBar + retro pixel font
 
 - Extracted hint bar into reusable `HintBar` component (`src/hint_bar.rs`)
@@ -112,3 +140,23 @@ tags: [log, meta]
 - All four modes (Dashboard, ModelSelector, SessionView, NewSession) share the widget
 - Built-in button sets: `HINT_NAVIGATE`, `HINT_SELECT_BACK`, `hint_scroll_back`, `HINT_VOICE`, `HINT_TEXT`
 - Retro console colour palette with cyan accent
+
+## [2026-07-24] refactor | UI component decomposition (a146443)
+
+- **CursorList<T>** — generic scrollable list, wrap-around cursor
+- **ModelSelector** — built on CursorList, renders list of models
+- **ScreenHeader**, **ConnectionDot**, **PulsingDot** — unified header on all screens
+- **ModelAvailability** enum in session.rs (Connecting/RelayUnavailable/Available)
+- **Handshake tracking**: `first_poll_at`, `models_handshake_done`, 10s timeout
+- All 4 modes now render ScreenHeader consistently top-right with connection dot
+- Refactored draw_model_selector, draw_session_view, draw_header
+- ~200 lines of inline code extracted from app.rs, ~30 magic constants removed
+- New wiki page `ui_components.md`
+
+## [2026-07-24] style | HintBar + Press Start 2P font (4680ab4)
+
+- Reusable HintBar widget, built-in button sets
+- Press Start 2P pixel font embedded, supports Latin+Cyrillic
+- All magic constants centralized in theme.rs with documented names
+- FONT_TITLE=12, FONT_HINT=16, HINT_BAR_HEIGHT=48
+
