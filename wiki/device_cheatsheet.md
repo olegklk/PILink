@@ -42,14 +42,22 @@ _storage/pilink/pi-link.aarch64_ # скопировать бинарь сюда
 
 ## Управление (gptokeyb → клавиши)
 
-| Кнопка | Клавиша | Действие |
-|---|---|---|
-| A | Enter / Space | Select / Record / Confirm |
-| B | Escape | Back / Quit app |
-| X | X | Send (NewSession) |
-| Y | Backspace | Clear (с диалогом) |
-| ⇅ / L-stick | ↑↓ | Navigate / Scroll |
-| L2/R2 | PgUp/PgDn | Page scroll в SessionView |
+Маппинг геймпада Anbernic → клавиши через gptokeyb (`pilink.gptk`),
+ приложение слушает key events от winit. См. `anbernic_setup.md` §9.4.
+
+| Кнопка | Клавиша | Действие | Mac-аналог |
+|---|---|---|---|
+| A | Enter / Space | Select / Record / Confirm | `Enter` |
+| B | Escape | Back / Quit app (на Dashboard) | `Esc` |
+| X | X | Send (NewSession) | `X` |
+| Y | Backspace | Clear (с диалогом) | `Y` / `Backspace` |
+| ⇅ / L-stick | ↑↓ | Navigate / Scroll | `↑↓` |
+| L1 | PageUp | pageUp (все списки) | `Q` |
+| R1 | PageDown | pageDown (все списки) | `Z` |
+
+Примечания:
+- pageUp/pageDown **clamp** на границах (стоп на первом/последнем), wrap-around только у построчного `↑↓`.
+- Легенда hint bar автоматически выбирает клавиши по платформе (`PI_LINK_PLATFORM`, см. ниже).
 
 ## Дисплей-сервер
 
