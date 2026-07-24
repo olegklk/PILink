@@ -4,45 +4,51 @@
 //
 // ## Scroll algorithm — absolute, per-frame computation
 //
-// `scrollY` is recomputed from scratch every frame from `cursor`, a cached
-// **row pitch** (for cursor centring), and a cached **total content height**
-// (for the scroll clamp).  Both cached values are measured from real egui
-// layout output — never estimated from `n * row_pitch`.
+// `scrollY` is recomputed from scratch every frame from `cursor` and two
+// cached, real-measured values:
 //
-//     cursor_center_y = (cursor + 0.5) * row_pitch
+//     row_pitch       = (total_content_h + row_spacing) / n
+//     cursor_center_y = cursor * row_pitch + (row_pitch - row_spacing) / 2
 //     max_scroll      = max(0, total_content_h − viewport_h)
 //     scrollY         = clamp(cursor_center_y − viewport_h / 2, 0, max_scroll)
 //
-// ### Why two separate cached values?
+// ### Why derive row_pitch from content_size, not from `ui.cursor()`?
 //
-// `row_pitch` (= distance between tops of consecutive rows) is used to find
-// the cursor's vertical centre.  `total_content_h` is used to clamp the
-// scroll so the last row is always reachable.  Computing the latter as
-// `n * row_pitch` is WRONG when spacing is only applied *between* rows
-// (real height = n·h + (n−1)·s, but n·pitch = n·(h+s) overcounts by one
-// spacing — or undercounts badly if pitch omits spacing).  Instead we use
-// egui's own `ScrollAreaOutput.content_size.y`, which is always exact.
+// egui's `ui.cursor().min.y` after a widget returns the position **before**
+// `item_spacing` is applied to the next widget.  So `y_start[1] − y_start[0]`
+// measures the widget height *without* spacing — too small by `row_spacing`.
+// A too-small pitch makes the cursor-centring asymmetric: the cursor locks
+// at the visual centre going DOWN from the top, but locks several rows
+// below centre going UP from the bottom (because the clamp ceiling is
+// reached too early in cursor-index space).
 //
-// ### Measurement
+// Instead we derive pitch from egui's authoritative `content_size.y`:
 //
-// Both values are captured inside the single render pass:
-//   - `row_pitch`    = `y_start[1] − y_start[0]`  (content-space, scroll-invariant)
-//   - `total_content_h` = `output.content_size.y`  (egui's authoritative measure)
+//     total = n·h + (n−1)·s        (egui measures this exactly)
+//     pitch = h + s = (total + s) / n   (algebraic identity)
 //
-// Because `scroll_offset` must be known *before* rendering, the cached
-// values from the **previous frame** drive the current frame's offset.
-// Frame 1 uses a font-based estimate (slightly off, one frame only); from
-// frame 2 onward both values are exact.
+// This is exact regardless of when egui applies spacing internally.
 //
-// ### Cache invalidation
+// ### Why centre the widget, not the cell?
 //
-// The cache is invalidated when the body font size changes, so a theme
-// font swap triggers a fresh measurement automatically.
+// `cursor_center_y = cursor * pitch + h / 2`  (where `h = pitch − s`)
+// places the cursor's *widget* (the text) at the viewport centre, not the
+// widget-plus-trailing-spacing "cell".  With this formula the down-lock
+// and up-lock cursor indices sum to exactly `n − 1` — i.e. the cursor
+// locks at the same distance from both edges.  Fully symmetric.
 //
-// ### Edge behaviour (natural consequence of clamping with real content_h)
+// ### Caching & first frame
+//
+// `total_content_h` comes from the *previous* frame's
+// `ScrollAreaOutput.content_size.y` (scroll_offset must be known before
+// rendering, so a 1-frame lag is unavoidable).  Frame 1 uses a font-based
+// estimate; from frame 2 onward the value is exact.  The cache is
+// invalidated when the body font size changes.
+//
+// Edge behaviour (natural consequence of clamping with real content_h):
 //   - Cursor near top  → scrollY = 0   → cursor near viewport top.
-//   - Cursor near bot  → scrollY = max → cursor near viewport bot, LAST ROW ALWAYS VISIBLE.
-//   - Cursor middle    → scrollY centres cursor.
+//   - Cursor near bot  → scrollY = max → cursor near viewport bot (last row reachable).
+//   - Cursor middle    → scrollY centres cursor; locks symmetric at both ends.
 //   - Wrap-around      → scrollY jumps in one step.
 
 use eframe::egui;
@@ -52,15 +58,12 @@ use eframe::egui;
 pub struct CursorList {
     /// Index of the navigation cursor.
     cursor: usize,
-    /// Row pitch (distance between tops of consecutive rows), captured
-    /// from the previous render frame.  `None` only before the first draw.
-    cached_row_pitch: Option<f32>,
     /// Total content height from the previous frame's
-    /// `ScrollAreaOutput.content_size.y`.  Used as the exact scroll clamp
-    /// ceiling so the last row is always reachable.  `None` before first draw.
+    /// `ScrollAreaOutput.content_size.y`.  Drives both `row_pitch` and
+    /// `max_scroll`.  `None` before the first draw.
     cached_content_h: Option<f32>,
-    /// Body font size that was current when the caches were last filled.
-    /// Used to invalidate both caches when the theme font changes.
+    /// Body font size that was current when `cached_content_h` was measured.
+    /// Used to invalidate the cache when the theme font changes.
     cached_font_size: Option<f32>,
 }
 
@@ -68,7 +71,6 @@ impl CursorList {
     pub fn new() -> Self {
         Self {
             cursor: 0,
-            cached_row_pitch: None,
             cached_content_h: None,
             cached_font_size: None,
         }
@@ -109,7 +111,8 @@ impl CursorList {
     // ── First-frame fallback ─────────────────────────────────────────────
 
     /// Pure-glyph estimate used only on the very first frame, before any
-    /// real measurement is available.
+    /// real measurement is available.  The value only needs to be close
+    /// enough for one frame; from frame 2 the exact derived pitch is used.
     fn estimate_row_pitch(ui: &egui::Ui, row_spacing: f32) -> f32 {
         let glyph_height = ui.fonts(|f| {
             let body_size = ui
@@ -126,27 +129,46 @@ impl CursorList {
             .size()
             .y
         });
+        // Widget height ≈ glyph + ~50 % widget padding; pitch = widget + spacing.
         glyph_height * 1.5 + row_spacing
     }
 
     // ── Scroll offset (pure function) ────────────────────────────────────
 
-    /// `total_content_h` — exact total height of the scrollable content
-    /// (from the previous frame's egui measurement).  Falls back to
-    /// `n * row_pitch` only when no measurement is cached yet.
+    /// Compute scroll offset from cached measurements.
+    ///
+    /// `total_content_h` — exact total height from the previous frame's
+    /// egui layout.  Falls back to a rough `n * estimate` only on frame 1.
     fn compute_scroll_offset(
         cursor: usize,
-        row_pitch: f32,
-        viewport_h: f32,
-        n: usize,
         total_content_h: Option<f32>,
+        n: usize,
+        viewport_h: f32,
+        row_spacing: f32,
+        fallback_pitch: f32,
     ) -> f32 {
-        if n == 0 || row_pitch <= 0.0 {
+        if n == 0 {
             return 0.0;
         }
-        let cursor_center_y = (cursor as f32 + 0.5) * row_pitch;
-        let total = total_content_h.unwrap_or(n as f32 * row_pitch);
-        let max_scroll = (total - viewport_h).max(0.0);
+
+        // Derive row_pitch from the exact total content height:
+        //   total = n·h + (n−1)·s = n·(h+s) − s = n·pitch − s
+        //   ⟹ pitch = (total + s) / n
+        let row_pitch = match total_content_h {
+            Some(total) if n > 0 => (total + row_spacing) / n as f32,
+            _ => fallback_pitch,
+        };
+        if row_pitch <= 0.0 {
+            return 0.0;
+        }
+
+        // Widget height (without spacing): h = pitch − s.
+        let widget_h = (row_pitch - row_spacing).max(0.0);
+        // Centre of the cursor's *widget* in content space:
+        //   row i spans [i·pitch, i·pitch + h], centre = i·pitch + h/2.
+        let cursor_center_y = cursor as f32 * row_pitch + widget_h / 2.0;
+
+        let max_scroll = (total_content_h.unwrap_or(n as f32 * row_pitch) - viewport_h).max(0.0);
         (cursor_center_y - viewport_h / 2.0).clamp(0.0, max_scroll)
     }
 
@@ -185,72 +207,41 @@ impl CursorList {
 
                 let font_changed = current_font_size != self.cached_font_size;
                 if font_changed {
-                    // Invalidate measurements; `cached_font_size` is refreshed
-                    // unconditionally at the end of draw(), so no need to clear it here.
-                    self.cached_row_pitch = None;
+                    // Invalidate; `cached_font_size` is refreshed at end of draw.
                     self.cached_content_h = None;
                 }
 
-                // ── Row pitch: cached (accurate) or first-frame estimate ─
-                let row_pitch = self
-                    .cached_row_pitch
-                    .unwrap_or_else(|| Self::estimate_row_pitch(ui, row_spacing));
+                // ── Fallback pitch for the first frame only ──────────────
+                let fallback_pitch = Self::estimate_row_pitch(ui, row_spacing);
 
-                // ── Scroll offset (driven by previous frame's measurements) ─
+                // ── Scroll offset (driven by previous frame's content_h) ─
                 let scroll_offset = Self::compute_scroll_offset(
                     self.cursor,
-                    row_pitch,
-                    content_h,
-                    n,
                     self.cached_content_h,
+                    n,
+                    content_h,
+                    row_spacing,
+                    fallback_pitch,
                 );
 
                 let sa = egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .scroll_offset(egui::vec2(0.0, scroll_offset));
 
-                // ── Single render pass; also measures pitch ──────────────
-                // `y_start[i] = ui.cursor().min.y` just before row i is
-                // drawn.  Both are content-space coordinates inside the
-                // ScrollArea, so `y_start[1] − y_start[0]` is invariant
-                // to `scroll_offset` (transform cancels).
-                let mut first_row_start: Option<f32> = None;
-                let mut measured_pitch: Option<f32> = None;
-
+                // ── Single render pass ────────────────────────────────────
+                // No per-row measurement needed — pitch is derived from
+                // `content_size.y` which egui computes authoritatively.
                 let output = sa.show(ui, |ui| {
                     ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                         ui.spacing_mut().item_spacing.y = row_spacing;
 
                         for (i, item) in items.iter().enumerate() {
-                            let y_start = ui.cursor().min.y;
-
-                            // Capture pitch: distance between starts of
-                            // row 0 and row 1.  O(1) per frame.
-                            if measured_pitch.is_none() {
-                                if first_row_start.is_none() {
-                                    first_row_start = Some(y_start);
-                                } else if let Some(y0) = first_row_start {
-                                    let p = y_start - y0;
-                                    if p > 0.0 {
-                                        measured_pitch = Some(p);
-                                    }
-                                }
-                            }
-
                             render_row(ui, i, item, i == self.cursor);
                         }
                     });
                 });
 
-                // ── Persist measurements for the next frame ──────────────
-                // `content_size.y` is egui's authoritative total content
-                // height — it accounts for every row's real widget height
-                // AND the inter-row spacing exactly as laid out.  Using it
-                // for `max_scroll` guarantees the last row is always
-                // scrollable into view (no hidden rows at the bottom).
-                if let Some(pitch) = measured_pitch {
-                    self.cached_row_pitch = Some(pitch);
-                }
+                // ── Persist exact total content height for next frame ────
                 self.cached_content_h = Some(output.content_size.y);
                 self.cached_font_size = current_font_size;
             },
