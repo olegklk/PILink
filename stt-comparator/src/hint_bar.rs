@@ -176,11 +176,9 @@ impl HintBar {
 /// Navigate / Select / Exit / pageUp / pageDown — used by Dashboard.
 pub fn hint_navigate() -> Vec<HintButton> {
     vec![
-        HintButton::new(key_navigate(), "Navigate"),
+        HintButton::new(key_navigate(), "Scroll"),
         HintButton::new(key_select(), "Select"),
-        HintButton::new(key_back(), "Exit"),
-        HintButton::new(key_page_up(), "pageUp"),
-        HintButton::new(key_page_down(), "pageDown"),
+        HintButton::new(key_back(), "Exit")
     ]
 }
 
@@ -189,8 +187,8 @@ pub fn hint_select_back() -> Vec<HintButton> {
     vec![
         HintButton::new(key_select(), "Select"),
         HintButton::new(key_back(), "Back"),
-        HintButton::new(key_page_up(), "pageUp"),
-        HintButton::new(key_page_down(), "pageDown"),
+        HintButton::new(key_page_up(), "pgUp"),
+        HintButton::new(key_page_down(), "pgDown"),
     ]
 }
 
@@ -200,20 +198,20 @@ pub fn hint_scroll_back() -> Vec<HintButton> {
     vec![
         HintButton::new(key_navigate(), "Scroll"),
         HintButton::new(key_back(), "Back"),
-        HintButton::new(key_page_up(), "pageUp"),
-        HintButton::new(key_page_down(), "pageDown"),
+        HintButton::new(key_page_up(), "pgUp"),
+        HintButton::new(key_page_down(), "pgDown"),
     ]
 }
 
 /// Record / Send / Clear / Back / pageUp / pageDown — used by NewSession (voice).
 pub fn hint_voice() -> Vec<HintButton> {
     vec![
-        HintButton::new(key_select(), "Record"),
+        HintButton::new(key_select(), "Rec."),
         HintButton::new("X", "Send"),
         HintButton::new("Y", "Clear"),
         HintButton::new(key_back(), "Back"),
-        HintButton::new(key_page_up(), "pageUp"),
-        HintButton::new(key_page_down(), "pageDown"),
+        HintButton::new(key_page_up(), "pgUp"),
+        HintButton::new(key_page_down(), "pgDn"),
     ]
 }
 
@@ -223,7 +221,7 @@ pub fn hint_text() -> Vec<HintButton> {
         HintButton::new("X", "Send"),
         HintButton::new("Y", "Clear"),
         HintButton::new(key_back(), "Back"),
-        HintButton::new(key_page_up(), "pageUp"),
-        HintButton::new(key_page_down(), "pageDown"),
+        HintButton::new(key_page_up(), "pgUp"),
+        HintButton::new(key_page_down(), "pgDown"),
     ]
 }

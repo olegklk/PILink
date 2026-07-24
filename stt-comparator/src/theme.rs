@@ -29,7 +29,7 @@ pub const DIM: Color32           = Color32::from_rgb(100, 110, 130);
 // ─ session status colours ───────────────────────────────────────────
 pub const STATUS_WORKING: Color32  = Color32::from_rgb(59, 130, 246);   // blue
 pub const STATUS_WAITING: Color32  = Color32::from_rgb(168, 85, 247);   // purple
-pub const STATUS_DONE: Color32     = Color32::from_rgb(34, 197, 94);    // green
+pub const STATUS_DONE: Color32     = Color32::from_rgb(96, 220, 250);    // green
 
 // ── font sizes (tuned for pixel/retro font: Press Start 2P) ──────────
 //   Press Start 2P glyphs are 8 units tall.
@@ -37,8 +37,8 @@ pub const FONT_TITLE: f32     = 12.0;   // dashboard header: model name, tokens
 pub const FONT_BODY: f32      = 12.0;   // main text: session titles, messages
 pub const FONT_SMALL: f32     = 10.0;   // status labels, connection dots
 pub const FONT_MICRO: f32     = 8.0;    // secondary / muted text
-pub const FONT_HINT: f32      = 16.0;   // hint bar labels
-pub const FONT_HUGE: f32      = 32.0;   // the "+" new-session button
+pub const FONT_HINT: f32      = 14.0;   // hint bar labels
+pub const FONT_HUGE: f32      = 24.0;   // the "+" new-session button
 pub const FONT_TEXT_INPUT: f32 = 14.0;   // voice/text input area text
 
 /// Grace period after which an STT model is considered stuck.
@@ -48,7 +48,7 @@ pub const STT_LOADING_TIMEOUT_SECS: u64 = 5;
 pub const REPAINT_INTERVAL_MS: u64 = 100;
 
 /// Total height of the hint bar (outer). Sized to fit ~16px pixel text.
-pub const HINT_BAR_HEIGHT: f32 = 48.0;
+pub const HINT_BAR_HEIGHT: f32 = 36.0;
 
 /// Gap between main content and the hint bar.
 pub const HINT_BAR_GAP: f32 = 4.0;
@@ -59,7 +59,7 @@ pub const HINT_BAR_RESERVED: f32 = HINT_BAR_HEIGHT + HINT_BAR_GAP;
 // ── HintBar inner layout ────────────────────────────────────────────────
 
 /// Horizontal padding inside the hint-bar frame.
-pub const HINT_BAR_PADDING_H: f32 = 14.0;
+pub const HINT_BAR_PADDING_H: f32 = 10.0;
 
 /// Vertical padding inside the hint-bar frame (top & bottom).
 pub const HINT_BAR_PADDING_V: f32 = 4.0;
@@ -114,9 +114,9 @@ pub const STATUS_DOT_LABEL_GAP: f32 = 4.0;
 // ── Dashboard: new-session [+] button ───────────────────────────────────
 
 /// Side length of the square [+] new-session button.
-pub const NEW_SESSION_BTN_SIZE: f32 = 72.0;
+pub const NEW_SESSION_BTN_SIZE: f32 = 48.0;
 /// Corner rounding of the [+] button frame.
-pub const NEW_SESSION_BTN_ROUNDING: f32 = 10.0;
+pub const NEW_SESSION_BTN_ROUNDING: f32 = 6.0;
 
 // ── Dashboard: session card frame ───────────────────────────────────────
 
