@@ -10,7 +10,7 @@
 
 use eframe::egui;
 
-use crate::hint_bar::{HintBar, HintButton};
+use crate::hint_bar::{self, HintBar};
 use crate::screen_header::ScreenHeader;
 use crate::session::PiRpcClient;
 use crate::theme::*;
@@ -87,7 +87,7 @@ impl Dashboard {
                 if remaining > 0.0 {
                     ui.add_space(remaining);
                 }
-                HintBar::show_from_slice(ui, &HINT_NAVIGATE_DASHBOARD);
+                HintBar::show_from_slice(ui, &hint_bar::hint_navigate());
             });
 
         None
@@ -222,14 +222,6 @@ impl Dashboard {
         });
     }
 }
-
-// ── module-private button sets ──────────────────────────────────────────
-
-static HINT_NAVIGATE_DASHBOARD: [HintButton; 3] = [
-    HintButton::new("↑↓", "Navigate"),
-    HintButton::new("A", "Select"),
-    HintButton::new("B", "Exit"),
-];
 
 // ─ helpers ─────────────────────────────────────────────────────────────
 

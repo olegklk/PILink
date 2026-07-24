@@ -19,7 +19,54 @@
 //          HintBar::show_from_slice(ui, &HINT_SELECT_BACK);
 
 use eframe::egui;
+use crate::platform::{self, Platform};
 use crate::theme::*;
+
+// ── platform-specific key labels ────────────────────────────────────────
+//
+// The same logical action is bound to different physical keys depending on
+// the platform.  These helpers return the label string shown in the hint
+// bar's `[key]` brackets.
+//
+//   Mac       : Enter (select), Esc (back), Q (page up), Z (page down)
+//   Anbernic  : A    (select), B   (back), L1 (page up), R1 (page down)
+//
+// The underlying egui key events are platform-agnostic (Enter / Escape /
+// PageUp / PageDown); the device's gptokeyb daemon maps the gamepad buttons
+// to those key codes.  See `anbernic_setup.md` §9.4.
+
+fn key_select() -> &'static str {
+    match platform::current() {
+        Platform::Mac => "Enter",
+        Platform::Anbernic => "A",
+    }
+}
+
+fn key_back() -> &'static str {
+    match platform::current() {
+        Platform::Mac => "Esc",
+        Platform::Anbernic => "B",
+    }
+}
+
+fn key_page_up() -> &'static str {
+    match platform::current() {
+        Platform::Mac => "Q",
+        Platform::Anbernic => "L1",
+    }
+}
+
+fn key_page_down() -> &'static str {
+    match platform::current() {
+        Platform::Mac => "Z",
+        Platform::Anbernic => "R1",
+    }
+}
+
+/// The Navigate key (d-pad / arrows) is the same on both platforms.
+fn key_navigate() -> &'static str {
+    "↑↓"
+}
 
 // ── button descriptor ───────────────────────────────────────────────────
 
@@ -119,40 +166,64 @@ impl HintBar {
 }
 
 // ── built-in button sets (convenience) ──────────────────────────────────
+//
+// Each set is a *function* (not a `const`) because the key labels depend on
+// the active platform (see `key_*` helpers above).  Callers pass the result
+// to `HintBar::show_from_slice(ui, &hint_…())`.
+//
+// Every scrollable screen also advertises pageUp / pageDown.
 
-/// Navigate / Select / Exit — used by Dashboard.
-pub const HINT_NAVIGATE: [HintButton; 3] = [
-    HintButton::new("↑↓", "Navigate"),
-    HintButton::new("A", "Select"),
-    HintButton::new("B", "Exit"),
-];
-
-/// Select / Back — used by ModelSelector, SessionView.
-pub const HINT_SELECT_BACK: [HintButton; 2] = [
-    HintButton::new("A", "Select"),
-    HintButton::new("B", "Back"),
-];
-
-/// Scroll / Back — used by SessionView (paged).
-/// Returns just the two real keys; callers can render a page label separately if desired.
-pub fn hint_scroll_back(_current: usize, _total: usize) -> [HintButton; 2] {
-    [
-        HintButton::new("↕", "Scroll"),
-        HintButton::new("B", "Back"),
+/// Navigate / Select / Exit / pageUp / pageDown — used by Dashboard.
+pub fn hint_navigate() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_navigate(), "Navigate"),
+        HintButton::new(key_select(), "Select"),
+        HintButton::new(key_back(), "Exit"),
+        HintButton::new(key_page_up(), "pageUp"),
+        HintButton::new(key_page_down(), "pageDown"),
     ]
 }
 
-/// Record / Send / Clear / Back — used by NewSession (voice).
-pub const HINT_VOICE: [HintButton; 4] = [
-    HintButton::new("A", "Record"),
-    HintButton::new("X", "Send"),
-    HintButton::new("Y", "Clear"),
-    HintButton::new("B", "Back"),
-];
+/// Select / Back / pageUp / pageDown — used by ModelSelector, SessionView.
+pub fn hint_select_back() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_select(), "Select"),
+        HintButton::new(key_back(), "Back"),
+        HintButton::new(key_page_up(), "pageUp"),
+        HintButton::new(key_page_down(), "pageDown"),
+    ]
+}
 
-/// Send / Clear / Back — used by NewSession (text fallback).
-pub const HINT_TEXT: [HintButton; 3] = [
-    HintButton::new("X", "Send"),
-    HintButton::new("Y", "Clear"),
-    HintButton::new("B", "Back"),
-];
+/// Scroll / Back / pageUp / pageDown — used by SessionView (paged).
+/// Callers can render a page label separately if desired.
+pub fn hint_scroll_back() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_navigate(), "Scroll"),
+        HintButton::new(key_back(), "Back"),
+        HintButton::new(key_page_up(), "pageUp"),
+        HintButton::new(key_page_down(), "pageDown"),
+    ]
+}
+
+/// Record / Send / Clear / Back / pageUp / pageDown — used by NewSession (voice).
+pub fn hint_voice() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_select(), "Record"),
+        HintButton::new("X", "Send"),
+        HintButton::new("Y", "Clear"),
+        HintButton::new(key_back(), "Back"),
+        HintButton::new(key_page_up(), "pageUp"),
+        HintButton::new(key_page_down(), "pageDown"),
+    ]
+}
+
+/// Send / Clear / Back / pageUp / pageDown — used by NewSession (text fallback).
+pub fn hint_text() -> Vec<HintButton> {
+    vec![
+        HintButton::new("X", "Send"),
+        HintButton::new("Y", "Clear"),
+        HintButton::new(key_back(), "Back"),
+        HintButton::new(key_page_up(), "pageUp"),
+        HintButton::new(key_page_down(), "pageDown"),
+    ]
+}

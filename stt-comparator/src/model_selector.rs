@@ -67,6 +67,16 @@ impl ModelSelector {
         self.list.focus_down(n);
     }
 
+    /// Move cursor up by one page (visible rows) with wrap-around.
+    pub fn page_up(&mut self, n: usize) {
+        self.list.page_up(n);
+    }
+
+    /// Move cursor down by one page (visible rows) with wrap-around.
+    pub fn page_down(&mut self, n: usize) {
+        self.list.page_down(n);
+    }
+
     /// Return the model currently under the cursor.
     pub fn cursor_model<'a>(&self, models: &'a [Model]) -> Option<&'a Model> {
         models.get(self.list.cursor())

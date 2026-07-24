@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
-    HINT_SELECT_BACK, HINT_VOICE, HINT_TEXT, hint_scroll_back};
+    hint_select_back, hint_voice, hint_text, hint_scroll_back};
 use crate::model_selector::ModelSelector;
 use crate::screen_header::ScreenHeader;
 use crate::session::PiRpcClient;
@@ -109,17 +109,26 @@ impl App {
         let mut clear = false;
         let mut submit = false;
         let mut back = false;
+        let mut page_up = false;
+        let mut page_down = false;
 
+        // PageUp / PageDown are the canonical page-navigation keys; on
+        // Mac we also accept Q / Z as aliases (Q=pageUp, Z=pageDown) so the
+        // on-screen hint bar's `[Q]`/`[Z]` labels match real behaviour.
+        // On Anbernic the device's gptokeyb maps the L1/R1 gamepad buttons
+        // to PageUp/PageDown key codes (see anbernic_setup.md §9.4).
         ctx.input(|i| {
             for ev in i.events.iter() {
                 if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
                     match key {
                         egui::Key::Enter | egui::Key::Space => toggle = true,
-                        egui::Key::Escape | egui::Key::Q => back = true,
+                        egui::Key::Escape => back = true,
                         egui::Key::ArrowUp => up = true,
                         egui::Key::ArrowDown => down = true,
                         egui::Key::Backspace | egui::Key::Y => clear = true,
                         egui::Key::X => submit = true,
+                        egui::Key::PageUp | egui::Key::Q => page_up = true,
+                        egui::Key::PageDown | egui::Key::Z => page_down = true,
                         _ => {}
                     }
                 }
@@ -136,6 +145,10 @@ impl App {
             Mode::Dashboard => {
                 if up { self.dashboard.focus_up(self.rpc.has_session()); }
                 if down { self.dashboard.focus_down(self.rpc.has_session()); }
+                // PageUp/PageDown move between sections too (only 3 sections,
+                // so a page step == a single step).
+                if page_up { self.dashboard.focus_up(self.rpc.has_session()); }
+                if page_down { self.dashboard.focus_down(self.rpc.has_session()); }
                 if toggle {
                     let section = self.dashboard.focused_section(self.rpc.has_session());
                     match section {
@@ -168,6 +181,8 @@ impl App {
                 let n = self.rpc.available_models().len();
                 if up { self.model_selector.focus_up(n); }
                 if down { self.model_selector.focus_down(n); }
+                if page_up { self.model_selector.page_up(n); }
+                if page_down { self.model_selector.page_down(n); }
                 if toggle {
                     if let Some(m) = self.model_selector.cursor_model(self.rpc.available_models()).cloned() {
                         self.rpc.set_model(m);
@@ -180,18 +195,28 @@ impl App {
             }
             Mode::SessionView => {
                 if up {
-                    // Page up in messages
+                    // Page up in messages (single page step)
                     if self.session_scroll > 0 {
                         self.session_scroll -= 1;
                     }
                 }
                 if down {
-                    // Page down in messages
+                    // Page down in messages (single page step)
                     if let Some(session) = self.rpc.current_session() {
                         let max_page = (session.messages.len() / 4).max(0);
                         if self.session_scroll < max_page {
                             self.session_scroll += 1;
                         }
+                    }
+                }
+                // PageUp/PageDown: larger jump (5 pages) for faster scrolling.
+                if page_up {
+                    self.session_scroll = self.session_scroll.saturating_sub(5);
+                }
+                if page_down {
+                    if let Some(session) = self.rpc.current_session() {
+                        let max_page = (session.messages.len() / 4).max(0);
+                        self.session_scroll = (self.session_scroll + 5).min(max_page);
                     }
                 }
                 if back {
@@ -477,7 +502,7 @@ impl App {
                 }
 
                 // ── Bottom hint bar ─────────────────────────────────────────
-                HintBar::show_from_slice(ui, &HINT_SELECT_BACK);
+                HintBar::show_from_slice(ui, &hint_select_back());
             });
     }
 
@@ -561,7 +586,7 @@ impl App {
                 );
 
                 // ── Bottom hint bar ─────────────────────────────────────
-                HintBar::show_from_slice(ui, &hint_scroll_back(start + 1, session.messages.len()));
+                HintBar::show_from_slice(ui, &hint_scroll_back());
             });
     }
 }
@@ -643,12 +668,12 @@ impl eframe::App for App {
                         );
 
                         // ── Bottom hint bar ─────────────────────────────
-                        let buttons: &[HintButton] = if use_voice {
-                            &HINT_VOICE
+                        let buttons: Vec<HintButton> = if use_voice {
+                            hint_voice()
                         } else {
-                            &HINT_TEXT
+                            hint_text()
                         };
-                        HintBar::show_from_slice(ui, buttons);
+                        HintBar::show_from_slice(ui, &buttons);
                     });
             }
         }

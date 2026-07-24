@@ -92,6 +92,28 @@ PI_RPC_HOST=127.0.0.1 PI_RPC_PORT=9900 ./stt-comparator/target/release/pi-link
 [pi-rpc] 276 models available
 ```
 
+### Эмуляция устройства — `PI_LINK_PLATFORM`
+
+Платформа определяет легенду hint bar и привязку клавиш page navigation.
+На Mac по умолчанию — десктопные клавиши; env var переключает на Anbernic
+(полезно проверить как будет выглядеть легенда на устройстве).
+
+| Платформа | Select | Back | pageUp | pageDown |
+|---|---|---|---|---|
+| **Mac** (по умолчанию) | `Enter` | `Esc` | `Q` | `Z` |
+| **Anbernic** | `A` | `B` | `L1` | `R1` |
+
+```bash
+# Mac, видеть Anbernic-легенду (A/B/L1/R1):
+PI_LINK_PLATFORM=anbernic ./stt-comparator/target/release/pi-link
+
+# Mac, дефолт (Enter/Esc/Q/Z):
+./stt-comparator/target/release/pi-link
+```
+
+Build-time авто-определение: `linux + aarch64` → Anbernic, иначе Mac.
+Env var имеет приоритет над авто-определением.
+
 ## STT (sherpa-onnx)
 
 - Путь: `/storage/sherpa-onnx/`

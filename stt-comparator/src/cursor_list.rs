@@ -65,6 +65,12 @@ pub struct CursorList {
     /// Body font size that was current when `cached_content_h` was measured.
     /// Used to invalidate the cache when the theme font changes.
     cached_font_size: Option<f32>,
+    /// Last row_spacing passed to `draw()` — needed by `page_size()`
+    /// to derive the row pitch.
+    last_row_spacing: f32,
+    /// Last viewport height passed to `draw()` — the page size for
+    /// page up/down navigation.
+    last_viewport_h: f32,
 }
 
 impl CursorList {
@@ -73,6 +79,8 @@ impl CursorList {
             cursor: 0,
             cached_content_h: None,
             cached_font_size: None,
+            last_row_spacing: 0.0,
+            last_viewport_h: 0.0,
         }
     }
 
@@ -106,6 +114,47 @@ impl CursorList {
             return;
         }
         self.cursor = (self.cursor + 1) % n;
+    }
+
+    /// Number of rows visible in the current viewport.  Derived from the
+    /// cached content height and the last viewport size — no caller has to
+    /// know the row pitch.  Returns 1 as a floor.
+    pub fn page_size(&self, n: usize) -> usize {
+        if n == 0 {
+            return 0;
+        }
+        let pitch = match self.cached_content_h {
+            Some(total) => (total + self.last_row_spacing) / n as f32,
+            None => return 1,
+        };
+        if pitch <= 0.0 {
+            return 1;
+        }
+        ((self.last_viewport_h / pitch).floor() as usize).max(1)
+    }
+
+    /// Move cursor up by one page (visible rows).  **Clamps** at the top:
+    /// if fewer than a full page remains above the cursor, it stops at
+    /// row 0 instead of wrapping.  (Wrap-around is reserved for the
+    /// single-step `focus_up`/`focus_down`; a page jump that wrapped
+    /// would be disorienting.)
+    pub fn page_up(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let step = self.page_size(n).min(n);
+        self.cursor = self.cursor.saturating_sub(step);
+    }
+
+    /// Move cursor down by one page (visible rows).  **Clamps** at the
+    /// bottom: if fewer than a full page remains below the cursor, it
+    /// stops at the last row instead of wrapping.
+    pub fn page_down(&mut self, n: usize) {
+        if n == 0 {
+            return;
+        }
+        let step = self.page_size(n).min(n);
+        self.cursor = (self.cursor + step).min(n - 1);
     }
 
     // ── First-frame fallback ─────────────────────────────────────────────
@@ -190,6 +239,10 @@ impl CursorList {
     ) {
         let n = items.len();
         let content_h = viewport_h.max(0.0);
+
+        // Remember for page up/down size computation.
+        self.last_viewport_h = content_h;
+        self.last_row_spacing = row_spacing;
 
         ui.allocate_ui(
             egui::vec2(ui.available_width().max(0.0), content_h),
