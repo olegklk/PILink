@@ -1,4 +1,41 @@
 {
-  "nextId": 6,
-  "tasks": []
+  "nextId": 9,
+  "tasks": [
+    {
+      "id": "6",
+      "subject": "Создать wiki структуру по Karpathy pattern",
+      "description": "Wiki структура создана: index.md (навигация), device_cheatsheet.md (быстрый доступ), pi_rpc_protocol.md, pi_link_architecture.md, rpc_client_implementation.md, log.md, model_selector_ui.md, tasks.md, ui_dashboard_layout.md. anbernic_setup.md укорочен (удалён §10 PI RPC, добавлена ссылка на wiki). AGENTS.md переписан по Karpathy pattern (3 слоя: raw sources → wiki → schema).",
+      "status": "completed",
+      "activeForm": "Создаю wiki структуру",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784876409896,
+      "updatedAt": 1784887153672
+    },
+    {
+      "id": "7",
+      "subject": "Установить Obsidian и настроить vault на wiki/",
+      "description": "Obsidian 1.12.7 установлен через brew cask. Создан symlink /Applications/Obsidian.app. Нужно закоммитить изменения и дать пользователю инструкции как открыть vault.",
+      "status": "in_progress",
+      "activeForm": "Устанавливаю и настраиваю Obsidian",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784876409898,
+      "updatedAt": 1784887223484
+    },
+    {
+      "id": "8",
+      "subject": "Обновить AGENTS.md с инструкциями по wiki/Obsidian",
+      "description": "AGENTS.md переписан по Karpathy pattern: 3 слоя (raw sources → wiki → schema), инструкция всегда читать wiki/index.md первым, экономия токенов ~5×, операции ingest/query/lint, ссылка на Obsidian vault.",
+      "status": "completed",
+      "activeForm": "Обновляю AGENTS.md",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784876409899,
+      "updatedAt": 1784887170786
+    }
+  ]
 }
