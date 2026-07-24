@@ -16,14 +16,14 @@
     {
       "id": "7",
       "subject": "Установить Obsidian и настроить vault на wiki/",
-      "description": "Obsidian 1.12.7 установлен через brew cask. Создан symlink /Applications/Obsidian.app. Нужно закоммитить изменения и дать пользователю инструкции как открыть vault.",
-      "status": "in_progress",
+      "description": "Obsidian 1.12.7 установлен через brew cask. Пользователь может открыть vault командой: open -a Obsidian /Users/olegkolokolov/Projects/PIAssistent",
+      "status": "completed",
       "activeForm": "Устанавливаю и настраиваю Obsidian",
       "metadata": {},
       "blocks": [],
       "blockedBy": [],
       "createdAt": 1784876409898,
-      "updatedAt": 1784887223484
+      "updatedAt": 1784887331346
     },
     {
       "id": "8",

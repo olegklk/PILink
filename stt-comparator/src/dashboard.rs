@@ -1,20 +1,18 @@
 // PI Link — Dashboard mode.
 //
-// Full-screen layout with visual sections.  Sections can be informational
-// (tokens display) or interactive (model name, last session, new session).
-// Interactive sections respond to focus (d-pad / joystick navigation).
+// Full-screen layout with focusable sections:
+//   - Model name       (A → ModelSelector)
+//   - Last session     (A → SessionView)
+//   - New session [+]  (A → NewSession)
 //
-// Focus navigation: d-pad Up/Down or analog stick moves between sections.
-// A = activate focused section → open its fullscreen mode.
-// B = exit app (from dashboard).
+// B = exit app.
+// D-pad Up/Down moves focus between sections.
 
 use eframe::egui;
+
+use crate::hint_bar::{HintBar, HintButton};
 use crate::session::{PiRpcClient, RpcState};
 use crate::theme::*;
-
-// ── Height reserved for the bottom hint bar ─────────────────────────────
-const HINT_BAR_H: f32 = 44.0;
-const HINT_MARGIN: f32 = 8.0;
 
 // ── Focusable section indices ───────────────────────────────────────────
 
@@ -25,29 +23,10 @@ pub enum DashboardSection {
     NewSession,
 }
 
-impl DashboardSection {
-    /// All sections in vertical navigation order.
-    fn all() -> &'static [DashboardSection] {
-        &[
-            DashboardSection::ModelName,
-            DashboardSection::LastSession,
-            DashboardSection::NewSession,
-        ]
-    }
-
-    fn index(&self, has_session: bool) -> usize {
-        match self {
-            DashboardSection::ModelName => 0,
-            DashboardSection::LastSession => 1, // skipped if no session
-            DashboardSection::NewSession => if has_session { 2 } else { 1 },
-        }
-    }
-}
-
 // ── Dashboard state ─────────────────────────────────────────────────────
 
 pub struct Dashboard {
-    focused: usize, // index into visible sections list
+    focused: usize,
 }
 
 impl Dashboard {
@@ -60,28 +39,16 @@ impl Dashboard {
         sections[self.focused.min(sections.len().saturating_sub(1))]
     }
 
-    /// Move focus up (decrement index). Returns true if focus changed.
     pub fn focus_up(&mut self, _has_session: bool) -> bool {
-        if self.focused > 0 {
-            self.focused -= 1;
-            true
-        } else {
-            false
-        }
+        if self.focused > 0 { self.focused -= 1; true } else { false }
     }
 
-    /// Move focus down (increment index). Returns true if focus changed.
     pub fn focus_down(&mut self, has_session: bool) -> bool {
         let max = visible_sections(has_session).len();
-        if self.focused + 1 < max {
-            self.focused += 1;
-            true
-        } else {
-            false
-        }
+        if self.focused + 1 < max { self.focused += 1; true } else { false }
     }
 
-    // ── rendering ───────────────────────────────────────────────────────
+    // ─ rendering ───────────────────────────────────────────────────────
 
     pub fn draw(
         &mut self,
@@ -95,33 +62,31 @@ impl Dashboard {
             .frame(
                 egui::Frame::default()
                     .fill(BG)
-                    .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 4.0 }),
+                    .inner_margin(egui::Margin {
+                        left: PANEL_MARGIN_H,
+                        right: PANEL_MARGIN_H,
+                        top: PANEL_MARGIN_TOP,
+                        bottom: PANEL_MARGIN_BOTTOM,
+                    }),
             )
             .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                ui.spacing_mut().item_spacing = egui::vec2(SECTION_SPACING_X, SECTION_SPACING_Y);
 
-                // ── Header: connection dot | model name | tokens ──
+                // 1. Content — header + cards + new-session button
                 self.draw_header(ui, rpc, focused);
-
-                ui.add_space(8.0);
-
-                // ── Last session card (full width) ──────────────
+                ui.add_space(SECTION_SPACING_Y);
                 if has_session {
                     self.draw_last_session_card(ui, rpc, ctx, focused);
-                    ui.add_space(6.0);
+                    ui.add_space(SECTION_SPACING_Y);
                 }
-
-                // ── New session button (small square, left-aligned) ──
                 self.draw_new_session_button(ui, focused);
 
-                // ── Push hint bar to bottom edge ───────────────────
-                let remaining = ui.available_height() - (HINT_BAR_H + HINT_MARGIN);
+                // 2. Push cursor to the bottom, then render HintBar
+                let remaining = ui.available_height() - HINT_BAR_RESERVED;
                 if remaining > 0.0 {
                     ui.add_space(remaining);
                 }
-
-                // ── Bottom hint bar ─────────────────────────────────
-                self.draw_hint_bar(ui);
+                HintBar::show_from_slice(ui, &HINT_NAVIGATE_DASHBOARD);
             });
 
         None
@@ -135,20 +100,18 @@ impl Dashboard {
         rpc: &PiRpcClient,
         focused: DashboardSection,
     ) {
-        // Show placeholder until handshake delivers current model from PI daemon
         let model_text = rpc.current_model()
             .map(|m| m.display_name())
-            .unwrap_or_else(|| "\u{2026}".to_string());
+            .unwrap_or_else(|| "…".to_string());
         let tokens_text = rpc.token_usage().display_short();
 
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().item_spacing.x = HEADER_DOT_MODEL_GAP;
 
-            // Connection status dot
             let (conn_col, conn_label) = match rpc.state() {
                 RpcState::Connected => (STATUS_DONE, "●"),
                 RpcState::Connecting => (ACCENT_YELLOW, "◌"),
-                RpcState::Error(_) => (egui::Color32::from_rgb(220, 50, 50), "✗"),
+                RpcState::Error(_) => (egui::Color32::from_rgb(220, 50, 50), ""),
                 RpcState::Disconnected => (MUTED, "○"),
             };
             ui.label(
@@ -157,7 +120,6 @@ impl Dashboard {
                     .size(FONT_SMALL),
             );
 
-            // Model name (section 1: focused = yellow)
             let model_focused = focused == DashboardSection::ModelName;
             let model_col = if model_focused { ACCENT_YELLOW } else { WHITE };
             ui.label(
@@ -191,57 +153,54 @@ impl Dashboard {
             let session_focused = focused == DashboardSection::LastSession;
             let (status_col, status_bg) = match session.status {
                 crate::session::SessionStatus::Working =>
-                    (STATUS_WORKING, STATUS_WORKING.linear_multiply(0.15)),
+                    (STATUS_WORKING, STATUS_WORKING.linear_multiply(SESSION_CARD_BG_ALPHA)),
                 crate::session::SessionStatus::WaitingUserInput =>
-                    (STATUS_WAITING, STATUS_WAITING.linear_multiply(0.15)),
+                    (STATUS_WAITING, STATUS_WAITING.linear_multiply(SESSION_CARD_BG_ALPHA)),
                 crate::session::SessionStatus::Done =>
-                    (STATUS_DONE, STATUS_DONE.linear_multiply(0.15)),
+                    (STATUS_DONE, STATUS_DONE.linear_multiply(SESSION_CARD_BG_ALPHA)),
             };
 
             let section_frame = egui::Frame::default()
                 .fill(status_bg)
                 .stroke(egui::Stroke::new(
-                    if session_focused { 2.0 } else { 1.0 },
+                    if session_focused { SESSION_CARD_BORDER_W_FOCUS } else { SESSION_CARD_BORDER_W_NORMAL },
                     if session_focused { ACCENT_YELLOW } else { status_col },
                 ))
-                .rounding(egui::Rounding::same(8.0))
-                .inner_margin(egui::Margin::same(10.0));
+                .rounding(egui::Rounding::same(SESSION_CARD_ROUNDING))
+                .inner_margin(egui::Margin::same(SESSION_CARD_PADDING));
 
             section_frame.show(ui, |ui| {
-                // Always stretch to full available width
                 ui.set_min_width(ui.available_width().max(0.0));
 
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.set_min_width(ui.available_width().max(0.0));
-                        let title = truncate_two_lines(&session.title, 40);
+                        let title = truncate_two_lines(&session.title, SESSION_TITLE_MAX_CHARS);
                         ui.label(
                             egui::RichText::new(&title)
                                 .color(WHITE)
                                 .size(FONT_BODY)
                                 .strong(),
                         );
-                        ui.add_space(4.0);
+                        ui.add_space(STATUS_DOT_LABEL_GAP);
                         ui.horizontal(|ui| {
-                            // Status dot + label
-                            let dot_size = 6.0;
                             let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(dot_size, dot_size),
+                                egui::vec2(STATUS_DOT_DIAMETER, STATUS_DOT_DIAMETER),
                                 egui::Sense::hover(),
                             );
-                            ui.painter().circle_filled(rect.center(), 3.0, status_col);
+                            ui.painter().circle_filled(rect.center(), STATUS_DOT_RADIUS, status_col);
                             if session.status != crate::session::SessionStatus::Done {
                                 let t = ctx.input(|i| i.time);
-                                let pulse = ((t * 3.0).sin() * 0.5 + 0.5) as f32;
+                                let pulse = ((t * STATUS_PULSE_FREQ).sin() * 0.5 + 0.5) as f32;
                                 let pulse_col = egui::Color32::from_rgba_unmultiplied(
                                     status_col.r(), status_col.g(), status_col.b(),
-                                    (pulse * 200.0) as u8,
+                                    (pulse * STATUS_PULSE_ALPHA_MAX) as u8,
                                 );
                                 let (rect2, _) = ui.allocate_exact_size(
-                                    egui::vec2(dot_size, dot_size),
+                                    egui::vec2(STATUS_DOT_DIAMETER, STATUS_DOT_DIAMETER),
                                     egui::Sense::hover(),
                                 );
-                                ui.painter().circle_filled(rect2.center(), 2.5, pulse_col);
+                                ui.painter().circle_filled(rect2.center(), STATUS_PULSE_RADIUS, pulse_col);
                             }
                             ui.label(
                                 egui::RichText::new(session.status.label())
@@ -255,13 +214,11 @@ impl Dashboard {
         }
     }
 
-    // ── New Session button (small square, left-aligned) ─────────────────
+    // ─ New Session button (small square, left-aligned) ─────────────────
 
     fn draw_new_session_button(&self, ui: &mut egui::Ui, focused: DashboardSection) {
         let new_session_focused = focused == DashboardSection::NewSession;
-        let btn_size = 72.0;
 
-        // Left-align the small button
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             let ns_frame = egui::Frame::default()
                 .fill(if new_session_focused {
@@ -270,16 +227,15 @@ impl Dashboard {
                     STATUS_WORKING.linear_multiply(0.25)
                 })
                 .stroke(egui::Stroke::new(
-                    if new_session_focused { 2.0 } else { 1.5 },
+                    if new_session_focused { SESSION_CARD_BORDER_W_FOCUS } else { 1.5 },
                     if new_session_focused { ACCENT_YELLOW } else { STATUS_WORKING },
                 ))
-                .rounding(egui::Rounding::same(10.0))
+                .rounding(egui::Rounding::same(NEW_SESSION_BTN_ROUNDING))
                 .inner_margin(egui::Margin::same(0.0));
 
             ns_frame.show(ui, |ui| {
-                // Allocate exact button size, then center text inside
                 let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(btn_size, btn_size),
+                    egui::vec2(NEW_SESSION_BTN_SIZE, NEW_SESSION_BTN_SIZE),
                     egui::Sense::hover(),
                 );
                 ui.painter().text(
@@ -292,31 +248,17 @@ impl Dashboard {
             });
         });
     }
-
-    // ── Bottom hint bar ─────────────────────────────────────────────────
-
-    fn draw_hint_bar(&self, ui: &mut egui::Ui) {
-        // Reserve remaining width
-        let w = ui.available_width().max(0.0);
-
-        egui::Frame::default()
-            .fill(egui::Color32::from_rgb(40, 44, 60))
-            .rounding(egui::Rounding::same(6.0))
-            .inner_margin(egui::Margin { left: 16.0, right: 12.0, top: 8.0, bottom: 6.0 })
-            .show(ui, |ui| {
-                ui.set_width(w);
-                ui.set_height(HINT_BAR_H - 14.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new("⇅: Navigate   A: Select   B: Exit")
-                            .color(WHITE)
-                            .size(FONT_HINT)
-                            .strong(),
-                    );
-                });
-            });
-    }
 }
+
+// ── module-private button sets ──────────────────────────────────────────
+
+static HINT_NAVIGATE_DASHBOARD: [HintButton; 3] = [
+    HintButton::new("↑↓", "Navigate"),
+    HintButton::new("A", "Select"),
+    HintButton::new("B", "Exit"),
+];
+
+// ─ helpers ─────────────────────────────────────────────────────────────
 
 fn visible_sections(has_session: bool) -> Vec<DashboardSection> {
     let mut sections = vec![DashboardSection::ModelName];

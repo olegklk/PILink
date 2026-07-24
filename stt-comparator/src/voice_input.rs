@@ -160,11 +160,10 @@ impl VoiceInput {
             });
         });
 
-        ui.add_space(4.0);
+        ui.add_space(VOICE_TEXT_PADDING);
 
         // Text area
-        let metrics_h = 40.0;
-        let text_h = (available_size.y - metrics_h - 4.0).max(120.0);
+        let text_h = (available_size.y - VOICE_METRICS_H - VOICE_TEXT_PADDING).max(VOICE_TEXT_MIN_H);
 
         // Get engine's current live output
         let engine_text = {
@@ -253,16 +252,5 @@ impl VoiceInput {
             });
         });
 
-        ui.add_space(6.0);
-
-        // Button hints
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(
-                egui::RichText::new("A:Start/Stop  Y:Clear  ⇅:Scroll")
-                    .color(MUTED)
-                    .size(FONT_MICRO),
-            );
-        });
     }
 }

@@ -104,3 +104,11 @@ tags: [log, meta]
 ---
 
 *End of log*
+
+## [2026-07-24] refactor | HintBar + retro pixel font
+
+- Extracted hint bar into reusable `HintBar` component (`src/hint_bar.rs`)
+- Added "Press Start 2P" pixel font (Latin + Cyrillic)
+- All four modes (Dashboard, ModelSelector, SessionView, NewSession) share the widget
+- Built-in button sets: `HINT_NAVIGATE`, `HINT_SELECT_BACK`, `hint_scroll_back`, `HINT_VOICE`, `HINT_TEXT`
+- Retro console colour palette with cyan accent

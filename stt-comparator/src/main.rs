@@ -12,6 +12,7 @@
 
 mod app;
 mod dashboard;
+mod hint_bar;
 mod session;
 mod stt;
 mod theme;
@@ -29,5 +30,22 @@ fn main() -> eframe::Result {
             .with_fullscreen(false),
         ..Default::default()
     };
-    eframe::run_native("PI Link", opts, Box::new(move |_cc| Ok(Box::new(App::new()))))
+    eframe::run_native("PI Link", opts, Box::new(move |cc| {
+        // ── Load retro pixel font (Press Start 2P) ────────────────
+        //    Supports Latin + Cyrillic. Pixel-console aesthetic out of the box.
+        let font_bytes = include_bytes!("../assets/fonts/PressStart2P-Regular.ttf");
+        eprintln!("[PI Link] font: {} bytes", font_bytes.len());
+        let mut fonts = egui::FontDefinitions::default();
+        fonts
+            .font_data
+            .insert("press_start_2p".into(), egui::FontData::from_static(font_bytes));
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().clear();
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().push("press_start_2p".into());
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().clear();
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().push("press_start_2p".into());
+        eprintln!("[PI Link] font families: {:?}", fonts.families);
+        cc.egui_ctx.set_fonts(fonts);
+
+        Ok(Box::new(App::new()))
+    }))
 }

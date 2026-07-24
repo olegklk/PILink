@@ -35,7 +35,7 @@
 
 | Page | Description | Tags |
 |---|---|---|
-| [[ui_dashboard_layout]] | Dashboard: hint bar pinned, small [+] button, text fallback, real init | `ui, dashboard` |
+| [[ui_dashboard_layout]] | Dashboard + HintBar: pixel-шрифт Press Start 2P, единый hint bar, все 4 режима. | `ui, dashboard, font` |
 | [[model_selector_ui]] | ModelSelector: cursor (→) vs selected (★), wrap-around, centering scroll | `ui, selector` |
 
 ## Хронология
@@ -59,7 +59,7 @@
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-07-24**
+- Последнее обновление: **2026-07-24** (HintBar + Press Start 2P font)
 
 ---
 

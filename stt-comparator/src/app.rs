@@ -11,18 +11,22 @@ use eframe::egui;
 use std::time::Instant;
 
 use crate::dashboard::{Dashboard, DashboardSection};
+use crate::hint_bar::{HintBar, HintButton,
+    HINT_SELECT_BACK, HINT_VOICE, HINT_TEXT, hint_scroll_back};
 use crate::session::PiRpcClient;
 use crate::stt::SttPhase;
-use crate::theme::*;
 use crate::voice_input::VoiceInput;
+use crate::theme::*;
 
-// ── Warmup guard ────────────────────────────────────────────────────────
-
+// ── Warmup period ───────────────────────────────────────────────────
+/// Ignore keyboard input during the first 3 seconds after startup.
 const WARMUP_SECS: f32 = 3.0;
 
-// ── Shared hint bar constants (fullscreen modes) ───────────────────────
-const HINT_BAR_H_APP: f32 = 44.0;
-const HINT_MARGIN_APP: f32 = 8.0;
+// ── Dialog dimensions ─────────────────────────────────────────────
+/// Width of the "clear input" confirmation dialog.
+const DIALOG_WIDTH_CLEAR: f32 = 360.0;
+/// Width of the "save draft" confirmation dialog.
+const DIALOG_WIDTH_DRAFT: f32 = 380.0;
 
 // ── Mode enum ───────────────────────────────────────────────────────────
 
@@ -315,7 +319,7 @@ impl App {
             let elapsed = vi.born.elapsed().as_secs();
             match vi.phase() {
                 SttPhase::Failed(_) => false,
-                SttPhase::Loading if elapsed > 5 => false,
+                SttPhase::Loading if elapsed as u64 >= STT_LOADING_TIMEOUT_SECS => false,
                 _ => true,
             }
         } else {
@@ -346,13 +350,13 @@ impl App {
                     .frame(
                         egui::Frame::default()
                             .fill(PANEL_BG)
-                            .stroke(egui::Stroke::new(2.0, ACCENT_YELLOW))
-                            .rounding(egui::Rounding::same(12.0))
-                            .inner_margin(egui::Margin::same(16.0)),
+                            .stroke(egui::Stroke::new(DIALOG_BORDER_W, ACCENT_YELLOW))
+                            .rounding(egui::Rounding::same(DIALOG_ROUNDING))
+                            .inner_margin(egui::Margin::same(DIALOG_PADDING)),
                     )
                     .title_bar(false)
                     .show(ctx, |ui| {
-                        ui.set_width(360.0);
+                        ui.set_width(DIALOG_WIDTH_CLEAR);
                         ui.vertical_centered(|ui| {
                             ui.label(
                                 egui::RichText::new("Очистить поле ввода?")
@@ -360,7 +364,7 @@ impl App {
                                     .size(FONT_BODY)
                                     .strong(),
                             );
-                            ui.add_space(12.0);
+                            ui.add_space(DIALOG_TITLE_HINT_GAP);
                             ui.label(
                                 egui::RichText::new("A: Да  B: Нет")
                                     .color(MUTED)
@@ -377,13 +381,13 @@ impl App {
                     .frame(
                         egui::Frame::default()
                             .fill(PANEL_BG)
-                            .stroke(egui::Stroke::new(2.0, ACCENT_YELLOW))
-                            .rounding(egui::Rounding::same(12.0))
-                            .inner_margin(egui::Margin::same(16.0)),
+                            .stroke(egui::Stroke::new(DIALOG_BORDER_W, ACCENT_YELLOW))
+                            .rounding(egui::Rounding::same(DIALOG_ROUNDING))
+                            .inner_margin(egui::Margin::same(DIALOG_PADDING)),
                     )
                     .title_bar(false)
                     .show(ctx, |ui| {
-                        ui.set_width(380.0);
+                        ui.set_width(DIALOG_WIDTH_DRAFT);
                         ui.vertical_centered(|ui| {
                             ui.label(
                                 egui::RichText::new("Сохранить в черновик?")
@@ -391,7 +395,7 @@ impl App {
                                     .size(FONT_BODY)
                                     .strong(),
                             );
-                            ui.add_space(12.0);
+                            ui.add_space(DIALOG_TITLE_HINT_GAP);
                             ui.label(
                                 egui::RichText::new("A: Да (сохранить)  B: Нет (отменить)")
                                     .color(MUTED)
@@ -419,7 +423,12 @@ impl App {
             .frame(
                 egui::Frame::default()
                     .fill(BG)
-                    .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 4.0 }),
+                    .inner_margin(egui::Margin {
+                left: PANEL_MARGIN_H,
+                right: PANEL_MARGIN_H,
+                top: PANEL_MARGIN_TOP,
+                bottom: PANEL_MARGIN_BOTTOM,
+            }),
             )
             .show(ctx, |ui| {
                 ui.label(
@@ -428,10 +437,10 @@ impl App {
                         .size(FONT_TITLE)
                         .strong(),
                 );
-                ui.add_space(6.0);
+                ui.add_space(SECTION_SPACING_Y);
 
                 // Reserve space for the bottom hint bar
-                let content_h = ui.available_height() - HINT_BAR_H_APP - HINT_MARGIN_APP;
+                let content_h = ui.available_height() - HINT_BAR_RESERVED;
 
                 ui.allocate_ui(
                     egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
@@ -446,8 +455,7 @@ impl App {
                         }
 
                         // Compute scroll offset to keep cursor in center (pin to edges)
-                        let row_h = 22.0; // row height including spacing
-                        let visible_rows = (ui.available_height() / row_h).floor().max(1.0) as usize;
+                        let visible_rows = (ui.available_height() / MODEL_SELECTOR_ROW_H).floor().max(1.0) as usize;
                         let half = visible_rows / 2;
 
                         let scroll_offset = if n <= visible_rows {
@@ -455,9 +463,9 @@ impl App {
                         } else if cursor < half {
                             0.0 // pin to top
                         } else if cursor > n - (visible_rows - half) {
-                            (n - visible_rows) as f32 * row_h // pin to bottom
+                            (n - visible_rows) as f32 * MODEL_SELECTOR_ROW_H // pin to bottom
                         } else {
-                            (cursor as f32 - half as f32) * row_h // cursor in center
+                            (cursor as f32 - half as f32) * MODEL_SELECTOR_ROW_H // cursor in center
                         };
 
                         let sa = egui::ScrollArea::vertical()
@@ -466,7 +474,7 @@ impl App {
 
                         sa.show(ui, |ui| {
                             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.spacing_mut().item_spacing.y = MODEL_SELECTOR_ROW_GAP;
                                 for (i, model) in models.iter().enumerate() {
                                     let is_selected = selected_idx == Some(i);
                                     let is_cursor = i == cursor;
@@ -509,8 +517,13 @@ impl App {
                                         Some(c) => Some(
                                             egui::Frame::default()
                                                 .fill(c)
-                                                .rounding(egui::Rounding::same(4.0))
-                                                .inner_margin(egui::Margin { left: 4.0, right: 4.0, top: 2.0, bottom: 2.0 })
+                                                .rounding(egui::Rounding::same(MODEL_SELECTOR_HIGHLIGHT_ROUNDING))
+                                                .inner_margin(egui::Margin {
+                                                    left: MODEL_SELECTOR_HIGHLIGHT_PADDING_H,
+                                                    right: MODEL_SELECTOR_HIGHLIGHT_PADDING_H,
+                                                    top: MODEL_SELECTOR_HIGHLIGHT_PADDING_V,
+                                                    bottom: MODEL_SELECTOR_HIGHLIGHT_PADDING_V,
+                                                })
                                         ),
                                         None => None,
                                     };
@@ -539,29 +552,7 @@ impl App {
                 );
 
                 // ── Bottom hint bar ─────────────────────────────────────
-                ui.add_space(HINT_MARGIN_APP);
-                self.draw_app_hint_bar(ui, "⇅:Navigate   A:Select   B:Back");
-            });
-    }
-
-    /// Shared bottom hint bar widget used for all fullscreen modes.
-    fn draw_app_hint_bar(&self, ui: &mut egui::Ui, text: &str) {
-        let w = ui.available_width().max(0.0);
-        egui::Frame::default()
-            .fill(egui::Color32::from_rgb(40, 44, 60))
-            .rounding(egui::Rounding::same(6.0))
-            .inner_margin(egui::Margin { left: 16.0, right: 12.0, top: 8.0, bottom: 6.0 })
-            .show(ui, |ui| {
-                ui.set_width(w);
-                ui.set_height(HINT_BAR_H_APP - 14.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new(text)
-                            .color(WHITE)
-                            .size(FONT_HINT)
-                            .strong(),
-                    );
-                });
+                HintBar::show_from_slice(ui, &HINT_SELECT_BACK);
             });
     }
 
@@ -574,7 +565,7 @@ impl App {
             }
         };
 
-        let page_size = 4; // messages per page
+        let page_size = SESSION_PAGE_SIZE;
         let start = self.session_scroll * page_size;
         let end = (start + page_size).min(session.messages.len());
         let visible = &session.messages[start..end];
@@ -583,11 +574,16 @@ impl App {
             .frame(
                 egui::Frame::default()
                     .fill(BG)
-                    .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 4.0 }),
+                    .inner_margin(egui::Margin {
+                        left: PANEL_MARGIN_H,
+                        right: PANEL_MARGIN_H,
+                        top: PANEL_MARGIN_TOP,
+                        bottom: PANEL_MARGIN_BOTTOM,
+                    }),
             )
             .show(ctx, |ui| {
                 // Reserve space for the bottom hint bar
-                let content_h = ui.available_height() - HINT_BAR_H_APP - HINT_MARGIN_APP;
+                let content_h = ui.available_height() - HINT_BAR_RESERVED;
 
                 ui.allocate_ui(
                     egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
@@ -617,7 +613,7 @@ impl App {
                             });
                         });
 
-                        ui.add_space(6.0);
+                        ui.add_space(SECTION_SPACING_Y);
 
                         // Messages area with frame
                         let avail_h = ui.available_height();
@@ -628,7 +624,7 @@ impl App {
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
                                     ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                        ui.spacing_mut().item_spacing.y = 8.0;
+                                        ui.spacing_mut().item_spacing.y = MESSAGE_SPACING_Y;
                                         for msg in visible {
                                             let (col, prefix) = match msg.role {
                                                 crate::session::MessageRole::System =>
@@ -651,10 +647,7 @@ impl App {
                 );
 
                 // ── Bottom hint bar ─────────────────────────────────────
-                ui.add_space(HINT_MARGIN_APP);
-                self.draw_app_hint_bar(ui, &format!(
-                    "⇅:Scroll   B:Back   [{}/{}]", start + 1, session.messages.len()
-                ));
+                HintBar::show_from_slice(ui, &hint_scroll_back(start + 1, session.messages.len()));
             });
     }
 }
@@ -672,7 +665,7 @@ impl eframe::App for App {
             self.handle_keys(ctx);
         }
 
-        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        ctx.request_repaint_after(std::time::Duration::from_millis(REPAINT_INTERVAL_MS));
 
         // Render current mode
         match &self.mode {
@@ -690,7 +683,12 @@ impl eframe::App for App {
                     .frame(
                         egui::Frame::default()
                             .fill(BG)
-                            .inner_margin(egui::Margin { left: 12.0, right: 12.0, top: 10.0, bottom: 4.0 }),
+                            .inner_margin(egui::Margin {
+                                left: PANEL_MARGIN_H,
+                                right: PANEL_MARGIN_H,
+                                top: PANEL_MARGIN_TOP,
+                                bottom: PANEL_MARGIN_BOTTOM,
+                            }),
                     )
                     .show(ctx, |ui| {
                         // Determine if VoiceInput is usable (STT loaded)
@@ -698,7 +696,7 @@ impl eframe::App for App {
                         let use_voice = self.voice_is_usable();
 
                         // Reserve space for hint bar at bottom
-                        let content_h = ui.available_height() - HINT_BAR_H_APP - HINT_MARGIN_APP;
+                        let content_h = ui.available_height() - HINT_BAR_RESERVED;
 
                         ui.allocate_ui(
                             egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
@@ -717,8 +715,8 @@ impl eframe::App for App {
                                             .size(FONT_BODY)
                                             .strong(),
                                     );
-                                    ui.add_space(4.0);
-                                    let text_h = (ui.available_height() - 40.0).max(120.0);
+                                    ui.add_space(VOICE_TEXT_PADDING);
+                                    let text_h = (ui.available_height() - VOICE_METRICS_H).max(VOICE_TEXT_MIN_H);
 
                                     frame_panel().show(ui, |ui| {
                                         ui.set_height(text_h);
@@ -727,7 +725,7 @@ impl eframe::App for App {
                                             egui::TextEdit::multiline(text)
                                                 .hint_text("Type your prompt here…")
                                                 .desired_width(f32::INFINITY)
-                                                .desired_rows(10)
+                                                .desired_rows(TEXT_EDIT_DESIRED_ROWS)
                                                 .show(ui);
                                         }
                                     });
@@ -736,13 +734,12 @@ impl eframe::App for App {
                         );
 
                         // ── Bottom hint bar ─────────────────────────────
-                        ui.add_space(HINT_MARGIN_APP);
-                        let hint_text = if use_voice {
-                            "A:Record   X:Send   Y:Clear   B:Back"
+                        let buttons: &[HintButton] = if use_voice {
+                            &HINT_VOICE
                         } else {
-                            "X:Send   Y:Clear   B:Back"
+                            &HINT_TEXT
                         };
-                        self.draw_app_hint_bar(ui, hint_text);
+                        HintBar::show_from_slice(ui, buttons);
                     });
             }
         }
