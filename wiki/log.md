@@ -12,6 +12,26 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-25] fix | CursorList scroll drift — absolute formula + measured pitch
+
+**Проблема:** При длительной навигации ↑/↓ накапливалась ошибка скролла, курсор уходил за пределы экрана. Плюс при каждом нажатии — осцилляция (список прыгал туда-сюда).
+
+**Корни:**
+1. Формула `cursor * assumed_row_h` — расхождение с реальной высотой виджета.
+2. `ui.cursor().min.y` внутри ScrollArea = viewport-координата → feedback loop.
+
+**Решение:**
+- Формула абсолютная: `(cursor + 0.5) * row_pitch`, пересчёт каждый кадр.
+- Pitch = `y_start[1] - y_start[0]` (scroll-invariant, меряется в том же проходе).
+- Кешируется с инвалидацией по изменению Body font size.
+- ModelSelector упрощён: курсор = cyan текст (ACCENT) вместо background + padding.
+
+**Преимущества:** null drift, O(1), нет feedback loop.
+
+**Файлы:** `cursor_list.rs`, `model_selector.rs`
+
+---
+
 ## [2026-07-24] restructure | Wiki rebuilt following Karpathy pattern
 
 **Что сделано:**

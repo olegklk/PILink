@@ -8,67 +8,86 @@ related: [[ui_dashboard_layout]], [[model_selector_ui]]
 
 > Коммит `a146443` (2026-07-24). Рефакторинг: извлечение переиспользуемых
 > модулей из inline-кода в `app.rs` / `dashboard.rs`.
+>
+> Обновление 2026-07-25: CursorList — новый алгоритм скролла, ModelSelector
+> упрощен до цветового индикатора курсора.
 
 ## Компоненты
 
 | Файл | Компонент | Назначение |
 |---|---|---|
 | `hint_bar.rs` | `HintBar`, `HintButton` | Прижатый книзу bar с подсказками кнопок. Принимает массив кнопок, рисует `[A] Label [B] Back`. Всегда полная ширина, фиксированная высота. |
-| `cursor_list.rs` | `CursorList<T>` | Generic scrollable список с wrap-around курсором. Принимает closure для рендера строки. Базовый кирпич для ModelSelector и любых других списков с клавиатурной навигацией. |
-| `model_selector.rs` | `ModelSelector` | Построен на `CursorList<Model>`. Рисует список моделей со статусами (★ selected, → cursor, ▶ both). Возвращает `ModelSelectorAction` (None, Select, Cancel). |
-| `screen_header.rs` | `ScreenHeader`, `ConnectionDot`, `PulsingDot` | Общий header для всех экранов. Слева — title, справа — connection dot + optional trailing (tokens, status). `ConnectionDot` отображает цвет/глиф по `RpcState`. `PulsingDot` — анимированный пульс для live-индикаторов. |
+| `cursor_list.rs` | `CursorList` | Generic scrollable список с wrap-around курсором. Принимает closure для рендера строки. Базовый кирпич для ModelSelector. |
+| `model_selector.rs` | `ModelSelector` | Построен на `CursorList<Model>`. Список моделей с навигацией ↑/↓. Возвращает `ModelSelectorAction` (None, Select, Cancel). |
+| `screen_header.rs` | `ScreenHeader`, `ConnectionDot`, `PulsingDot` | Общий header для всех экранов. Слева — title, справа — connection dot + optional trailing (tokens, status). |
+
+## CursorList — алгоритм скролла
+
+**Формула** (абсолютная, пересчитывается каждый кадр):
+
+```
+cursor_center_y = (cursor + 0.5) * row_pitch
+scroll_offset   = clamp(cursor_center_y - viewport_h / 2, 0, max_scroll)
+max_scroll      = max(0, n * row_pitch - viewport_h)
+```
+
+Ключевые свойства:
+- **Stateless** — offset зависит только от `cursor` и `row_pitch`, нет накопления ошибки.
+- **No feedback loop** — `row_pitch` измеряется внутри того же прохода где и рендер.
+- `y_start[1] - y_start[0]` scroll-invariant (transform cancels).
+
+**Кеширование pitch**:
+- `cached_row_pitch` — расстояние между вершинами двух соседних строк.
+- `cached_font_size` — ключ инвалидации; при смене Body-font кеш пересоздаётся автоматически.
+- Первый кадр: font-based estimate → render → измерение → кеш.
+- Кадр 2+: используем кеш (однопроходный рендер).
+
+**Edge-поведение** (natural clamp):
+- Cursor в середине → по центру экрана.
+- Cursor у начала/конца → прижимается к верху/низу вьюпорта.
+- Wrap-around: offset прыгает с max до 0 за один шаг.
+
+## ModelSelector — визуальные состояния
+
+Упрощена до **цветового индикатора** — без изменения высоты строк и padding:
+
+| Состояние | Цвет текста |
+|---|---|
+| normal | WHITE |
+| selected (текущая модель) | ACCENT_YELLOW |
+| cursor (навигация) | ACCENT (cyan) |
+| selected + cursor | ACCENT (cursor wins) |
+
+**Преимущества**: одинаковая высота всех строк → формула скролла точная, нет зависимости курсорной строки от смещения соседей.
 
 ## Модель состояния подключения
 
-`session.rs` добавлен enum `ModelAvailability<'_>`:
+`session.rs` — enum `ModelAvailability<'_>`:
 
 ```rust
 pub enum ModelAvailability<'a> {
-    Connecting { elapsed_secs: f32 },     // handshake в процессе (< 10с)
-    RelayUnavailable { elapsed_secs: f32 }, // таймаут 10с, PI не отвечает
-    Available(&'a [Model]),                // ответ получен
+    Connecting { elapsed_secs: f32 },     // handshake (< 10с)
+    RelayUnavailable { elapsed_secs: f32 }, // timeout 10с
+    Available(&'a [Model]),                // ok
 }
 ```
 
-`PiRpcClient` трекает:
-- `first_poll_at: Option<Instant>` — время первого poll()
-- `models_handshake_done: bool` — флаг прихода `get_available_models`
-
-Метод `pub fn model_availability(&self) -> ModelAvailability<'_>` — точка
-интеграции с UI. Таймаут: `MODEL_HANDSHAKE_TIMEOUT_SECS = 10.0`.
+`PiRpcClient::model_availability()` — точка интеграции с UI.
 
 ## Контракт использования
 
 ```rust
-// В каждом режиме:
 egui::CentralPanel::default().show(ctx, |ui| {
-    // 1. Header (всегда)
-    ScreenHeader::new("Title")
-        .trailing_text("trailing", WHITE)   // опционально
-        .draw(ui, rpc);
+    ScreenHeader::new("Title").draw(ui, rpc);
     ui.add_space(6.0);
-
-    // 2. Content (reserving HINT_BAR_RESERVED снизу)
     let content_h = ui.available_height() - HINT_BAR_RESERVED;
     ui.allocate_ui(vec2(w, content_h), |ui| { /* main content */ });
-
-    // 3. HintBar (всегда)
     HintBar::show_from_slice(ui, &HINT_NAVIGATE);
 });
 ```
 
-## Что ещё можно декомпозировать
-
-- `VoiceInput.draw` — имеет inline `metrics_h`, `text_h = avail - 40 - 4`.
-  Может использовать константы `VOICE_METRICS_H`, `VOICE_TEXT_MIN_H`.
-  ✅ Уже вынесено в theme.rs (VOICE_METRICS_H = 40, VOICE_TEXT_MIN_H = 120).
-- Pulse-логика в `dashboard.rs::draw_last_session_card` дублируется.
-  Кандидат на `PulsingDot::show()`.
-- `SessionView` header — сейчас inline, можно завернуть в ScreenHeader.
-- NewSession "✎ Text Input" — инлайн. Кандидат на ScreenHeader.
-
 ## Метрики
 
-- Новые компоненты: **3** файла (cursor_list, model_selector, screen_header)
-- Удалено magic-constants из app.rs: **~30** значений
-- Сокращение inline-кода в draw-методах: **~200 строк** в app.rs
+- Компоненты: 3 файла (cursor_list, model_selector, screen_header)
+- Упрощение: убран `Frame`+padding у курсора, убраны `HIGHLIGHT_PADDING_*` для ModelSelector
+- Scroll accuracy: нулевой drift (абсолютная формула + измеренный pitch)

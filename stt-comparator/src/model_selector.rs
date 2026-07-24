@@ -8,16 +8,16 @@
 // Built on top of the generic [CursorList](crate::cursor_list::CursorList) component.
 //
 // Visual states:
-//   - selected (current active model): yellow text, no background
-//   - cursor (navigating target): white text + accent background
-//   - selected + cursor: yellow text (primary focus indicator)
-//   - normal: plain white text
+//   - selected (current active model): yellow text
+//   - cursor (navigating target): cyan text
+//   - selected + cursor: cyan text (cursor wins — cyan = "I'm navigating here")
+//   - normal: white text
 
 use eframe::egui;
 
 use crate::cursor_list::CursorList;
 use crate::session::Model;
-use crate::theme::*;
+use crate::theme::{ACCENT, ACCENT_YELLOW, FONT_BODY, MODEL_SELECTOR_ROW_GAP, MUTED, WHITE};
 
 // ── Prefix symbols ─────────────────────────────────────────────────────
 const PREFIX_SELECTED_CURSOR: &str = "▶ ";
@@ -92,71 +92,46 @@ impl ModelSelector {
         }
 
         let selected = self.selected_idx;
-        let _cursor = self.list.cursor();
 
         self.list.draw(
             ui,
             models,
             viewport_h,
-            MODEL_SELECTOR_ROW_H,
             MODEL_SELECTOR_ROW_GAP,
-            |ui, models, cursor, _n| {
-                for (i, model) in models.iter().enumerate() {
-                    let is_selected = i == selected;
-                    let is_cursor = i == cursor;
+            |ui, i, model, is_cursor| {
+                let is_selected = i == selected;
 
-                    // Prefix: ★ (selected), → (cursor), ▶ (both), empty (none)
-                    let prefix = if is_selected && is_cursor {
-                        PREFIX_SELECTED_CURSOR
-                    } else if is_selected {
-                        PREFIX_SELECTED
-                    } else if is_cursor {
-                        PREFIX_CURSOR
-                    } else {
-                        PREFIX_EMPTY
-                    };
+                // Prefix: ★ (selected), → (cursor), ▶ (both), empty (none)
+                let prefix = if is_selected && is_cursor {
+                    PREFIX_SELECTED_CURSOR
+                } else if is_selected {
+                    PREFIX_SELECTED
+                } else if is_cursor {
+                    PREFIX_CURSOR
+                } else {
+                    PREFIX_EMPTY
+                };
 
-                    let text = format!("{}{}/{}", prefix, model.provider, model.model);
+                let text = format!("{}{}/{}", prefix, model.provider, model.model);
 
-                    // Colors:
-                    //   selected (current model): yellow — always "in focus"
-                    //   cursor target: white + accent background
-                    //   normal: white
-                    let (col, bg) = if is_selected {
-                        (ACCENT_YELLOW, None)
-                    } else if is_cursor {
-                        (WHITE, Some(SECTION_FOCUS_BG))
-                    } else {
-                        (WHITE, None)
-                    };
+                // Colors:
+                //   cursor: cyan (ACCENT) — primary focus indicator
+                //   selected only: yellow
+                //   normal: white
+                let col = if is_cursor {
+                    ACCENT
+                } else if is_selected {
+                    ACCENT_YELLOW
+                } else {
+                    WHITE
+                };
 
-                    if let Some(bg_col) = bg {
-                        egui::Frame::default()
-                            .fill(bg_col)
-                            .rounding(egui::Rounding::same(MODEL_SELECTOR_HIGHLIGHT_ROUNDING))
-                            .inner_margin(egui::Margin {
-                                left:  MODEL_SELECTOR_HIGHLIGHT_PADDING_H,
-                                right: MODEL_SELECTOR_HIGHLIGHT_PADDING_H,
-                                top:   MODEL_SELECTOR_HIGHLIGHT_PADDING_V,
-                                bottom:MODEL_SELECTOR_HIGHLIGHT_PADDING_V,
-                            })
-                            .show(ui, |ui| {
-                                ui.label(
-                                    egui::RichText::new(&text)
-                                        .color(col)
-                                        .size(FONT_BODY)
-                                        .strong(),
-                                );
-                            });
-                    } else {
-                        ui.label(
-                            egui::RichText::new(&text)
-                                .color(col)
-                                .size(FONT_BODY)
-                                .strong(),
-                        );
-                    }
-                }
+                ui.label(
+                    egui::RichText::new(&text)
+                        .color(col)
+                        .size(FONT_BODY)
+                        .strong(),
+                );
             },
         );
 
