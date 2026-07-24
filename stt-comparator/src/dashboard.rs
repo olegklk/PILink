@@ -11,7 +11,8 @@
 use eframe::egui;
 
 use crate::hint_bar::{HintBar, HintButton};
-use crate::session::{PiRpcClient, RpcState};
+use crate::screen_header::ScreenHeader;
+use crate::session::PiRpcClient;
 use crate::theme::*;
 
 // ── Focusable section indices ───────────────────────────────────────────
@@ -105,39 +106,11 @@ impl Dashboard {
             .unwrap_or_else(|| "…".to_string());
         let tokens_text = rpc.token_usage().display_short();
 
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = HEADER_DOT_MODEL_GAP;
-
-            let (conn_col, conn_label) = match rpc.state() {
-                RpcState::Connected => (STATUS_DONE, "●"),
-                RpcState::Connecting => (ACCENT_YELLOW, "◌"),
-                RpcState::Error(_) => (egui::Color32::from_rgb(220, 50, 50), ""),
-                RpcState::Disconnected => (MUTED, "○"),
-            };
-            ui.label(
-                egui::RichText::new(conn_label)
-                    .color(conn_col)
-                    .size(FONT_SMALL),
-            );
-
-            let model_focused = focused == DashboardSection::ModelName;
-            let model_col = if model_focused { ACCENT_YELLOW } else { WHITE };
-            ui.label(
-                egui::RichText::new(&model_text)
-                    .color(model_col)
-                    .size(FONT_TITLE)
-                    .strong(),
-            );
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(&tokens_text)
-                        .color(WHITE)
-                        .size(FONT_TITLE)
-                        .strong(),
-                );
-            });
-        });
+        let title_col = if focused == DashboardSection::ModelName { ACCENT_YELLOW } else { WHITE };
+        ScreenHeader::new(&model_text)
+            .title_color(title_col)
+            .trailing_text(&tokens_text, WHITE)
+            .draw(ui, rpc);
     }
 
     // ── Last Session card (full width) ──────────────────────────────────

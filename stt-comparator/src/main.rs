@@ -11,8 +11,11 @@
 #![allow(dead_code)]
 
 mod app;
+mod cursor_list;
 mod dashboard;
 mod hint_bar;
+mod model_selector;
+mod screen_header;
 mod session;
 mod stt;
 mod theme;

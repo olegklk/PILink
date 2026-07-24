@@ -1,4 +1,83 @@
 {
-  "nextId": 6,
-  "tasks": []
+  "nextId": 12,
+  "tasks": [
+    {
+      "id": "6",
+      "subject": "Refactor app.rs to use ModelSelector component",
+      "description": "Replace inline ModelSelector logic in app.rs with the new ModelSelector component from model_selector.rs. Remove model_cursor field from App, use ModelSelector struct instead. Update handle_keys for ModelSelector mode to delegate to ModelSelector.",
+      "status": "pending",
+      "metadata": {
+        "agentType": "general-purpose"
+      },
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784894763176,
+      "updatedAt": 1784894763176
+    },
+    {
+      "id": "7",
+      "subject": "Вынести CursorList как общий компонент",
+      "description": "Вынести CursorList — общий переиспользуемый scrollable-список с курсор-навигацией — из ModelSelector. ModelSelector должен использовать CursorList вместо собственной реализации скролла, offset calculation и т.д.",
+      "status": "pending",
+      "metadata": {
+        "agentType": "general-purpose"
+      },
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784894816363,
+      "updatedAt": 1784894816363
+    },
+    {
+      "id": "8",
+      "subject": "Refactor app.rs to use ModelSelector component",
+      "description": "Replace inline ModelSelector logic in app.rs with the new ModelSelector component from model_selector.rs. Remove find_current_model_index(). Simplify draw_model_selector() to delegate to self.model_selector.draw().",
+      "status": "pending",
+      "metadata": {
+        "agentType": "general-purpose"
+      },
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784895207217,
+      "updatedAt": 1784895207217
+    },
+    {
+      "id": "9",
+      "subject": "Show connection status screen instead of default model list when relay unavailable",
+      "description": "Add ModelAvailability enum to session.rs. Track handshake state in PiRpcClient (models_handshake_done flag + handshake timeout). In draw_model_selector render: \"Connecting...\" when pending; \"PI Relay Unavailable\" with hint when timed out; actual list only when models_received. Add appropriate constants to theme.rs.",
+      "status": "pending",
+      "metadata": {
+        "agentType": "general-purpose"
+      },
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784895492646,
+      "updatedAt": 1784895492646
+    },
+    {
+      "id": "10",
+      "subject": "Add ModelAvailability handshake tracking to PiRpcClient",
+      "description": "In session.rs: track handshake timeout using first_poll_at, set models_handshake_done in handler_response for get_available_models. Add method model_availability(&self) -> ModelAvailability<'_> that returns Connecting/RelayUnavailable/Available based on state.",
+      "status": "pending",
+      "metadata": {
+        "agentType": "general-purpose"
+      },
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784895614710,
+      "updatedAt": 1784895614710
+    },
+    {
+      "id": "11",
+      "subject": "Create ScreenHeader + ConnectionDot reusable components",
+      "description": "Add ConnectionDot widget (tiny status indicator) and ScreenHeader layout (title left, connection dot + optional trailing on right) as reusable components. Then replace per-screen header code in Dashboard, ModelSelector, SessionView, NewSession with ScreenHeader so connection status is shown consistently top-right on every screen.",
+      "status": "pending",
+      "metadata": {
+        "agentType": "general-purpose"
+      },
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1784895614711,
+      "updatedAt": 1784895614711
+    }
+  ]
 }

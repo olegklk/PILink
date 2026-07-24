@@ -129,6 +129,38 @@ pub enum RpcState {
     Error(String),
 }
 
+/// Result of querying the model list — distinguishes "still handshaking"
+/// from "relay unreachable" so the UI can show the right message.
+///
+/// ```text
+///          poll()
+///             │
+///   ┌─────────▼─────────────┐
+///   │ !models_handshake_done │
+///   │   → Connecting         │
+///   └─────────┬─────────────┘
+///             │ timeout exceeded?
+///       ┌─────┴──────┐
+///       │ NO       YES
+///       ▼          ▼
+///       │      RelayUnavailable
+///       ▼
+///   Available(models)
+/// ```
+#[derive(Debug)]
+pub enum ModelAvailability<'a> {
+    /// First `get_available_models` response hasn't arrived yet.
+    Connecting { elapsed_secs: f32 },
+    /// Handshake timed out — the PI relay process is not reachable.
+    RelayUnavailable { elapsed_secs: f32 },
+    /// We have the real model list from PI.
+    Available(&'a [Model]),
+}
+
+/// How long to wait for the initial `get_available_models` response
+/// before declaring the PI relay unreachable.
+pub const MODEL_HANDSHAKE_TIMEOUT_SECS: f32 = 10.0;
+
 /// Configuration for PI RPC connection.
 pub struct RpcConfig {
     pub host: String,
@@ -178,6 +210,13 @@ pub struct PiRpcClient {
 
     // Request correlation
     next_req_id: u32,
+
+    /// True after we have received the first `get_available_models` response
+    /// from PI.  Used to distinguish "still waiting" from "relay unreachable".
+    models_handshake_done: bool,
+
+    /// Instant of the very first poll() call (i.e. when connection attempts began).
+    first_poll_at: Option<std::time::Instant>,
 }
 
 impl PiRpcClient {
@@ -198,6 +237,8 @@ impl PiRpcClient {
             streaming_active: false,
             assistant_msg_idx: None,
             next_req_id: 1,
+            models_handshake_done: false,
+            first_poll_at: None,
         }
     }
 
@@ -358,9 +399,35 @@ impl PiRpcClient {
         self.assistant_msg_idx = None;
     }
 
+    /// Handshake status for the UI.
+    /// Used by the ScreenHeader / ModelSelector to decide what to show when
+    /// the model list is requested before PI has responded.
+    ///
+    ///   Connecting         — we just started; give it a moment.
+    ///   RelayUnavailable   — timeout elapsed, no response from PI yet.
+    ///   Available(models)  — models were received.
+    pub fn model_availability(&self) -> ModelAvailability<'_> {
+        if self.models_handshake_done {
+            return ModelAvailability::Available(&self.available_models);
+        }
+        let elapsed = self.first_poll_at
+            .map(|t| t.elapsed().as_secs_f32())
+            .unwrap_or(0.0);
+        if elapsed > MODEL_HANDSHAKE_TIMEOUT_SECS {
+            ModelAvailability::RelayUnavailable { elapsed_secs: elapsed }
+        } else {
+            ModelAvailability::Connecting { elapsed_secs: elapsed }
+        }
+    }
+
     /// Poll — read events from PI daemon, dispatch to session state.
     /// Call this every frame from the UI loop.
     pub fn poll(&mut self) {
+        // Capture timestamp of the first poll so UI can display "how long we've been trying"
+        if self.first_poll_at.is_none() {
+            self.first_poll_at = Some(std::time::Instant::now());
+        }
+
         // Auto-connect on first poll or auto-reconnect if dropped
         match self.state {
             RpcState::Disconnected => {
@@ -621,6 +688,7 @@ impl PiRpcClient {
                             .unwrap_or_else(|| "".to_string());
                         if !provider.is_empty() && !model_id.is_empty() {
                             self.current_model = Some(Model::new(&provider, &model_id));
+                                self.models_handshake_done = true;
                         }
 
                         if let Some(cw) = json_num_field(&model_obj, "contextWindow") {
@@ -645,9 +713,14 @@ impl PiRpcClient {
                         }
                         if !new_models.is_empty() {
                             self.available_models = new_models;
+                            self.models_handshake_done = true;
                             eprintln!("[pi-rpc] {} models available", self.available_models.len());
+                        } else {
+                            eprintln!("[pi-rpc] get_available_models returned empty array, keeping defaults");
                         }
                     }
+                } else {
+                    eprintln!("[pi-rpc] get_available_models: no data field in response");
                 }
             }
             _ => {

@@ -13,6 +13,8 @@ use std::time::Instant;
 use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
     HINT_SELECT_BACK, HINT_VOICE, HINT_TEXT, hint_scroll_back};
+use crate::model_selector::ModelSelector;
+use crate::screen_header::ScreenHeader;
 use crate::session::PiRpcClient;
 use crate::stt::SttPhase;
 use crate::voice_input::VoiceInput;
@@ -34,7 +36,7 @@ pub enum Mode {
     Dashboard,
     NewSession,
     SessionView,
-    ModelSelector { selected: usize },
+    ModelSelector,
 }
 
 // ── Dialogs ─────────────────────────────────────────────────────────────
@@ -64,8 +66,8 @@ pub struct App {
     draft: Option<String>,
     /// Scroll position for session view (page offset in messages).
     session_scroll: usize,
-    /// Model selector cursor position.
-    model_cursor: usize,
+    /// Model selector component.
+    model_selector: ModelSelector,
     /// Current dialog overlay.
     dialog: Dialog,
 }
@@ -81,7 +83,7 @@ impl App {
             text_input_buffer: None,
             draft: None,
             session_scroll: 0,
-            model_cursor: 0,
+            model_selector: ModelSelector::new(),
             dialog: Dialog::None,
         }
     }
@@ -138,8 +140,11 @@ impl App {
                     let section = self.dashboard.focused_section(self.rpc.has_session());
                     match section {
                         DashboardSection::ModelName => {
-                            self.model_cursor = self.find_current_model_index();
-                            self.mode = Mode::ModelSelector { selected: self.model_cursor };
+                            self.model_selector.sync_with_current(
+                                self.rpc.available_models(),
+                                self.rpc.current_model(),
+                            );
+                            self.mode = Mode::ModelSelector;
                         }
                         DashboardSection::LastSession => {
                             self.session_scroll = 0;
@@ -159,25 +164,17 @@ impl App {
                     std::process::exit(0);
                 }
             }
-            Mode::ModelSelector { .. } => {
+            Mode::ModelSelector => {
                 let n = self.rpc.available_models().len();
-                if up && n > 0 {
-                    // Wrap-around: 0 → N-1
-                    self.model_cursor = if self.model_cursor == 0 { n - 1 } else { self.model_cursor - 1 };
-                }
-                if down && n > 0 {
-                    // Wrap-around: N-1 → 0
-                    self.model_cursor = (self.model_cursor + 1) % n;
-                }
+                if up { self.model_selector.focus_up(n); }
+                if down { self.model_selector.focus_down(n); }
                 if toggle {
-                    // A (Enter) = select the model the cursor points to
-                    if let Some(m) = self.rpc.available_models().get(self.model_cursor).cloned() {
+                    if let Some(m) = self.model_selector.cursor_model(self.rpc.available_models()).cloned() {
                         self.rpc.set_model(m);
                     }
                     self.mode = Mode::Dashboard;
                 }
                 if back {
-                    // B = cancel, back without changing model
                     self.mode = Mode::Dashboard;
                 }
             }
@@ -302,17 +299,6 @@ impl App {
         }
     }
 
-    fn find_current_model_index(&self) -> usize {
-        let current = self.rpc.current_model();
-        match current {
-            Some(cm) => self.rpc.available_models()
-                .iter()
-                .position(|m| m == cm)
-                .unwrap_or(0),
-            None => 0,
-        }
-    }
-
     /// Returns true if STT is ready/usable. False if Loading too long or Failed.
     fn voice_is_usable(&self) -> bool {
         if let Some(ref vi) = self.new_session_input {
@@ -408,150 +394,90 @@ impl App {
     }
 
     fn draw_model_selector(&mut self, ctx: &egui::Context) {
-        let models = self.rpc.available_models().to_vec();
-        let cursor = self.model_cursor;
-        let current_model = self.rpc.current_model().cloned();
-        let n = models.len();
-
-        // Selected index: which model is currently active (shown in focus)
-        let selected_idx = match &current_model {
-            Some(cm) => models.iter().position(|m| m == cm),
-            None => None,
-        };
-
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::default()
                     .fill(BG)
                     .inner_margin(egui::Margin {
-                left: PANEL_MARGIN_H,
-                right: PANEL_MARGIN_H,
-                top: PANEL_MARGIN_TOP,
-                bottom: PANEL_MARGIN_BOTTOM,
-            }),
+                        left: PANEL_MARGIN_H,
+                        right: PANEL_MARGIN_H,
+                        top: PANEL_MARGIN_TOP,
+                        bottom: PANEL_MARGIN_BOTTOM,
+                    }),
             )
             .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new("Select Model")
-                        .color(WHITE)
-                        .size(FONT_TITLE)
-                        .strong(),
-                );
+                let av = self.rpc.model_availability();
+                ScreenHeader::new("Select Model")
+                    .draw_with_availability(ui, &av);
                 ui.add_space(SECTION_SPACING_Y);
 
-                // Reserve space for the bottom hint bar
                 let content_h = ui.available_height() - HINT_BAR_RESERVED;
 
-                ui.allocate_ui(
-                    egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
-                    |ui| {
-                        if n == 0 {
-                            ui.label(
-                                egui::RichText::new("(no models available)")
-                                    .color(MUTED)
-                                    .size(FONT_BODY),
-                            );
-                            return;
-                        }
-
-                        // Compute scroll offset to keep cursor in center (pin to edges)
-                        let visible_rows = (ui.available_height() / MODEL_SELECTOR_ROW_H).floor().max(1.0) as usize;
-                        let half = visible_rows / 2;
-
-                        let scroll_offset = if n <= visible_rows {
-                            0.0
-                        } else if cursor < half {
-                            0.0 // pin to top
-                        } else if cursor > n - (visible_rows - half) {
-                            (n - visible_rows) as f32 * MODEL_SELECTOR_ROW_H // pin to bottom
-                        } else {
-                            (cursor as f32 - half as f32) * MODEL_SELECTOR_ROW_H // cursor in center
-                        };
-
-                        let sa = egui::ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .scroll_offset(egui::vec2(0.0, scroll_offset));
-
-                        sa.show(ui, |ui| {
-                            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                ui.spacing_mut().item_spacing.y = MODEL_SELECTOR_ROW_GAP;
-                                for (i, model) in models.iter().enumerate() {
-                                    let is_selected = selected_idx == Some(i);
-                                    let is_cursor = i == cursor;
-
-                                    // Display:
-                                    // - selected + cursor: "▶ " (yellow, primary focus)
-                                    // - selected only:    "★ " (yellow, current active model)
-                                    // - cursor only:      "→ " (white, navigating)
-                                    // - normal:           "  "
-                                    let prefix = if is_selected && is_cursor {
-                                        "\u{25B6} "
-                                    } else if is_selected {
-                                        "\u{2605} "
-                                    } else if is_cursor {
-                                        "\u{2192} "
-                                    } else {
-                                        "  "
-                                    };
-
-                                    let text = format!(
-                                        "{}{}/{}",
-                                        prefix, model.provider, model.model
+                let models = self.rpc.available_models();
+                match av {
+                    crate::session::ModelAvailability::Connecting { elapsed_secs } => {
+                        ui.allocate_ui(
+                            egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("Connecting to PI relay… ({elapsed_secs:.0}s)"))
+                                        .color(ACCENT_YELLOW)
+                                        .size(FONT_BODY),
+                                );
+                            },
+                        );
+                    }
+                    crate::session::ModelAvailability::RelayUnavailable { .. } => {
+                        ui.allocate_ui(
+                            egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                            |ui| {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(content_h / 4.0);
+                                    ui.label(
+                                        egui::RichText::new("PI relay unreachable")
+                                            .color(egui::Color32::from_rgb(220, 50, 50))
+                                            .size(FONT_BODY)
+                                            .strong(),
                                     );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        egui::RichText::new("Make sure the relay is running")
+                                            .color(MUTED)
+                                            .size(FONT_SMALL),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(format!("  PI_RPC_HOST={}", std::env::var("PI_RPC_HOST").unwrap_or_else(|_| "192.168.1.2".into())))
+                                            .color(MUTED)
+                                            .size(FONT_SMALL),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(format!("  PI_RPC_PORT={}", std::env::var("PI_RPC_PORT").unwrap_or_else(|_| "9900".into())))
+                                            .color(MUTED)
+                                            .size(FONT_SMALL),
+                                    );
+                                });
+                            },
+                        );
+                    }
+                    crate::session::ModelAvailability::Available(models) if models.is_empty() => {
+                        ui.allocate_ui(
+                            egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new("(no models available)")
+                                        .color(MUTED)
+                                        .size(FONT_BODY),
+                                );
+                            },
+                        );
+                    }
+                    crate::session::ModelAvailability::Available(_) => {
+                        self.model_selector.draw(ui, models, content_h);
+                    }
+                }
 
-                                    // Colors:
-                                    // - selected (current model): always YELLOW — always in "focus"
-                                    // - cursor (not selected): highlighted with bold white + accent bg
-                                    // - normal: white
-                                    let (col, bg) = if is_selected && is_cursor {
-                                        (ACCENT_YELLOW, None) // yellow = primary focus
-                                    } else if is_selected {
-                                        (ACCENT_YELLOW, None)  // yellow = current active
-                                    } else if is_cursor {
-                                        (WHITE, Some(SECTION_FOCUS_BG)) // cursor target
-                                    } else {
-                                        (WHITE, None)
-                                    };
-
-                                    let row_frame = match bg {
-                                        Some(c) => Some(
-                                            egui::Frame::default()
-                                                .fill(c)
-                                                .rounding(egui::Rounding::same(MODEL_SELECTOR_HIGHLIGHT_ROUNDING))
-                                                .inner_margin(egui::Margin {
-                                                    left: MODEL_SELECTOR_HIGHLIGHT_PADDING_H,
-                                                    right: MODEL_SELECTOR_HIGHLIGHT_PADDING_H,
-                                                    top: MODEL_SELECTOR_HIGHLIGHT_PADDING_V,
-                                                    bottom: MODEL_SELECTOR_HIGHLIGHT_PADDING_V,
-                                                })
-                                        ),
-                                        None => None,
-                                    };
-
-                                    if let Some(frame) = row_frame {
-                                        frame.show(ui, |ui| {
-                                            ui.label(
-                                                egui::RichText::new(&text)
-                                                    .color(col)
-                                                    .size(FONT_BODY)
-                                                    .strong(),
-                                            );
-                                        });
-                                    } else {
-                                        ui.label(
-                                            egui::RichText::new(&text)
-                                                .color(col)
-                                                .size(FONT_BODY)
-                                                .strong(),
-                                        );
-                                    }
-                                }
-                            });
-                        });
-                    },
-                );
-
-                // ── Bottom hint bar ─────────────────────────────────────
+                // ── Bottom hint bar ─────────────────────────────────────────
                 HintBar::show_from_slice(ui, &HINT_SELECT_BACK);
             });
     }
@@ -588,30 +514,19 @@ impl App {
                 ui.allocate_ui(
                     egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
                     |ui| {
-                        // Header: session title + status
-                        ui.horizontal(|ui| {
-                            let (status_text, status_col) = match session.status {
-                                crate::session::SessionStatus::Working =>
-                                    ("● Working", STATUS_WORKING),
-                                crate::session::SessionStatus::WaitingUserInput =>
-                                    ("● Waiting Input", STATUS_WAITING),
-                                crate::session::SessionStatus::Done =>
-                                    ("✓ Done", STATUS_DONE),
-                            };
-                            ui.label(
-                                egui::RichText::new(&session.title)
-                                    .color(WHITE)
-                                    .size(FONT_BODY)
-                                    .strong(),
-                            );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    egui::RichText::new(status_text)
-                                        .color(status_col)
-                                        .size(FONT_SMALL),
-                                );
-                            });
-                        });
+                        // Header: session title (left) + live status (right, next to connection dot)
+                        let (status_text, status_col) = match session.status {
+                            crate::session::SessionStatus::Working =>
+                                ("Working", STATUS_WORKING),
+                            crate::session::SessionStatus::WaitingUserInput =>
+                                ("Waiting Input", STATUS_WAITING),
+                            crate::session::SessionStatus::Done =>
+                                ("Done", STATUS_DONE),
+                        };
+                        ScreenHeader::new(&session.title)
+                            .title_color(WHITE)
+                            .trailing_text(status_text, status_col)
+                            .draw(ui, &self.rpc);
 
                         ui.add_space(SECTION_SPACING_Y);
 
@@ -672,7 +587,7 @@ impl eframe::App for App {
             Mode::Dashboard => {
                 let _ = self.dashboard.draw(ctx, &self.rpc);
             }
-            Mode::ModelSelector { .. } => {
+            Mode::ModelSelector => {
                 self.draw_model_selector(ctx);
             }
             Mode::SessionView => {
@@ -709,12 +624,7 @@ impl eframe::App for App {
                                     }
                                 } else {
                                     // ── Text input fallback (Mac, or STT failed) ──
-                                    ui.label(
-                                        egui::RichText::new("✎ Text Input")
-                                            .color(WHITE)
-                                            .size(FONT_BODY)
-                                            .strong(),
-                                    );
+                                    ScreenHeader::new("✎ Text Input").draw(ui, &self.rpc);
                                     ui.add_space(VOICE_TEXT_PADDING);
                                     let text_h = (ui.available_height() - VOICE_METRICS_H).max(VOICE_TEXT_MIN_H);
 

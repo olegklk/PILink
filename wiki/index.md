@@ -31,11 +31,12 @@
 | [[pi_rpc_protocol]] | PI RPC: команды, события, PTY, JSONL, streaming | `rpc, protocol` |
 | [[rpc_client_implementation]] | PiRpcClient: TCP→PTY, handshake, streaming text_delta, usage | `impl, rpc` |
 
-### UI
+### UI components
 
 | Page | Description | Tags |
 |---|---|---|
-| [[ui_dashboard_layout]] | Dashboard + HintBar: pixel-шрифт Press Start 2P, единый hint bar, все 4 режима. | `ui, dashboard, font` |
+| [[ui_components]] | Переиспользуемые компоненты UI: HintBar, CursorList, ScreenHeader, ConnectionDot, PulsingDot, ModelSelector | `ui, components` |
+| [[ui_dashboard_layout]] | Dashboard layout, layout contract, theme + Press Start 2P font | `ui, dashboard, font` |
 | [[model_selector_ui]] | ModelSelector: cursor (→) vs selected (★), wrap-around, centering scroll | `ui, selector` |
 
 ## Хронология
@@ -59,7 +60,7 @@
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-07-24** (HintBar + Press Start 2P font)
+- Последнее обновление: **2026-07-24** (HintBar + Press Start 2P font + ScreenHeader + CursorList + ModelAvailability)
 
 ---
 
