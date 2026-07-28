@@ -362,28 +362,23 @@ impl PiRpcClient {
     pub fn session_history(&self) -> &[SessionEntry] { &self.history }
     pub fn has_history(&self) -> bool { !self.history.is_empty() }
 
-    /// Load an existing session by ID — sends `switch_session` then `get_messages`
-    /// to pull the full conversation history.
-    pub fn load_session(&mut self, session_id: &str) {
-        let escaped = json_escape(session_id);
-        let switch_cmd = format!(
-            r#"{{"id":"req-{}","type":"switch_session","session":"{}"}}"#,
+    /// Load session messages from file via relay (relay reads .jsonl directly).
+    pub fn load_session_messages(&mut self, file_path: &str) {
+        let escaped = json_escape(file_path);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"session_messages","file":"{}"}}"#,
             self.next_req_id(), escaped
         );
-        let get_cmd = format!(
-            r#"{{"id":"req-{}","type":"get_messages"}}"#,
-            self.next_req_id()
-        );
-        eprintln!("[pi-rpc @{}ms] Loading session: {}", self.elapsed_ms(), session_id);
-        self.send_raw(&switch_cmd);
-        self.send_raw(&get_cmd);
+        eprintln!("[pi-rpc @{}ms] Loading session from file: {}", self.elapsed_ms(), file_path);
+        self.send_raw(&cmd);
+        self.loading_history = true;
 
         // Placeholder session card while we load
         self.session_counter += 1;
         let id = format!("sess-{:04}", self.session_counter);
         self.current_session = Some(Session {
             id,
-            title: session_id.chars().take(8).collect(),
+            title: file_path.chars().take(8).collect(),
             status: SessionStatus::Working,
             messages: vec![Message {
                 role: MessageRole::System,
@@ -391,7 +386,6 @@ impl PiRpcClient {
             }],
             scroll_position: 0,
         });
-        self.loading_history = true;
     }
 
     /// Set model — sends `set_model` command to PI daemon.
@@ -906,6 +900,7 @@ impl PiRpcClient {
         }
 
         // Handle get_messages response — populate session history
+        // This handles both PI's get_messages and relay's session_messages
         if command.as_deref() == Some("get_messages") && self.loading_history {
             self.handle_get_messages_response(json);
             self.loading_history = false;
@@ -1445,6 +1440,17 @@ mod tests {
         let json = r#"{"type":"text_delta","index":0,"delta":"Hello"}"#;
         assert_eq!(json_str_field(json, "type"), Some("text_delta".into()));
         assert_eq!(json_str_field(json, "delta"), Some("Hello".into()));
+    }
+
+    #[test]
+    fn test_json_str_field_utf8() {
+        // Russian text
+        let json = r#"{"name":"привет мир","value":"тест"}"#;
+        assert_eq!(json_str_field(json, "name"), Some("привет мир".into()));
+        assert_eq!(json_str_field(json, "value"), Some("тест".into()));
+        // Mixed ASCII and UTF-8
+        let json2 = r#"{"type":"text","text":"нужно исправить"}"#;
+        assert_eq!(json_str_field(json2, "text"), Some("нужно исправить".into()));
     }
 
     #[test]

@@ -125,7 +125,7 @@ def scan_and_send_sessions(sock, cwd):
     
     if not os.path.isdir(session_dir):
         # No sessions yet for this project — send empty list
-        msg = json.dumps({"type": "init_sessions", "entries": []}) + '\n'
+        msg = json.dumps({"type": "init_sessions", "entries": []}, ensure_ascii=False) + '\n'
         sock.sendall(msg.encode())
         print(f"[relay] No session dir for project: {session_dir}")
         return
@@ -198,14 +198,60 @@ def scan_and_send_sessions(sock, cwd):
                 "name": name,
                 "preview": preview,
                 "timestamp": meta.get('timestamp', ''),
-                "file": os.path.basename(f),
+                "file": f,  # Full path for session_messages command
             })
         except Exception:
             continue
     
-    msg = json.dumps({"type": "init_sessions", "entries": entries}) + '\n'
+    msg = json.dumps({"type": "init_sessions", "entries": entries}, ensure_ascii=False) + '\n'
     sock.sendall(msg.encode())
     print(f"[relay] Sent {len(entries)} session entries for {session_dir_name}")
+
+
+def read_session_messages(filepath, req_id=''):
+    """
+    Read a PI session .jsonl file and return a JSON response with messages,
+    mimicking the format of get_messages RPC response.
+    """
+    messages = []
+    try:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                    obj_type = obj.get('type', '')
+                    # Convert PI session entries to message format
+                    if obj_type == 'message':
+                        msg = obj.get('message', {})
+                        role = msg.get('role', '')
+                        content = msg.get('content', '')
+                        if role and content is not None:
+                            messages.append({
+                                'role': role,
+                                'content': content
+                            })
+                except json.JSONDecodeError:
+                    continue
+    except Exception as e:
+        # Return empty messages with error info
+        return json.dumps({
+            'type': 'response',
+            'command': 'get_messages',
+            'id': req_id,
+            'data': {'messages': [], 'error': str(e)},
+            'success': False
+        })
+    
+    return json.dumps({
+        'type': 'response',
+        'command': 'get_messages',
+        'id': req_id,
+        'data': {'messages': messages},
+        'success': True
+    }, ensure_ascii=False, check_circular=False)
 
 
 def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
@@ -316,9 +362,6 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
             print("[relay] Init handshake flushed to PI")
 
         # ── Scan session history and send to client ──
-        # Before entering the relay loop, scan the session directory for the
-        # current project and send the list of recent sessions to the TCP client.
-        # The client displays this in the dashboard for quick session switching.
         if pi_cwd:
             try:
                 scan_and_send_sessions(sock, pi_cwd)
@@ -346,16 +389,12 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
                     try:
                         data = os.read(pty_master, 4096)
                         if data:
-                            # Strip terminal control sequences that confuse JSONL parser
-                            # ANSI CSI sequences: ESC [ ... letter
                             cleaned = strip_ansi(data)
                             if cleaned:
                                 try:
                                     sock.sendall(cleaned)
                                 except (BrokenPipeError, OSError):
                                     break
-                            # Keep raw for debug: also write to stderr
-                            # sys.stderr.buffer.write(data)
                         else:
                             print("[relay] PTY master EOF — PI exited")
                             child_alive = False
@@ -373,14 +412,51 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
                     try:
                         data = sock.recv(4096)
                         if data:
-                            try:
-                                os.write(pty_master, data)
-                            except OSError as e:
-                                if e.errno == errno.EIO:
-                                    print("[relay] PTY write failed — PI may have exited")
-                                    child_alive = False
-                                    break
-                                raise
+                            sock_buf.extend(data)
+                            # Check for relay-handled commands before forwarding to PI
+                            # Look for complete lines (newline-separated)
+                            while b'\n' in sock_buf:
+                                line_end = sock_buf.index(b'\n') + 1
+                                line = sock_buf[:line_end]
+                                sock_buf = sock_buf[line_end:]
+                                
+                                # Check if this is a relay-handled command
+                                try:
+                                    cmd = json.loads(line.strip())
+                                    if cmd.get('type') == 'session_messages':
+                                        # Handle locally — read session file and respond
+                                        file_path = cmd.get('file', '')
+                                        req_id = cmd.get('id', '')
+                                        response = read_session_messages(file_path, req_id)
+                                        sock.sendall((response + '\n').encode('utf-8'))
+                                        continue  # skip — don't forward to PI
+                                except (json.JSONDecodeError, UnicodeDecodeError):
+                                    pass
+                                
+                                # Not a relay command — forward to PI
+                                try:
+                                    os.write(pty_master, line)
+                                except OSError as e:
+                                    if e.errno == errno.EIO:
+                                        print("[relay] PTY write failed — PI may have exited")
+                                        child_alive = False
+                                        break
+                                    raise
+                                
+                                # Also forward any remaining buffer
+                                if sock_buf:
+                                    try:
+                                        os.write(pty_master, bytes(sock_buf))
+                                    except OSError as e:
+                                        if e.errno == errno.EIO:
+                                            print("[relay] PTY write failed")
+                                            child_alive = False
+                                            break
+                                        raise
+                                    sock_buf.clear()
+                            
+                            if not child_alive:
+                                break
                         else:
                             print("[relay] TCP client disconnected")
                             break

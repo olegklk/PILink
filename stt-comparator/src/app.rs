@@ -207,11 +207,11 @@ impl App {
                             self.mode = Mode::ModelSelector;
                         }
                         DashboardSection::SessionList => {
-                            // Load the selected session
+                            // Load session messages from file
                             let cursor = self.dashboard.session_cursor();
                             if let Some(entry) = self.rpc.session_history().get(cursor) {
-                                let session_id = entry.id.clone();
-                                self.rpc.load_session(&session_id);
+                                let file_path = entry.file.clone();
+                                self.rpc.load_session_messages(&file_path);
                                 self.session_scroll = 0;
                                 self.mode = Mode::SessionView;
                             }
