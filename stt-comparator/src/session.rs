@@ -176,12 +176,14 @@ pub struct RpcConfig {
 
 impl Default for RpcConfig {
     fn default() -> Self {
+        let plat = crate::platform::current();
         Self {
-            host: std::env::var("PI_RPC_HOST").unwrap_or_else(|_| "192.168.1.2".to_string()),
+            host: std::env::var("PI_RPC_HOST")
+                .unwrap_or_else(|_| plat.default_rpc_host().to_string()),
             port: std::env::var("PI_RPC_PORT")
                 .ok()
                 .and_then(|s| s.parse().ok())
-                .unwrap_or(9900),
+                .unwrap_or(plat.default_rpc_port()),
             pi_cmd: "pi --mode rpc --no-session".to_string(),
         }
     }

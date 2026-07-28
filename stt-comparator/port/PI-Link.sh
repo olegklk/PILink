@@ -27,6 +27,10 @@ cd "$GAMEDIR"
 
 export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
 
+# PI RPC host — Mac's IP in the WiFi network.
+export PI_RPC_HOST="192.168.1.120"
+export PI_RPC_PORT="9900"
+
 # gptokeyb reads the gamepad via evdev and injects keyboard keys our egui app reads.
 $GPTOKEYB "pi-link.${DEVICE_ARCH}" -c "./pilink.gptk" &
 
@@ -38,9 +42,7 @@ export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/var/run/0-runtime-dir}
 export DISPLAY=${DISPLAY:-:0.0}
 export SWAYSOCK=${SWAYSOCK:-$(ls /var/run/0-runtime-dir/sway-ipc.*.sock 2>/dev/null | head -1)}
 
-# Launch PI Link (int8 streaming model) in the background, then focus + fullscreen
-# its window via sway (ROCKNIX runs Sway/Wayland; the egui app opens a floating
-# window and EmulationStation would otherwise keep keyboard focus).
+# Launch PI Link in the background, then focus + fullscreen its window via sway
 ./pi-link.${DEVICE_ARCH} &
 APPPID=$!
 echo "[PI Link] launched app PID=$APPPID"
@@ -54,10 +56,8 @@ if [ -n "$SWAYSOCK" ] && command -v swaymsg >/dev/null 2>&1; then
   SWAYSOCK="$SWAYSOCK" swaymsg '[title="PI Link"] focus,fullscreen enable' 2>/dev/null
 fi
 
-# Wait for the app to exit (it does so on B/Esc via gptokeyb).
 wait $APPPID
 
-# Cleanup
 $ESUDO kill -9 $(pidof gptokeyb) 2>/dev/null
 $ESUDO systemctl restart oga_events 2>/dev/null &
 printf "\033c" > /dev/tty0

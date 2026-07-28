@@ -471,12 +471,12 @@ impl App {
                                     );
                                     ui.add_space(4.0);
                                     ui.label(
-                                        egui::RichText::new(format!("  PI_RPC_HOST={}", std::env::var("PI_RPC_HOST").unwrap_or_else(|_| "192.168.1.2".into())))
+                                        egui::RichText::new(format!("  PI_RPC_HOST={}", std::env::var("PI_RPC_HOST").unwrap_or_else(|_| crate::platform::current().default_rpc_host().into())))
                                             .color(MUTED)
                                             .size(FONT_SMALL),
                                     );
                                     ui.label(
-                                        egui::RichText::new(format!("  PI_RPC_PORT={}", std::env::var("PI_RPC_PORT").unwrap_or_else(|_| "9900".into())))
+                                        egui::RichText::new(format!("  PI_RPC_PORT={}", std::env::var("PI_RPC_PORT").unwrap_or_else(|_| crate::platform::current().default_rpc_port().to_string())))
                                             .color(MUTED)
                                             .size(FONT_SMALL),
                                     );

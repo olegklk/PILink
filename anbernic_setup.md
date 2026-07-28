@@ -538,7 +538,7 @@ sherpa-onnx-v1.10.45-linux-aarch64-static/bin/sherpa-onnx-offline \
 ## 9. STT-приложение «PI Link» — PortMaster-порт (streaming, int8) (обновлено 2026-07-22)
 
 ### 9.1 Что это
-PortMaster-порт на **Rust + egui** (eframe), кросс-компилированный с Mac под aarch64-unknown-linux-gnu. **Одно приложение — PI Link** — использует только int8 streaming-модель (sherpa-onnx Zipformer small ru vosk int8). UI 640×480 — **одно полноэкранное текстовое поле**, модель грузится при старте приложения (спавн `sherpa-onnx-online-websocket-server` в `App::new`). Статус — увеличенная pill-плашка справа сверху (LOADING… / READY / ● LISTENING / DONE / ERROR). Кнопка-микрофон убрана. Управление: A=Start/Stop, Y=Clear, L2/R2=Scroll, B=Exit.
+PortMaster-порт на **Rust + egui** (eframe), кросс-компилированный с Mac под aarch64-unknown-linux-gnu. **Одно приложение — PI Link** — использует только int8 streaming-модель (sherpa-onnx Zipformer small ru vosk int8). UI 640×480 — **одно полноэкранное текстовое поле**, модель грузится при старте приложения (спавн `sherpa-onnx-online-websocket-server` в `App::new`). Статус — увеличенная pill-плашка справа сверху (LOADING… / READY / ● LISTENING / DONE / ERROR). Кнопка-микрофон убрана. Управление: A=Start/Stop, Y=Clear, L1/R1=Scroll, B=Exit.
 
 **История:**
 - (2026-07-17) «STT Comparator» — две панели, кнопка-микрофон, переключение моделей сменой фокуса. Устарела.
@@ -578,11 +578,11 @@ b = esc            # exit
 x = x              # clear text (alias)
 y = backspace      # clear text
 up/down = up/down  # scroll text field
-l2 = pageup        # scroll up
-r2 = pagedown      # scroll down
+l1 = pageup        # scroll up
+r1 = pagedown      # scroll down
 start = esc        # exit
 ```
-Приложение слушает: `Enter/Space` → trigger, `ArrowUp/Down/Tab` → focus, `Backspace` → clear, `X` → clear all, `Esc` → exit.
+Приложение слушает: `Enter/Space` → trigger, `ArrowUp/Down` → focus, `Backspace` → clear, `X` → clear all, `Esc` → exit.
 
 ### 9.5 Структура порта на устройстве
 ```

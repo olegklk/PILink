@@ -12,6 +12,60 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-28] deploy | Cross-compile + WiFi deploy + wiki build sections
+
+**Сборка:** `cargo zigbuild --release --target aarch64-unknown-linux-gnu` (~2.5 мин, 8.2 MB ELF aarch64 stripped). macOS: `cargo build --release` (~70 сек, 4.4 MB Mach-O).
+
+**Деплой:** scp по WiFi (`root@192.168.1.209`) — бинарь + PI-Link.sh + pilink.gptk. Старый бинарь сохранён как `.bak`.
+
+**Wiki:** обновлён `device_cheatsheet.md` — добавлены подробные разделы:
+- «Сборка для Anbernic (cross-compile)» с prerequisite и таймингами
+- «Деплой на устройство» — WiFi и USB варианты, структура файлов
+- «Сборка для macOS (тестовый запуск)» — build + relay + `PI_LINK_PLATFORM`
+- Убран старый раздел «Mac локальный тест» (контент перенесён, без дублирования)
+
+## [2026-07-28] fix | Anbernic connection — multiple mount points + relay lifecycle
+
+**Критическое открытие:** На ROCKNIX есть **3 отдельных устройства**, каждый из которых имеет свою копию `PI-Link.sh`:
+- `/roms/` — **основной mount** (EmulationStation читает отсюда)
+- `/storage/roms/` — внешняя SD-карта
+- `/storage/games-internal/roms/` — внутренняя память
+
+ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</path>`, что резолвится в `/roms/ports/PI-Link.sh` — корневой файл, а не в подпапку `pilink/`!
+
+**Деплой-алгоритм (6 локаций):**
+1. `scp` основного `PI-Link.sh` → `/roms/ports/PI-Link.sh`
+2. Извлечь текущий IP: `grep "export PI_RPC_HOST" | sed 's/.*="//;s/"$//'`
+3. `cp` + `sed "s/$OLD/$NEW_IP/"` для всех 6 мест
+4. Перезапуск relay (CLOSE_WAIT соединения блокируют порт)
+
+**pi-deploy** алиас обновлён: build → kill old relay → scp binary/script → IP sed → restart relay
+
+---
+
+## [2026-07-28] fix | Smart PI_RPC_HOST default (platform-aware)
+
+**Проблема:** На Mac приложение по умолчанию пыталось подключиться к `192.168.1.2` (IP Mac с точки зрения Anbernic), хотя relay работает на `127.0.0.1`. ModelSelector показывал «PI relay unreachable».
+
+**Решение:** Дефолт `PI_RPC_HOST` теперь зависит от платформы:
+- Mac → `127.0.0.1`
+- Anbernic → `192.168.1.2`
+
+Реализован via `platform::Platform::default_rpc_host()` в `platform.rs`, используется в `session.rs::RpcConfig::default()` и в error-сообщении ModelSelector (`app.rs`).
+
+**Wiki:** обновлена таблица «Переменные окружения PI Link» в `device_cheatsheet.md`.
+
+**Алиасы:** добавлены в `~/.zshrc`: `pi-relay-up`, `pi-relay-kill`, `pi-deploy`.
+
+**Исправление "PI relay unreachable" на Anbernic:**
+- Причина: IP Mac в WiFi — `192.168.1.120`, а не `192.168.1.2`
+- Решение: `PI-Link.sh` ЖЁСТКО задаёт `export PI_RPC_HOST="192.168.1.120"` (export ДО source PortMaster контролов, до запуска gptokeyb и бинаря)
+- **Критически важно:** `export PI_RPC_HOST` должен быть в PI-Link.sh, а не в env — PortMaster source-ит control.txt/device_info.txt/get_controls которые могут сбрасывать env
+- Обновлён алиас `pi-deploy`: автоопределяет Mac IP через `ipconfig getifaddr en0` и прописывает его в PI-Link.sh на устройстве
+- Добавлена секция troubleshooting "unreachable" в wiki с командами для обновления IP
+
+---
+
 ## [2026-07-25] fix | CursorList scroll drift — absolute formula + measured pitch
 
 **Проблема:** При длительной навигации ↑/↓ накапливалась ошибка скролла, курсор уходил за пределы экрана. Плюс при каждом нажатии — осцилляция (список прыгал туда-сюда).

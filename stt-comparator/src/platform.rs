@@ -40,3 +40,23 @@ fn default_platform() -> Platform {
 fn default_platform() -> Platform {
     Platform::Mac
 }
+
+// ── RPC connection defaults per platform ──────────────────────────────
+//
+// On Mac the relay runs locally on loopback.  On Anbernic it runs on the
+// Mac's LAN IP.  `PI_RPC_HOST` / `PI_RPC_PORT` env vars always win.
+
+impl Platform {
+    /// Default relay host when `PI_RPC_HOST` is not set.
+    pub fn default_rpc_host(self) -> &'static str {
+        match self {
+            Platform::Mac => "127.0.0.1",
+            Platform::Anbernic => "192.168.1.2",
+        }
+    }
+
+    /// Default relay port when `PI_RPC_PORT` is not set.
+    pub fn default_rpc_port(self) -> u16 {
+        9900
+    }
+}

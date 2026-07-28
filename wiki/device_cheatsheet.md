@@ -28,17 +28,206 @@ source: ../anbernic_setup.md (raw)
 | Директория порта | `/storage/roms/ports/pilink/` |
 | Запуск | `PI-Link.sh` (или через EmulationStation: Ports → PI Link → A) |
 
-## Сборка и бинари
+## Сборка для Anbernic (cross-compile)
+
+Требует: `cargo-zigbuild` и Rust target `aarch64-unknown-linux-gnu`.
 
 ```bash
-# Сборка с Mac
-cd /Users/olegkolokolov/Projects/PIAssistent/stt-comparator
-cargo zigbuild --release --target aarch64-unknown-linux-gnu
-# → stt-comparator/target/aarch64-unknown-linux-gnu/release/pi-link
+# Установка zigbuild (один раз)
+brew install zig
+cargo install cargo-zigbuild
+rustup target add aarch64-unknown-linux-gnu
 
-# Stage для PortMaster
-_storage/pilink/pi-link.aarch64_ # скопировать бинарь сюда
+# Сборка
+cd stt-comparator
+cargo zigbuild --release --target aarch64-unknown-linux-gnu
+# → target/aarch64-unknown-linux-gnu/release/pi-link (~8.2 MB, ELF aarch64, stripped)
 ```
+
+Время сборки: ~2.5 мин (с нуля), ~10 сек (инкрементальная).
+
+## Деплой на устройство
+
+### По WiFi (предпочтительно)
+
+> **Используйте алиас `pi-deploy`** — он делает всё сразу (build + scp во все 6 локаций + IP update + relay restart).
+
+Ручной деплой:
+```bash
+MAC_IP=$(ipconfig getifaddr en0)
+REMOTE=root@192.168.1.209
+SSH_OPTS="-o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_anbernic"
+
+# Бэкап текущего бинаря
+ssh $SSH_OPTS $REMOTE "cp /roms/ports/pilink/pi-link.aarch64 /roms/ports/pilink/pi-link.aarch64.bak"
+
+# Залить бинарь + порт-файлы
+scp $SSH_OPTS stt-comparator/target/aarch64-unknown-linux-gnu/release/pi-link \
+    $REMOTE:/roms/ports/pilink/pi-link.aarch64
+scp $SSH_OPTS stt-comparator/port/PI-Link.sh $REMOTE:/roms/ports/PI-Link.sh
+scp $SSH_OPTS stt-comparator/port/pilink.gptk $REMOTE:/roms/ports/pilink/
+
+# Распространить PI-Link.sh во ВСЕ локации + обновить IP
+ssh $SSH_OPTS $REMOTE "
+OLD=\$(grep 'export PI_RPC_HOST' /roms/ports/PI-Link.sh | sed 's/.*=\"//;s/\"$//')
+for f in /roms/ports/PI-Link.sh /roms/ports/pilink/PI-Link.sh \\
+         /storage/roms/ports/PI-Link.sh /storage/roms/ports/pilink/PI-Link.sh \\
+         /storage/games-internal/roms/ports/PI-Link.sh \\
+         /storage/games-internal/roms/ports/pilink/PI-Link.sh; do
+  cp /roms/ports/PI-Link.sh \$f 2>/dev/null
+  sed -i \"s/\$OLD/$MAC_IP/\" \$f 2>/dev/null
+  chmod +x \$f 2>/dev/null
+done
+"
+```
+
+⚠️ **Не забыть `chmod +x` на PI-Link.sh после scp!**
+
+### По USB (если WiFi недоступен)
+
+Подключить Anbernic по USB, подключить CDC-NCM:
+
+```bash
+SSH_OPTS="-o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_anbernic"
+scp $SSH_OPTS stt-comparator/target/aarch64-unknown-linux-gnu/release/pi-link \
+    root@fe80::2%en13:/roms/ports/pilink/pi-link.aarch64
+# Или по IPv4: root@192.168.44.2
+```
+
+⚠️ **Не забыть `chmod +x` на PI-Link.sh после scp!**
+
+### Структура файлов на устройстве
+
+⚠️ **На Anbernic есть несколько копий PI-Link.sh — ES запускает корневой!**
+
+Mount points (разные устройства, не симлинки!):
+- `/roms/` — **основной** (EmulationStation ищет файлы здесь)
+- `/storage/roms/` — внешняя SD
+- `/storage/games-internal/roms/` — внутренняя память
+
+ES recovery XML (`/storage/.config/emulationstation/recovery/ports/PI-Link.xml`):
+```xml
+<path>./PI-Link.sh</path>  ← резолвится в /roms/ports/PI-Link.sh
+```
+
+**Пи-деплой пишет во все 6 локаций** чтобы не было рассинхрона:
+```
+/roms/ports/PI-Link.sh                            ← ЗАПУСКАЕТСЯ ES!
+/roms/ports/pilink/PI-Link.sh
+/storage/roms/ports/PI-Link.sh
+/storage/roms/ports/pilink/PI-Link.sh
+/storage/games-internal/roms/ports/PI-Link.sh
+/storage/games-internal/roms/ports/pilink/PI-Link.sh
+```
+
+Бинарь и ресурсы (только в подпапке pilink/):
+```
+/roms/ports/pilink/
+├── pi-link.aarch64      ← основной бинарь
+├── pi-link.aarch64.bak  ← бэкап прошлой версии
+├── pilink.gptk          ← маппинг геймпада → клавиши
+├── port.json            ← метаданные PortMaster
+├── cover.png            ← обложка для EmulationStation
+├── screenshot.png       ← скриншот
+├── gameinfo.xml         ← описание
+└── log.txt              ← последний лог запуска
+```
+
+## Сборка для macOS (тестовый запуск)
+
+```bash
+cd stt-comparator
+cargo build --release
+# → target/release/pi-link (~4.4 MB, Mach-O x86_64/arm64)
+```
+
+Время сборки: ~70 сек (с нуля), ~5 сек (инкрементальная).
+
+```bash
+# Terminal 1: PTY relay
+pi-relay-up
+
+# Terminal 2: PI Link (на Mac default PI_RPC_HOST=127.0.0.1 — уже правильный!)
+./stt-comparator/target/release/pi-link
+# Или с Anbernic-легендой:
+PI_LINK_PLATFORM=anbernic ./stt-comparator/target/release/pi-link
+```
+
+> 💡 `PI_RPC_HOST` определяется автоматически по платформе (см. секцию выше).
+> Ручное определение требуется только при нестандартной топологии сети.
+
+### Алиасы в `~/.zshrc`
+
+| Алиас | Действие |
+|---|---|
+| `pi-relay-up` | Запустить PTY relay на порту 9900 |
+| `pi-relay-kill` | Убить process на порту 9900 и освободить порт |
+| `pi-deploy` | **Одной командой:** cross-compile → kill old relay → scp бинаря → scp PI-Link.sh → распространить во все 6 локаций с обновлением IP → перезапуск relay |
+
+### Если "Address already in use"
+
+Порт 9900 занят старым процессом relay. Убить его:
+```bash
+pi-relay-kill
+# или вручную:
+kill -9 $(lsof -t -i :9900) 2>/dev/null
+```
+
+### Anbernic: "PI relay unreachable"
+
+**Причина (в порядке вероятности):**
+1. IP Mac изменился (DHCP) — PI-Link.sh содержит старый IP
+2. Запущена **старая копия** PI-Link.sh — ES запускает `/roms/ports/PI-Link.sh` (корень!), не подпапку
+3. Relay завис (CLOSE_WAIT в lsof) — нужен `pi-relay-kill` и перезапуск
+
+**Решение:** `pi-deploy` (решает все 3 причины)
+
+**Ручное обновление IP** (если Mac DHCP дал новый IP):
+```bash
+MAC_IP=$(ipconfig getifaddr en0)
+ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_anbernic root@192.168.1.209 "
+OLD=\$(grep 'export PI_RPC_HOST' /roms/ports/PI-Link.sh | sed 's/.*=\"//;s/\"$//')
+for f in /roms/ports/PI-Link.sh /roms/ports/pilink/PI-Link.sh \\
+         /storage/roms/ports/PI-Link.sh /storage/roms/ports/pilink/PI-Link.sh \\
+         /storage/games-internal/roms/ports/PI-Link.sh \\
+         /storage/games-internal/roms/ports/pilink/PI-Link.sh; do
+  sed -i \"s/\$OLD/$MAC_IP/\" \$f 2>/dev/null
+done
+"
+```
+
+**Диагностика:**
+```bash
+# На Mac: проверить relay
+lsof -i :9900 -P -n
+# Если ESTABLISHED или CLOSE_WAIT — kill + перезапуск
+
+# На Anbernic: проверить что env видит процесс
+cat /proc/$(pidof pi-link.aarch64)/environ | tr '\0' '\n' | grep PI_RPC
+
+# Последняя строка лога
+ssh ... cat /storage/roms/ports/pilink/log.txt
+```
+
+**Совет:** Зарезервируй статический IP для Mac в настройках роутера (DHCP reservation).
+
+Ожидаемый log:
+```
+[pi-rpc] Connecting to 127.0.0.1:9900…
+[pi-rpc] Connected to PI relay at 127.0.0.1:9900
+[pi-rpc] Current model: openrouter/qwen/qwen3.7-plus
+[pi-rpc] 276 models available
+```
+
+### Эмуляция устройства — `PI_LINK_PLATFORM`
+
+Платформа определяет легенду hint bar и привязку клавиш page navigation.
+Build-time: `linux + aarch64` → Anbernic, иначе Mac. Env var имеет приоритет.
+
+| Платформа | Select | Back | pageUp | pageDown |
+|---|---|---|---|---|
+| **Mac** (по умолчанию) | `Enter` | `Esc` | `Q` | `Z` |
+| **Anbernic** | `A` | `B` | `L1` | `R1` |
 
 ## Управление (gptokeyb → клавиши)
 
@@ -67,10 +256,15 @@ _storage/pilink/pi-link.aarch64_ # скопировать бинарь сюда
 
 ## Переменные окружения PI Link
 
-| Var | Default | Описание |
-|---|---|---|
-| `PI_RPC_HOST` | `192.168.1.2` | Хост relay (Mac) |
-| `PI_RPC_PORT` | `9900` | Порт TCP relay |
+| Var | Mac default | Anbernic default | Описание |
+|---|---|---|---|
+| `PI_RPC_HOST` | `127.0.0.1` | `192.168.1.2` | Хост relay (определяется платформой автоматически) |
+| `PI_RPC_PORT` | `9900` | `9900` | Порт TCP relay |
+
+Default `PI_RPC_HOST` определяется `platform::current()` (см. [[pi_link_architecture]]):
+- На **Mac** — `127.0.0.1` (relay работает локально).
+- На **Anbernic** — `192.168.1.2` (Mac IP в локальной сети).
+- Env var всегда имеет приоритет.
 
 ## Критические грабли (проверено)
 
@@ -80,47 +274,7 @@ _storage/pilink/pi-link.aarch64_ # скопировать бинарь сюда
 - ⚠️ `grim` (скриншот) требует `XDG_RUNTIME_DIR=/var/run/0-runtime-dir`
 - ⚠️ PI agent **требует PTY** — `subprocess.PIPE` не работает, только PTY relay (см. [[pi_rpc_protocol#transport]])
 
-## Mac локальный тест
 
-```bash
-# 1. Запустить PTY relay (Mac)
-cd /Users/olegkolokolov/Projects/PIAssistent
-PYTHONUNBUFFERED=1 python3 _stage/relay/pi_relay.py --port 9900
-
-# 2. Запустить PI Link (Mac, отдельный terminal)
-cd /Users/olegkolokolov/Projects/PIAssistent
-PI_RPC_HOST=127.0.0.1 PI_RPC_PORT=9900 ./stt-comparator/target/release/pi-link
-```
-
-Ожидаемый log:
-```
-[pi-rpc] Connecting to 127.0.0.1:9900…
-[pi-rpc] Connected to PI relay at 127.0.0.1:9900
-[pi-rpc] Current model: openrouter/qwen/qwen3.7-plus
-[pi-rpc] 276 models available
-```
-
-### Эмуляция устройства — `PI_LINK_PLATFORM`
-
-Платформа определяет легенду hint bar и привязку клавиш page navigation.
-На Mac по умолчанию — десктопные клавиши; env var переключает на Anbernic
-(полезно проверить как будет выглядеть легенда на устройстве).
-
-| Платформа | Select | Back | pageUp | pageDown |
-|---|---|---|---|---|
-| **Mac** (по умолчанию) | `Enter` | `Esc` | `Q` | `Z` |
-| **Anbernic** | `A` | `B` | `L1` | `R1` |
-
-```bash
-# Mac, видеть Anbernic-легенду (A/B/L1/R1):
-PI_LINK_PLATFORM=anbernic ./stt-comparator/target/release/pi-link
-
-# Mac, дефолт (Enter/Esc/Q/Z):
-./stt-comparator/target/release/pi-link
-```
-
-Build-time авто-определение: `linux + aarch64` → Anbernic, иначе Mac.
-Env var имеет приоритет над авто-определением.
 
 ## STT (sherpa-onnx)
 
