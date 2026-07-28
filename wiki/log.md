@@ -12,6 +12,22 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-29] feat | PI agent запускается в выбранной директории + продолжение сессии (-c)
+
+**Проблема:** PI relay запускал `pi --mode rpc` в фиксированной директории (`--cwd` relay), а не в той, что выбрал пользователь на Project Selector. Также PI не продолжал последнюю сессию (`-c` отсутствовал).
+
+**Решение:** Добавлен init-протокол между PI-Link и relay:
+
+1. **Relay (`pi_relay.py`)**: после TCP-коннекта читает JSON init-сообщение от клиента ({"type":"init","cwd":"/path"}), извлекает `cwd` и `pi_cmd`, использует их при запуске PI. Таймаут 3 сек, дефолт `pi --mode rpc -c`.
+2. **PiRpcClient (`session.rs`)**: при подключении к relay отправляет init-сообщение с текущим project path. Добавлено поле `project_path: Option<String>` и метод `set_project_path()`.
+3. **App (`app.rs`)**: при выборе проекта в ProjectSelector или KeyboardInput вызывает `rpc.set_project_path(Some(path))`. При старте приложения восстанавливает project path из ProjectManager.
+
+**Тесты:** 28 passed
+
+**Wiki:** обновлён `pi_rpc_protocol.md` — добавлен раздел «Init phase»
+
+---
+
 ## [2026-01-10] fix | Keyboard rows now use full width (asymmetric gap fix)
 
 **Проблема**: После исправления overflow оставалась асимметрия — справа от клавиатуры gap был значительно больше, чем слева.

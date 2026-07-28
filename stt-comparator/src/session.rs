@@ -222,6 +222,13 @@ pub struct PiRpcClient {
     /// from PI.  Used to distinguish "still waiting" from "relay unreachable".
     models_handshake_done: bool,
 
+    /// Current working directory (project path) — sent to relay on connect
+    /// so PI is launched in the correct directory.
+    project_path: Option<String>,
+
+    /// Track whether the init message has been sent for the current connection.
+    init_sent: bool,
+
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
@@ -248,6 +255,8 @@ impl PiRpcClient {
             assistant_msg_idx: None,
             next_req_id: 1,
             models_handshake_done: false,
+            project_path: None,
+            init_sent: false,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
         }
@@ -452,6 +461,10 @@ impl PiRpcClient {
             RpcState::Disconnected => {
                 self.try_connect();
                 if self.state == RpcState::Connected {
+                    // Send init message to relay with the project path (cwd)
+                    self.send_init_message();
+                    self.init_sent = true;
+
                     // Notify session that we reconnected
                     if let Some(ref mut s) = self.current_session {
                         s.messages.push(Message {
@@ -471,6 +484,12 @@ impl PiRpcClient {
                 // Only if we have an active session
                 if self.current_session.is_some() {
                     self.try_connect();
+                    if self.state == RpcState::Connected {
+                        self.send_init_message();
+                        self.init_sent = true;
+                        self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
+                        self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
+                    }
                 }
                 return;
             }
@@ -491,6 +510,7 @@ impl PiRpcClient {
                     eprintln!("[pi-rpc @{}ms] Connection closed by relay", self.elapsed_ms());
                     self.state = RpcState::Disconnected;
                     self.stream = None;
+                    self.init_sent = false;
                     return;
                 }
                 Ok(n) => {
@@ -515,6 +535,29 @@ impl PiRpcClient {
     }
 
     // ── Connection ──
+
+    /// Set the working directory for PI — called when a project is selected.
+    /// Takes effect on the next (re)connection.
+    pub fn set_project_path(&mut self, path: Option<String>) {
+        if self.project_path != path {
+            // Path changed — close session and reconnect on next poll
+            if self.project_path.is_some() && path.is_some() {
+                self.close_session();
+            }
+            self.project_path = path;
+            self.init_sent = false;
+        }
+    }
+
+    /// Send an init JSON message to the relay with the project cwd.
+    /// This must arrive BEFORE the relay forks PI so it can set working dir.
+    fn send_init_message(&mut self) {
+        if let Some(ref path) = self.project_path {
+            let msg = format!(r#"{{"type":"init","cwd":"{}"}}"#, json_escape(path));
+            eprintln!("[pi-rpc @{}ms] Sending init: cwd={}", self.elapsed_ms(), path);
+            self.send_raw(&msg);
+        }
+    }
 
     fn try_connect(&mut self) {
         use std::net::ToSocketAddrs;
@@ -542,6 +585,7 @@ impl PiRpcClient {
                 self.stream = Some(stream);
                 self.state = RpcState::Connected;
                 self.read_buf.clear();
+                self.init_sent = false;
                 eprintln!("[pi-rpc @{}ms] Connected to PI relay at {}", self.elapsed_ms(), addr);
             }
             Err(e) => {

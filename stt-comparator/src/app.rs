@@ -88,11 +88,17 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         let project_manager = ProjectManager::new();
+        let mut rpc = PiRpcClient::new();
+        // Restore the project path from the last session so relay uses the
+        // correct --cwd when PI is launched.
+        if let Some(path) = project_manager.current_project_path() {
+            rpc.set_project_path(Some(path.to_string()));
+        }
         Self {
             born: Instant::now(),
             mode: Mode::ProjectSelector,
             dashboard: Dashboard::new(),
-            rpc: PiRpcClient::new(),
+            rpc,
             new_session_input: None,
             text_input_buffer: None,
             draft: None,
@@ -305,13 +311,13 @@ impl App {
                     let c = self.project_selector_cursor;
                     if c < projects.len() {
                         // Select an existing project → Dashboard.
-                        // If path changed from current — restart PI with new cwd.
                         let new_path = projects[c].clone();
                         let current = self.project_manager.current_project_path()
                             .map(|s| s.to_string());
                         if current.as_deref() != Some(new_path.as_str()) {
-                            // Close existing session so PI restarts in new dir.
+                            // Path changed → tell relay to use new cwd and reconnect.
                             self.rpc.close_session();
+                            self.rpc.set_project_path(Some(new_path.clone()));
                         }
                         self.project_manager.select_project(&new_path);
                         self.mode = Mode::Dashboard;
@@ -403,6 +409,8 @@ impl App {
                     // X = confirm
                     if submit && !self.osk_state.text().is_empty() {
                         let path = self.osk_state.text().to_string();
+                        self.rpc.close_session();
+                        self.rpc.set_project_path(Some(path.clone()));
                         self.project_manager.select_project(&path);
                         self.osk_state.clear();
                         self.mode = Mode::Dashboard;
@@ -459,6 +467,8 @@ impl App {
                     // X = confirm
                     if submit && !self.osk_state.text().is_empty() {
                         let path = self.osk_state.text().to_string();
+                        self.rpc.close_session();
+                        self.rpc.set_project_path(Some(path.clone()));
                         self.project_manager.select_project(&path);
                         self.osk_state.clear();
                         self.mode = Mode::Dashboard;

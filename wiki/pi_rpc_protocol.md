@@ -212,6 +212,37 @@ export PI_RPC_PORT=9900
 /storage/roms/ports/PI-Link.sh
 ```
 
+### Init phase (протокол подключения)
+
+После TCP-коннекта, **до** того как relay начнёт форкать PI, клиент (PI-Link) отправляет init-сообщение:
+
+```json
+{"type":"init","cwd":"/Users/oleg/Projects/PIAssistent"}
+```
+
+Relay читает это сообщение (таймаут 3 сек), извлекает `cwd` и `pi_cmd` (опционально), и использует их при запуске PI:
+- `cwd` → `os.chdir()` перед `os.execvp()`
+- `pi_cmd` → переопределяет `DEFAULT_CMD`
+- Если init не пришёл → используются дефолты relay (`--cwd` аргумент и `pi --mode rpc -c`)
+
+**PI по умолчанию:** `pi --mode rpc -c` — запускается в режиме продолжения последней сессии.
+
+**Flow:**
+```
+Client (Anbernic)          Relay (Mac)
+    │                          │
+    ├─ TCP connect ────────────►
+    │                          ├─ read_init_message (3s timeout)
+    ├─ {init, cwd: "/path"} ──►
+    │                          ├─ os.chdir(cwd)
+    │                          ├─ fork → execvp("pi", ["pi", "--mode", "rpc", "-c"])
+    │                          ├─ relay loop: socket ↔ PTY
+    │◄── PI stdout (JSONL) ────┤
+    ├─ get_available_models ──►│
+    │◄── models event ─────────┤
+    │                          │
+```
+
 ## Маппинг PiRpcClient методов (stub → real)
 
 См. [[rpc_client_implementation]] для деталей реализации.

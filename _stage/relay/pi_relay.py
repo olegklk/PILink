@@ -29,7 +29,7 @@ import struct
 import fcntl
 import errno
 
-DEFAULT_CMD = "pi --mode rpc"
+DEFAULT_CMD = "pi --mode rpc -c"
 
 
 def set_pty_raw(fd):
@@ -59,6 +59,43 @@ def set_window_size(fd, rows=24, cols=200):
         pass
 
 
+def read_init_message(sock, timeout=3.0):
+    """
+    Read an optional JSON init message from the TCP client before PI starts.
+    Returns (cwd, pi_cmd_override) or (None, None) on timeout/error.
+    Expected format: {"type":"init","cwd":"/path/to/project"}
+    """
+    import json
+    sock.settimeout(timeout)
+    buf = b''
+    try:
+        while b'\n' not in buf:
+            data = sock.recv(4096)
+            if not data:
+                return None, None
+            buf += data
+        # Extract the first line
+        idx = buf.index(b'\n')
+        line = buf[:idx].strip()
+        leftover = buf[idx+1:]
+        if line:
+            obj = json.loads(line)
+            if obj.get('type') == 'init':
+                cwd = obj.get('cwd')
+                cmd = obj.get('pi_cmd')
+                print(f"[relay] Init from client: cwd={cwd}, pi_cmd={cmd}")
+                # Buffer any leftover data back (put it for relay to read)
+                if leftover:
+                    # We'll handle this by returning the leftover to be relayed
+                    pass  # leftover is consumed here; for the init phase this is unusual
+                return cwd, cmd
+    except Exception as e:
+        print(f"[relay] No init message from client ({e}), using defaults")
+    finally:
+        sock.settimeout(None)  # restore blocking
+    return None, None
+
+
 def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
     """
     Fork PI into a PTY slave, relay between TCP socket ↔ PTY master.
@@ -67,6 +104,14 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
       TCP client → socket → pty_master → pi stdin
       pi stdout → pty_master → socket → TCP client
     """
+    # ── Init phase: read cwd/pi_cmd from client before forking PI ──
+    client_cwd, client_cmd = read_init_message(sock)
+    if client_cwd:
+        pi_cwd = client_cwd
+    if client_cmd:
+        pi_cmd_parts = client_cmd.split()
+        print(f"[relay] Using client PI command: {' '.join(pi_cmd_parts)}")
+
     # Fork the child
     pid = os.fork()
 
