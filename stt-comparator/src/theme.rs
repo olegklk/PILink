@@ -111,6 +111,29 @@ pub const STATUS_PULSE_FREQ: f64 = 3.0;
 /// Status indicator dot + label vertical gap.
 pub const STATUS_DOT_LABEL_GAP: f32 = 4.0;
 
+// ── Dashboard: session list rows ───────────────────────────────────────
+
+/// Height of each session row.
+pub const SESSION_ROW_HEIGHT: f32 = 36.0;
+/// Spacing between session rows.
+pub const SESSION_ROW_SPACING: f32 = 2.0;
+/// Max height of the session list area.
+pub const SESSION_LIST_MAX_H: f32 = 300.0;
+/// Corner rounding of session rows.
+pub const SESSION_ROW_ROUNDING: f32 = 4.0;
+/// Focused border width.
+pub const SESSION_ROW_BORDER_FOCUS_W: f32 = 2.0;
+/// Dashed border: dash length.
+pub const SESSION_ROW_BORDER_DASH: f32 = 6.0;
+/// Dashed border: gap between dashes.
+pub const SESSION_ROW_BORDER_DASH_GAP: f32 = 4.0;
+/// Normal (unfocused) border width.
+pub const SESSION_ROW_BORDER_W_NORMAL: f32 = 1.0;
+/// Inner padding of session rows.
+pub const SESSION_ROW_PADDING: f32 = 6.0;
+/// Font size for session row names.
+pub const SESSION_ROW_FONT_SIZE: f32 = 11.0;
+
 // ── Dashboard: new-session [+] button ───────────────────────────────────
 
 /// Side length of the square [+] new-session button.

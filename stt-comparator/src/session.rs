@@ -121,6 +121,49 @@ impl Session {
 
 // ── PI RPC Client ───────────────────────────────────────────────────────
 
+/// A session entry from the history scan (sent by relay during init).
+#[derive(Clone, Debug)]
+pub struct SessionEntry {
+    pub id: String,
+    pub name: String,
+    pub timestamp: String,
+    pub file: String,
+}
+
+impl SessionEntry {
+    /// Human-readable date from ISO timestamp (e.g. "2026-07-28T21:32:58.566Z" → "Jul 28 21:32").
+    pub fn short_date(&self) -> String {
+        // Parse ISO: 2026-07-28T21:32:58.566Z
+        let ts = &self.timestamp;
+        if ts.len() >= 16 {
+            let month = &ts[5..7];
+            let day = &ts[8..10];
+            let hour = &ts[11..13];
+            let min = &ts[14..16];
+            let month_name = match month {
+                "01" => "Jan", "02" => "Feb", "03" => "Mar", "04" => "Apr",
+                "05" => "May", "06" => "Jun", "07" => "Jul", "08" => "Aug",
+                "09" => "Sep", "10" => "Oct", "11" => "Nov", "12" => "Dec",
+                _ => month,
+            };
+            format!("{} {} {}:{}", month_name, day, hour, min)
+        } else {
+            ts.chars().take(10).collect()
+        }
+    }
+
+    /// Display name: session name if set, else short hash from ID.
+    pub fn display_name(&self) -> &str {
+        if self.name.is_empty() && self.id.len() >= 8 {
+            &self.id[..8]
+        } else if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum RpcState {
     Disconnected,
@@ -229,6 +272,10 @@ pub struct PiRpcClient {
     /// Track whether the init message has been sent for the current connection.
     init_sent: bool,
 
+    /// Session history — populated from relay's `init_sessions` message.
+    /// Sorted newest-first, max 30 entries.
+    history: Vec<SessionEntry>,
+
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
@@ -257,6 +304,7 @@ impl PiRpcClient {
             models_handshake_done: false,
             project_path: None,
             init_sent: false,
+            history: Vec::new(),
             first_poll_at: None,
             created_at: std::time::Instant::now(),
         }
@@ -297,6 +345,35 @@ impl PiRpcClient {
     pub fn token_usage(&self) -> &TokenUsage { &self.token_usage }
     pub fn current_session(&self) -> Option<&Session> { self.current_session.as_ref() }
     pub fn has_session(&self) -> bool { self.current_session.is_some() }
+
+    /// Session history from the relay's init scan (newest first).
+    pub fn session_history(&self) -> &[SessionEntry] { &self.history }
+    pub fn has_history(&self) -> bool { !self.history.is_empty() }
+
+    /// Switch to an existing session by ID — sends `switch_session` RPC.
+    pub fn load_session(&mut self, session_id: &str) {
+        let escaped = json_escape(session_id);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"switch_session","session":"{}"}}"#,
+            self.next_req_id(), escaped
+        );
+        eprintln!("[pi-rpc @{}ms] Loading session: {}", self.elapsed_ms(), session_id);
+        self.send_raw(&cmd);
+
+        // Create a local session card so UI has something to show
+        self.session_counter += 1;
+        let id = format!("sess-{:04}", self.session_counter);
+        self.current_session = Some(Session {
+            id,
+            title: session_id.chars().take(8).collect(),
+            status: SessionStatus::Working,
+            messages: vec![Message {
+                role: MessageRole::System,
+                content: "Loading session…".into(),
+            }],
+            scroll_position: 0,
+        });
+    }
 
     /// Set model — sends `set_model` command to PI daemon.
     pub fn set_model(&mut self, model: Model) {
@@ -546,6 +623,7 @@ impl PiRpcClient {
             }
             self.project_path = path;
             self.init_sent = false;
+            self.history.clear(); // will be refilled by relay's init_sessions
         }
     }
 
@@ -637,6 +715,7 @@ impl PiRpcClient {
         let event_type = json_str_field(json, "type");
 
         match event_type.as_deref() {
+            Some("init_sessions") => self.handle_init_sessions(json),
             Some("message_update") => self.handle_message_update(json),
             Some("agent_settled") => self.handle_agent_settled(),
             Some("agent_end") => self.handle_agent_end(json),
@@ -806,6 +885,66 @@ impl PiRpcClient {
                 }
             }
         }
+    }
+
+    fn handle_init_sessions(&mut self, json: &str) {
+        // Relay sends: {"type":"init_sessions","entries":[{"id":"...","name":"...","timestamp":"...","file":"..."}]}
+        self.history.clear();
+        // Parse the entries array of objects manually (no serde_json)
+        if let Some(arr_start) = json.find('[') {
+            let after = &json[arr_start..];
+            // Find matching ]
+            let mut depth = 0;
+            let mut end = 0;
+            for (i, c) in after.char_indices() {
+                match c {
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 { end = i; break; }
+                    }
+                    _ => {}
+                }
+            }
+            if end > 0 {
+                let arr_content = &after[1..end]; // without [ and ]
+                // Split by },{ — each object is one entry
+                let mut pos = 0;
+                while pos < arr_content.len() {
+                    // Find next {
+                    if let Some(obj_start) = arr_content[pos..].find('{') {
+                        let abs_start = pos + obj_start;
+                        // Find matching }
+                        let mut d = 0;
+                        let mut obj_end = 0;
+                        for (i, c) in arr_content[abs_start..].char_indices() {
+                            match c {
+                                '{' => d += 1,
+                                '}' => {
+                                    d -= 1;
+                                    if d == 0 { obj_end = abs_start + i; break; }
+                                }
+                                _ => {}
+                            }
+                        }
+                        if obj_end > 0 {
+                            let obj_str = &arr_content[abs_start..=obj_end];
+                            let id = json_str_field(obj_str, "id").unwrap_or_default();
+                            let name = json_str_field(obj_str, "name").unwrap_or_default();
+                            let timestamp = json_str_field(obj_str, "timestamp").unwrap_or_default();
+                            let file = json_str_field(obj_str, "file").unwrap_or_default();
+                            self.history.push(SessionEntry { id, name, timestamp, file });
+                            pos = obj_end + 1;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+        eprintln!("[pi-rpc @{}ms] Received {} session history entries", self.elapsed_ms(), self.history.len());
     }
 
     fn handle_tool_end(&mut self, json: &str) {

@@ -173,13 +173,31 @@ impl App {
 
         match &self.mode {
             Mode::Dashboard => {
-                if up { self.dashboard.focus_up(self.rpc.has_session()); }
-                if down { self.dashboard.focus_down(self.rpc.has_session()); }
+                let has_history = self.rpc.has_history();
+                let session_count = self.rpc.session_history().len();
+                if up {
+                    if self.dashboard.focused_section(has_history) == DashboardSection::SessionList
+                        && self.dashboard.session_list_up(session_count)
+                    {
+                        // Handled by session cursor
+                    } else {
+                        self.dashboard.focus_up(has_history);
+                    }
+                }
+                if down {
+                    if self.dashboard.focused_section(has_history) == DashboardSection::SessionList
+                        && self.dashboard.session_list_down(session_count)
+                    {
+                        // Handled by session cursor
+                    } else {
+                        self.dashboard.focus_down(has_history);
+                    }
+                }
                 // PageUp/PageDown move between sections too.
-                if page_up { self.dashboard.focus_up(self.rpc.has_session()); }
-                if page_down { self.dashboard.focus_down(self.rpc.has_session()); }
+                if page_up { self.dashboard.focus_up(has_history); }
+                if page_down { self.dashboard.focus_down(has_history); }
                 if toggle {
-                    let section = self.dashboard.focused_section(self.rpc.has_session());
+                    let section = self.dashboard.focused_section(has_history);
                     match section {
                         DashboardSection::ModelName => {
                             self.model_selector.sync_with_current(
@@ -188,9 +206,15 @@ impl App {
                             );
                             self.mode = Mode::ModelSelector;
                         }
-                        DashboardSection::LastSession => {
-                            self.session_scroll = 0;
-                            self.mode = Mode::SessionView;
+                        DashboardSection::SessionList => {
+                            // Load the selected session
+                            let cursor = self.dashboard.session_cursor();
+                            if let Some(entry) = self.rpc.session_history().get(cursor) {
+                                let session_id = entry.id.clone();
+                                self.rpc.load_session(&session_id);
+                                self.session_scroll = 0;
+                                self.mode = Mode::SessionView;
+                            }
                         }
                         DashboardSection::NewSession => {
                             let text = self.draft.take().unwrap_or_default();

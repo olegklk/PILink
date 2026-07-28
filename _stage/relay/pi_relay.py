@@ -19,6 +19,7 @@ Protocol: JSONL over TCP (LF-delimited). One TCP client at a time.
 
 import sys
 import os
+import json
 import socket
 import select
 import signal
@@ -69,7 +70,6 @@ def read_init_message(sock, timeout=3.0):
     
     Returns (cwd, pi_cmd_override, leftover) or (None, None, b'') on timeout/error.
     """
-    import json
     sock.settimeout(timeout)
     buf = b''
     try:
@@ -96,6 +96,72 @@ def read_init_message(sock, timeout=3.0):
     finally:
         sock.settimeout(None)  # restore blocking
     return None, None, b''
+
+
+def session_dir_for(cwd):
+    """
+    Compute PI's session directory name from a project path.
+    PI encodes paths as: '--' + path-segments-joined-by-'-' + '--'
+    e.g. /Users/oleg/Projects/PIAssistent → --Users-oleg-Projects-PIAssistent--
+    """
+    parts = [p for p in cwd.split('/') if p]
+    return '--' + '-'.join(parts) + '--'
+
+
+def scan_and_send_sessions(sock, cwd):
+    """
+    Scan PI's session directory for the given project path and send
+    a JSON list of recent sessions to the TCP client.
+    
+    Each session .jsonl file has a first line with metadata:
+    {"type":"session","id":"...","timestamp":"...","cwd":"...","sessionName":"..."}
+    
+    Sessions are sorted newest-first by filename (ISO timestamp).
+    """
+    import glob as _glob
+    home = os.path.expanduser('~')
+    session_dir_name = session_dir_for(cwd)
+    session_dir = os.path.join(home, '.pi', 'agent', 'sessions', session_dir_name)
+    
+    if not os.path.isdir(session_dir):
+        # No sessions yet for this project — send empty list
+        msg = json.dumps({"type": "init_sessions", "entries": []}) + '\n'
+        sock.sendall(msg.encode())
+        print(f"[relay] No session dir for project: {session_dir}")
+        return
+    
+    files = sorted(
+        _glob.glob(os.path.join(session_dir, '*.jsonl')),
+        key=os.path.getmtime,
+        reverse=True,
+    )
+    
+    entries = []
+    for f in files[:30]:  # cap at 30 sessions
+        try:
+            with open(f, 'r') as fh:
+                first_line = fh.readline().strip()
+            meta = json.loads(first_line) if first_line else {}
+            # Extract name: sessionName if set, else derive from timestamp/id
+            name = meta.get('sessionName', '')
+            if not name:
+                # Use session ID suffix (short) as fallback name
+                session_id = meta.get('id', '')
+                if session_id:
+                    # Show first 8 chars of UUID
+                    name = session_id[:8]
+            entries.append({
+                "id": meta.get('id', os.path.basename(f)),
+                "name": name,
+                "timestamp": meta.get('timestamp', ''),
+                "file": os.path.basename(f),
+            })
+        except Exception:
+            continue
+    
+    msg = json.dumps({"type": "init_sessions", "entries": entries}) + '\n'
+    sock.sendall(msg.encode())
+    print(f"[relay] Sent {len(entries)} session entries for {session_dir_name}")
 
 
 def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
@@ -204,6 +270,16 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
                     break
         if not init_leftover:
             print("[relay] Init handshake flushed to PI")
+
+        # ── Scan session history and send to client ──
+        # Before entering the relay loop, scan the session directory for the
+        # current project and send the list of recent sessions to the TCP client.
+        # The client displays this in the dashboard for quick session switching.
+        if pi_cwd:
+            try:
+                scan_and_send_sessions(sock, pi_cwd)
+            except Exception as e:
+                print(f"[relay] Session scan failed: {e}")
 
         pty_buf = bytearray()
         sock_buf = bytearray()
