@@ -848,19 +848,7 @@ impl App {
                                     ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                                         ui.spacing_mut().item_spacing.y = MESSAGE_SPACING_Y;
                                         for msg in visible {
-                                            let (col, prefix) = match msg.role {
-                                                crate::session::MessageRole::System =>
-                                                    (MUTED, "[system]"),
-                                                crate::session::MessageRole::User =>
-                                                    (ACCENT, "> "),
-                                                crate::session::MessageRole::Assistant =>
-                                                    (WHITE, ""),
-                                            };
-                                            ui.label(
-                                                egui::RichText::new(format!("{}{}", prefix, msg.content))
-                                                    .color(col)
-                                                    .size(FONT_BODY),
-                                            );
+                                            render_message(ui, msg, ctx);
                                         }
                                     });
                                 });
@@ -1424,3 +1412,266 @@ fn draw_loading_area(ui: &mut egui::Ui, content_h: f32, title: &str, spinner: ch
         },
     );
 }
+
+// ── Message rendering with per-role styling + markdown ──────────────────
+
+/// Render a single message with role-based styling.
+///
+/// - **User**: cyan color, `>` prefix
+/// - **Assistant**: white color, rendered as markdown
+/// - **ToolResult**: muted color, `[tool:]` prefix (first 200 chars)
+/// - **System**: muted color, small text, italic
+fn render_message(ui: &mut egui::Ui, msg: &crate::session::Message, _ctx: &egui::Context) {
+    use crate::session::MessageRole;
+    match msg.role {
+        MessageRole::User => {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("❯ ").color(ACCENT).size(FONT_BODY).strong(),
+                );
+                ui.label(
+                    egui::RichText::new(&msg.content)
+                        .color(WHITE)
+                        .size(FONT_BODY),
+                );
+            });
+        }
+        MessageRole::Assistant => {
+            render_markdown(ui, &msg.content);
+        }
+        MessageRole::ToolResult => {
+            // Truncate very long tool outputs
+            let display = if msg.content.len() > 300 {
+                format!("{}… ({}b)", &msg.content[..300], msg.content.len())
+            } else {
+                msg.content.clone()
+            };
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("⎾ ").color(MUTED).size(FONT_SMALL),
+                );
+                ui.label(
+                    egui::RichText::new(&display)
+                        .color(MUTED)
+                        .size(FONT_SMALL),
+                );
+            });
+        }
+        MessageRole::System => {
+            ui.label(
+                egui::RichText::new(&msg.content)
+                    .color(MUTED)
+                    .size(FONT_SMALL)
+                    .italics(),
+            );
+        }
+    }
+}
+
+/// Render markdown text as styled egui content using pulldown-cmark.
+///
+/// Supports:
+/// - Headers (# , ##, ...) — rendered larger and bold
+/// - Paragraphs — separated by spacing
+/// - Code blocks (```) — rendered in a dark box with monospace font
+/// - Inline code (`) — rendered with accent color
+/// - Bold / italic — applied via RichText
+/// - Lists (-, *, numbers) — rendered with bullets
+/// - Horizontal rules
+fn render_markdown(ui: &mut egui::Ui, text: &str) {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, CodeBlockKind};
+
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_STRIKETHROUGH);
+
+    let parser = Parser::new_ext(text, opts);
+
+    // State for accumulating text
+    let mut buf = String::new();
+    let mut buf_style = MdStyle::default();
+    let mut in_code_block = false;
+    let mut code_block_text = String::new();
+    let mut code_block_lang = String::new();
+    let mut in_bold = false;
+    let mut in_italic = false;
+    let mut in_inline_code = false;
+    let _ = &mut in_inline_code; // suppress unused warning for now
+    let mut list_depth: u32 = 0;
+    let mut paragraph_count = 0;
+
+    fn flush_inline(
+        ui: &mut egui::Ui,
+        buf: &mut String,
+        style: &MdStyle,
+        in_italic: bool,
+        in_bold: bool,
+    ) {
+        if buf.is_empty() { return; }
+        let text = std::mem::take(buf);
+        let mut rt = egui::RichText::new(text)
+            .color(style.color)
+            .size(style.size);
+        if in_bold { rt = rt.strong(); }
+        if in_italic { rt = rt.italics(); }
+        ui.label(rt);
+    }
+
+    for event in parser {
+        match event {
+            // ── Block-level ──
+            Event::Start(Tag::Paragraph) => {
+                if paragraph_count > 0 { ui.add_space(2.0); }
+                paragraph_count += 1;
+            }
+            Event::End(TagEnd::Paragraph) => {
+                flush_inline(ui, &mut buf, &buf_style, in_italic, in_bold);
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                if paragraph_count > 0 { ui.add_space(6.0); }
+                paragraph_count += 1;
+                let size = match level {
+                    pulldown_cmark::HeadingLevel::H1 => FONT_TITLE + 6.0,
+                    pulldown_cmark::HeadingLevel::H2 => FONT_TITLE + 3.0,
+                    pulldown_cmark::HeadingLevel::H3 => FONT_TITLE + 1.0,
+                    _ => FONT_TITLE,
+                };
+                buf_style = MdStyle { size, color: ACCENT };
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                flush_inline(ui, &mut buf, &buf_style, false, true);
+                buf_style = MdStyle::default();
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                in_code_block = true;
+                code_block_text.clear();
+                code_block_lang = match kind {
+                    CodeBlockKind::Fenced(lang) => lang.to_string(),
+                    CodeBlockKind::Indented => String::new(),
+                };
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                in_code_block = false;
+                ui.add_space(2.0);
+                if !code_block_lang.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&code_block_lang)
+                            .color(ACCENT)
+                            .size(FONT_MICRO)
+                            .strong(),
+                    );
+                }
+                // Render code block in a dark box
+                let code_frame = egui::Frame::default()
+                    .fill(PANEL_BG)
+                    .stroke(egui::Stroke::new(1.0, DIM))
+                    .rounding(egui::Rounding::same(4.0))
+                    .inner_margin(egui::Margin::same(6.0));
+                code_frame.show(ui, |ui| {
+                    // Use monospace font for code
+                    ui.label(
+                        egui::RichText::new(&code_block_text)
+                            .color(WHITE)
+                            .size(FONT_SMALL)
+                            .monospace(),
+                    );
+                });
+                ui.add_space(2.0);
+            }
+            Event::Start(Tag::List(_)) => {
+                list_depth += 1;
+                ui.add_space(2.0);
+            }
+            Event::End(TagEnd::List(_)) => {
+                list_depth = list_depth.saturating_sub(1);
+            }
+            Event::Start(Tag::Item) => {
+                // Indent for list items
+                let indent = (list_depth.saturating_sub(1) as f32) * 8.0;
+                ui.horizontal(|ui| {
+                    ui.add_space(indent);
+                    ui.label(
+                        egui::RichText::new(if list_depth > 1 { "– " } else { "• " })
+                            .color(DIM)
+                            .size(FONT_BODY),
+                    );
+                });
+                buf_style = MdStyle::default();
+            }
+            Event::End(TagEnd::Item) => {
+                // Flush the item text
+                flush_inline(ui, &mut buf, &buf_style, in_italic, in_bold);
+            }
+
+            // ── Inline ──
+            Event::Text(t) => {
+                if in_code_block {
+                    code_block_text.push_str(&t);
+                } else {
+                    buf.push_str(&t);
+                }
+            }
+            Event::Code(code) => {
+                // Inline code: flush what we have, then code, then continue
+                if in_code_block {
+                    code_block_text.push_str(&format!("`{}`", code));
+                } else {
+                    flush_inline(ui, &mut buf, &buf_style, in_italic, in_bold);
+                    ui.label(
+                        egui::RichText::new(format!(" `{}` ", code))
+                            .color(ACCENT)
+                            .size(FONT_BODY)
+                            .monospace(),
+                    );
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => {
+                if in_code_block {
+                    code_block_text.push('\n');
+                } else {
+                    buf.push(' ');
+                }
+            }
+            Event::Start(Tag::Strong) => { in_bold = true; }
+            Event::End(TagEnd::Strong) => { in_bold = false; }
+            Event::Start(Tag::Emphasis) => { in_italic = true; }
+            Event::End(TagEnd::Emphasis) => { in_italic = false; }
+            Event::Start(Tag::Strikethrough) => {}
+            Event::End(TagEnd::Strikethrough) => {}
+            Event::Rule => {
+                ui.add_space(4.0);
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 1.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, DIM));
+                ui.add_space(4.0);
+            }
+            // Ignore other events for now (links, images, etc.)
+            _ => {}
+        }
+    }
+}
+
+/// Style state for markdown rendering.
+#[derive(Clone)]
+struct MdStyle {
+    size: f32,
+    color: egui::Color32,
+}
+
+impl Default for MdStyle {
+    fn default() -> Self {
+        Self { size: FONT_BODY, color: WHITE }
+    }
+}
+
+#[cfg(test)]
+mod message_rendering_tests {
+    use super::*;
+    #[test]
+    fn test_md_style_default() {
+        let s = MdStyle::default();
+        assert_eq!(s.size, FONT_BODY);
+    }
+}
+

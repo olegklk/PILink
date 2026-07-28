@@ -93,6 +93,7 @@ pub enum MessageRole {
     System,
     User,
     Assistant,
+    ToolResult,
 }
 
 #[derive(Clone, Debug)]
@@ -276,6 +277,9 @@ pub struct PiRpcClient {
     /// Sorted newest-first, max 30 entries.
     history: Vec<SessionEntry>,
 
+    /// Set while history is being loaded after switch_session + get_messages.
+    loading_history: bool,
+
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
@@ -305,6 +309,7 @@ impl PiRpcClient {
             project_path: None,
             init_sent: false,
             history: Vec::new(),
+            loading_history: false,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
         }
@@ -350,17 +355,23 @@ impl PiRpcClient {
     pub fn session_history(&self) -> &[SessionEntry] { &self.history }
     pub fn has_history(&self) -> bool { !self.history.is_empty() }
 
-    /// Switch to an existing session by ID — sends `switch_session` RPC.
+    /// Load an existing session by ID — sends `switch_session` then `get_messages`
+    /// to pull the full conversation history.
     pub fn load_session(&mut self, session_id: &str) {
         let escaped = json_escape(session_id);
-        let cmd = format!(
+        let switch_cmd = format!(
             r#"{{"id":"req-{}","type":"switch_session","session":"{}"}}"#,
             self.next_req_id(), escaped
         );
+        let get_cmd = format!(
+            r#"{{"id":"req-{}","type":"get_messages"}}"#,
+            self.next_req_id()
+        );
         eprintln!("[pi-rpc @{}ms] Loading session: {}", self.elapsed_ms(), session_id);
-        self.send_raw(&cmd);
+        self.send_raw(&switch_cmd);
+        self.send_raw(&get_cmd);
 
-        // Create a local session card so UI has something to show
+        // Placeholder session card while we load
         self.session_counter += 1;
         let id = format!("sess-{:04}", self.session_counter);
         self.current_session = Some(Session {
@@ -373,6 +384,7 @@ impl PiRpcClient {
             }],
             scroll_position: 0,
         });
+        self.loading_history = true;
     }
 
     /// Set model — sends `set_model` command to PI daemon.
@@ -885,6 +897,68 @@ impl PiRpcClient {
                 }
             }
         }
+
+        // Handle get_messages response — populate session history
+        if command.as_deref() == Some("get_messages") && self.loading_history {
+            self.handle_get_messages_response(json);
+            self.loading_history = false;
+        }
+    }
+
+    /// Parse get_messages response and populate current_session.messages.
+    /// Format: {"type":"response","command":"get_messages","data":{"messages":[...]}}
+    fn handle_get_messages_response(&mut self, json: &str) {
+        let data = match json_extract_object(json, "data") {
+            Some(d) => d,
+            None => {
+                eprintln!("[pi-rpc @{}ms] get_messages: no data field", self.elapsed_ms());
+                return;
+            }
+        };
+        let messages_arr = match json_extract_array_raw(&data, "messages") {
+            Some(a) => a,
+            None => {
+                eprintln!("[pi-rpc @{}ms] get_messages: no messages array", self.elapsed_ms());
+                return;
+            }
+        };
+
+        let mut parsed: Vec<Message> = Vec::new();
+        for msg_json in split_json_array(&messages_arr) {
+            let role_str = json_str_field(&msg_json, "role").unwrap_or_default();
+            let role = match role_str.as_str() {
+                "user"       => MessageRole::User,
+                "assistant"  => MessageRole::Assistant,
+                "toolResult" => MessageRole::ToolResult,
+                _            => MessageRole::System,
+            };
+
+            // Extract text content. content can be a string OR an array of blocks.
+            let text = extract_message_text(&msg_json);
+            if !text.is_empty() {
+                parsed.push(Message { role, content: text });
+            }
+        }
+
+        // Also try to get the session name/title from the first message or session metadata
+        let title = json_str_field(&data, "sessionName")
+            .unwrap_or_else(|| {
+                // Use the first user message as title
+                parsed.iter()
+                    .find(|m| m.role == MessageRole::User)
+                    .map(|m| m.content.chars().take(60).collect())
+                    .unwrap_or_else(|| "Session".to_string())
+            });
+
+        eprintln!("[pi-rpc @{}ms] Loaded {} messages for session: {}",
+                  self.elapsed_ms(), parsed.len(), title);
+
+        if let Some(ref mut session) = self.current_session {
+            session.messages = parsed;
+            session.title = title;
+            session.status = SessionStatus::Done;
+            session.scroll_position = 0;
+        }
     }
 
     fn handle_init_sessions(&mut self, json: &str) {
@@ -1047,6 +1121,94 @@ impl PiRpcClient {
     }
 }
 
+// ── Message text extraction (handles string or array-of-blocks content) ──
+
+/// Extract text from a message object. content can be a plain string (user)
+/// or an array of content blocks (assistant / toolResult).
+///
+/// Assistant blocks: {"type":"text","text":"..."}, {"type":"thinking",...}, {"type":"toolCall",...}
+/// toolResult blocks: {"type":"text","text":"..."}
+///
+/// Returns the concatenated text. Tool calls are rendered as "[tool:name]" markers.
+fn extract_message_text(msg_json: &str) -> String {
+    // 1. Try plain-string content first (user messages usually have this)
+    if let Some(text) = json_str_field(msg_json, "content") {
+        if !text.is_empty() {
+            return text;
+        }
+    }
+
+    // 2. Try array content (assistant / toolResult)
+    // Find the start of the "content":[...] value
+    let val_start = match find_field_value(msg_json, "content") {
+        Some(v) => v,
+        None => return String::new(),
+    };
+    if !val_start.starts_with('[') {
+        return String::new(); // not an array — nothing more to parse
+    }
+
+    // Walk the array contents: find each {...} block object
+    let mut result = String::new();
+    walk_json_array_bodies(val_start, |block| {
+        let block_type = json_str_field(block, "type").unwrap_or_default();
+        match block_type.as_str() {
+            "text" => {
+                if let Some(text) = json_str_field(block, "text") {
+                    if !result.is_empty() { result.push('\n'); }
+                    result.push_str(&text);
+                }
+            }
+            "thinking" => {
+                if let Some(text) = json_str_field(block, "thinking") {
+                    if !result.is_empty() { result.push('\n'); }
+                    result.push_str("💭 ");
+                    result.push_str(&text);
+                }
+            }
+            "toolCall" => {
+                let tool_name = json_str_field(block, "name").unwrap_or_else(|| "tool".into());
+                if !result.is_empty() { result.push('\n'); }
+                result.push('[');
+                result.push_str(&tool_name);
+                result.push(']');
+            }
+            _ => {}
+        }
+    });
+
+    result
+}
+
+/// Find the start of a field's value in a JSON object (the character right after "key":).
+fn find_field_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
+    let pattern = format!("\"{}\":", key);
+    let pos = json.find(&pattern)?;
+    Some(json[pos + pattern.len()..].trim_start())
+}
+
+/// Iterate over each object body in a JSON array string like `[{...}, {...}]`.
+/// The callback receives the inner text of each `{...}` (including the braces).
+fn walk_json_array_bodies<F: FnMut(&str)>(array_str: &str, mut f: F) {
+    let mut pos = 0;
+    while pos < array_str.len() {
+        let Some(obj_rel) = array_str[pos..].find('{') else { break; };
+        let abs_start = pos + obj_rel;
+        let mut d = 0;
+        let mut obj_end = 0;
+        for (i, c) in array_str[abs_start..].char_indices() {
+            match c {
+                '{' => d += 1,
+                '}' => { d -= 1; if d == 0 { obj_end = abs_start + i; break; } }
+                _ => {}
+            }
+        }
+        if obj_end == 0 { break; }
+        f(&array_str[abs_start..=obj_end]);
+        pos = obj_end + 1;
+    }
+}
+
 // ── Lightweight JSON helpers (no serde_json dependency) ──────────────
 
 /// Escape a string for embedding in JSON.
@@ -1070,19 +1232,37 @@ fn json_escape(s: &str) -> String {
 
 /// Extract a top-level string field value from flat JSON.
 /// e.g. json_str_field(r#"{"type":"text_delta","x":"y"}"#, "type") → Some("text_delta")
+///
+/// Scans for occurrences of `"key":` (with colon) to avoid matching the key name
+/// when it appears as a VALUE of another field, e.g. `{"foo":"bar","bar":"baz"}`
+/// must match field `"bar":"baz"`, not the value `"bar"` inside `"foo":"bar"`.
 fn json_str_field(json: &str, key: &str) -> Option<String> {
-    let pattern = format!("\"{}\"", key);
-    let pos = json.find(&pattern)?;
-    let after_key = &json[pos + pattern.len()..];
-    // Skip whitespace and colon
-    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
-    if after_colon.starts_with('"') {
-        // String value — find closing quote
-        let inner = &after_colon[1..];
-        let end = find_unescaped_quote(inner)?;
-        Some(inner[..end].to_string())
-    } else {
-        None // number, bool, null, object, array
+    let key_quoted = format!("\"{}\"", key);
+    let mut search_from = 0;
+
+    loop {
+        // Find next occurrence of the key as a substring
+        let found = json[search_from..].find(&key_quoted)?;
+        let abs_pos = search_from + found;
+
+        // Check if followed (possibly with whitespace) by `:`
+        let after_key = &json[abs_pos + key_quoted.len()..];
+        let trimmed = after_key.trim_start();
+
+        if trimmed.starts_with(':') {
+            // This is a key → extract the string value
+            let after_colon = trimmed[1..].trim_start();
+            if after_colon.starts_with('"') {
+                let inner = &after_colon[1..];
+                let end = find_unescaped_quote(inner)?;
+                return Some(inner[..end].to_string());
+            }
+            // Not a string value → no match (number, bool, null, object)
+            return None;
+        }
+
+        // Not followed by `:` → this was a value occurrence, keep searching
+        search_from = abs_pos + key_quoted.len();
     }
 }
 
@@ -1302,5 +1482,48 @@ mod tests {
         assert_eq!(tu_m.display_short(), "42k/2M 0.12$");
         let tu2 = TokenUsage { used: 42000, limit: 50000, cost_usd: 0.12 };
         assert_eq!(tu2.display_short(), "42k/50k 0.12$");
+    }
+
+    #[test]
+    fn test_extract_message_text_string() {
+        // User message: content is a plain string
+        let json = r#"{"role":"user","content":"Hello!"}"#;
+        assert_eq!(extract_message_text(json), "Hello!");
+    }
+
+    #[test]
+    fn test_extract_message_text_array_text_only() {
+        // Assistant message with only text blocks
+        let json = r#"{"role":"assistant","content":[{"type":"text","text":"Line 1"},{"type":"text","text":"Line 2"}]}"#;
+        assert_eq!(extract_message_text(json), "Line 1\nLine 2");
+    }
+
+    #[test]
+    fn test_extract_message_text_with_toolcall() {
+        // Assistant message with text + toolCall
+        let json = r#"{"role":"assistant","content":[{"type":"text","text":"I'll run bash"},{"type":"toolCall","name":"bash","arguments":{"command":"ls"}},{"type":"text","text":"Done!"}]}"#;
+        let result = extract_message_text(json);
+        assert_eq!(result, "I'll run bash\n[bash]\nDone!");
+    }
+
+    #[test]
+    fn test_extract_message_text_with_thinking() {
+        // Assistant message with thinking + text
+        let json = r#"{"role":"assistant","content":[{"type":"thinking","thinking":"Let me think..."},{"type":"text","text":"My answer."}]}"#;
+        let result = extract_message_text(json);
+        assert!(result.contains("💭"));
+        assert!(result.contains("Let me think..."));
+        assert!(result.contains("My answer."));
+    }
+
+    #[test]
+    fn test_extract_message_text_toolresult() {
+        // ToolResult with array content
+        // Note: r#"..."# keeps \n as literal backslash+n (what json_str_field returns)
+        let json = r#"{"role":"toolResult","toolCallId":"call1","toolName":"bash","content":[{"type":"text","text":"file1.rs\nfile2.rs"}]}"#;
+        assert_eq!(
+            extract_message_text(json),
+            r#"file1.rs\nfile2.rs"#,
+        );
     }
 }
