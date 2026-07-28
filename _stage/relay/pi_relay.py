@@ -128,11 +128,15 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
         os.setsid()
 
         # Change working directory if specified
+        # Note: paths from the client may contain '~' (tilde shorthand for $HOME),
+        # which os.chdir() does not expand — we must expand it explicitly.
         if pi_cwd:
+            expanded_cwd = os.path.expanduser(pi_cwd)
             try:
-                os.chdir(pi_cwd)
+                os.chdir(expanded_cwd)
+                print(f"[relay] cwd: {expanded_cwd}")
             except OSError as e:
-                print(f"[relay] Warning: cannot chdir to {pi_cwd}: {e}", file=sys.stderr)
+                print(f"[relay] Warning: cannot chdir to {expanded_cwd} (from '{pi_cwd}'): {e}", file=sys.stderr)
 
         # Set PTY slave as controlling terminal
         try:

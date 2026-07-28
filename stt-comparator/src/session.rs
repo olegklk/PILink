@@ -551,10 +551,21 @@ impl PiRpcClient {
 
     /// Send an init JSON message to the relay with the project cwd.
     /// This must arrive BEFORE the relay forks PI so it can set working dir.
+    /// Expand a leading `~` to $HOME, leaving the rest of the path unchanged.
+    fn expand_tilde(path: &str) -> String {
+        if path.starts_with("~/") || path == "~" {
+            if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+                return path.replacen('~', &home, 1);
+            }
+        }
+        path.to_string()
+    }
+
     fn send_init_message(&mut self) {
         if let Some(ref path) = self.project_path {
-            let msg = format!(r#"{{"type":"init","cwd":"{}"}}"#, json_escape(path));
-            eprintln!("[pi-rpc @{}ms] Sending init: cwd={}", self.elapsed_ms(), path);
+            let expanded = Self::expand_tilde(path);
+            let msg = format!(r#"{{"type":"init","cwd":"{}"}}"#, json_escape(&expanded));
+            eprintln!("[pi-rpc @{}ms] Sending init: cwd={}", self.elapsed_ms(), expanded);
             self.send_raw(&msg);
         }
     }
