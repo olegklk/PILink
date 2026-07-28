@@ -12,6 +12,24 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-29] feat | Dashboard: список всех сессий + новый стиль (чёрный фон, пунктирная рамка)
+
+**Что сделано:**
+1. **Relay (`pi_relay.py`):** `scan_and_send_sessions()` — сканирует `~/.pi/agent/sessions/<escaped-path>/`, читает первые lines .jsonl файлов, отправляет `init_sessions` JSON клиенту перед relay loop
+2. **session.rs:** `SessionEntry` struct (id, name, timestamp, file), `history: Vec<SessionEntry>`, `handle_init_sessions()` парсер, `load_session(id)` — send `switch_session` RPC
+3. **dashboard.rs:** полностью переписан — session list с курсором вместо одной карточки:
+   - **Фон:** чёрный (убран цвет статуса)
+   - **Не в фокусе:** пунктирная белая рамка + белый шрифт
+   - **В фокусе:** сплошная жёлтая рамка + cyan шрифт
+   - `draw_dashed_rect()` — ручная отрисовка пунктирных рамок с закруглёнными углами
+   - Навигация ↑↓ по списку сессий внутри секции
+4. **app.rs:** `focus_up/down` с поддержкой навигации внутри session list, A → `load_session()`
+5. **theme.rs:** `SESSION_ROW_HEIGHT`, `SESSION_ROW_SPACING`, `SESSION_ROW_ROUNDING`, `SESSION_ROW_BORDER_DASH` и др.
+
+**Тесты:** relay path encoding ✅, session scan ✅ (16 entries for PIAssistent), cargo test: 28 passed
+
+---
+
 ## [2026-07-29] fix | Relay: leftover от init сообщения терялся → handshake не доходил до PI
 
 **Проблема:** Init message и handshake команды (`get_available_models`, `get_state`) приходили в одном TCP-сегменте. Relay читал init и молча отбрасывал оставшиеся 71+ байт (`leftover = ... pass`). PI запускался, но не получал handshake-команды → models не появлялись → таймаут → "Relay Unreachable".
