@@ -62,8 +62,12 @@ def set_window_size(fd, rows=24, cols=200):
 def read_init_message(sock, timeout=3.0):
     """
     Read an optional JSON init message from the TCP client before PI starts.
-    Returns (cwd, pi_cmd_override) or (None, None) on timeout/error.
-    Expected format: {"type":"init","cwd":"/path/to/project"}
+    
+    The client may send additional RPC commands (e.g. get_available_models,
+    get_state) in the same TCP segment immediately after the init message.
+    These arrive in `leftover` and must be forwarded to PI's stdin after fork.
+    
+    Returns (cwd, pi_cmd_override, leftover) or (None, None, b'') on timeout/error.
     """
     import json
     sock.settimeout(timeout)
@@ -72,28 +76,26 @@ def read_init_message(sock, timeout=3.0):
         while b'\n' not in buf:
             data = sock.recv(4096)
             if not data:
-                return None, None
+                return None, None, b''
             buf += data
-        # Extract the first line
+        # Extract the first line (the init message)
         idx = buf.index(b'\n')
         line = buf[:idx].strip()
-        leftover = buf[idx+1:]
+        leftover = buf[idx+1:]  # everything after init — additional RPC commands
         if line:
             obj = json.loads(line)
             if obj.get('type') == 'init':
                 cwd = obj.get('cwd')
                 cmd = obj.get('pi_cmd')
                 print(f"[relay] Init from client: cwd={cwd}, pi_cmd={cmd}")
-                # Buffer any leftover data back (put it for relay to read)
                 if leftover:
-                    # We'll handle this by returning the leftover to be relayed
-                    pass  # leftover is consumed here; for the init phase this is unusual
-                return cwd, cmd
+                    print(f"[relay] Buffered {len(leftover)} bytes of following RPC data")
+                return cwd, cmd, leftover
     except Exception as e:
         print(f"[relay] No init message from client ({e}), using defaults")
     finally:
         sock.settimeout(None)  # restore blocking
-    return None, None
+    return None, None, b''
 
 
 def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
@@ -105,7 +107,10 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
       pi stdout → pty_master → socket → TCP client
     """
     # ── Init phase: read cwd/pi_cmd from client before forking PI ──
-    client_cwd, client_cmd = read_init_message(sock)
+    # The client may send the init message (with cwd) and then immediately
+    # send RPC commands (get_available_models, etc.) in the same TCP segment.
+    # `init_leftover` holds those bytes and will be piped to PI stdin after fork.
+    client_cwd, client_cmd, init_leftover = read_init_message(sock)
     if client_cwd:
         pi_cwd = client_cwd
     if client_cmd:
@@ -166,6 +171,35 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
         sock.setblocking(False)
 
         print(f"[relay] PI child PID: {pid}")
+
+        # ── Flush any leftover RPC commands that arrived with the init message ──
+        # The client sends init + handshake commands in the same TCP segment.
+        # We extracted init above; now forward the rest to PI's stdin via PTY.
+        # Give PI a moment to start up (it needs ~1-2s to init its event loop).
+        import time as _time
+        _flush_deadline = _time.monotonic() + 6.0
+        while init_leftover:
+            try:
+                written = os.write(pty_master, init_leftover)
+                init_leftover = init_leftover[written:]
+            except BlockingIOError:
+                if _time.monotonic() > _flush_deadline:
+                    print("[relay] Timeout flushing init leftover; dropping remaining bytes")
+                    break
+                _time.sleep(0.1)
+            except OSError as e:
+                import errno as _errno
+                if e.errno == _errno.EAGAIN:
+                    if _time.monotonic() > _flush_deadline:
+                        print("[relay] Timeout flushing init leftover; dropping remaining bytes")
+                        break
+                    _time.sleep(0.1)
+                else:
+                    print(f"[relay] Error flushing init leftover: {e}")
+                    init_leftover = b''
+                    break
+        if not init_leftover:
+            print("[relay] Init handshake flushed to PI")
 
         pty_buf = bytearray()
         sock_buf = bytearray()

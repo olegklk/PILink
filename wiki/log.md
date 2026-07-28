@@ -12,6 +12,16 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-29] fix | Relay: leftover от init сообщения терялся → handshake не доходил до PI
+
+**Проблема:** Init message и handshake команды (`get_available_models`, `get_state`) приходили в одном TCP-сегменте. Relay читал init и молча отбрасывал оставшиеся 71+ байт (`leftover = ... pass`). PI запускался, но не получал handshake-команды → models не появлялись → таймаут → "Relay Unreachable".
+
+**Фикс:** `read_init_message()` теперь возвращает `leftover` байты. После форка PI — они записываются в PTY master (PI stdin) с retry-циклом (EAGAIN, 0.1s wait, макс. 6с).
+
+**Тесты:** `read_init_message` — ✅ (71 байт leftover корректно извлечены)
+
+---
+
 ## [2026-07-29] feat | PI agent запускается в выбранной директории + продолжение сессии (-c)
 
 **Проблема:** PI relay запускал `pi --mode rpc` в фиксированной директории (`--cwd` relay), а не в той, что выбрал пользователь на Project Selector. Также PI не продолжал последнюю сессию (`-c` отсутствовал).
