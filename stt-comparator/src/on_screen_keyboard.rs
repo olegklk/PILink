@@ -25,6 +25,9 @@ pub const LANG_TOGGLE: char = '\u{21BB}'; // ↻ rotation arrow
 /// Newline key on the keyboard grid.
 pub const NEWLINE: char = '\n';
 
+/// Clear (delete all) key on the keyboard grid.
+pub const CLEAR: char = '␗';
+
 /// Total number of rows in the keyboard grid.
 pub const KEYBOARD_ROWS: usize = 5;
 
@@ -48,7 +51,7 @@ pub const KEYBOARD_LAYOUT_EN: &[&[char]] = &[
     &['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
     &['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', '/'],
     &['z', 'x', 'c', 'v', 'b', 'n', 'm', '-', '.', '_'],
-    &['~', ' ', NEWLINE, BACKSPACE, LANG_TOGGLE],
+    &['~', ' ', NEWLINE, BACKSPACE, CLEAR, LANG_TOGGLE],
 ];
 
 /// Russian keyboard layout.
@@ -57,7 +60,7 @@ pub const KEYBOARD_LAYOUT_RU: &[&[char]] = &[
     &['й', 'ц', 'у', 'к', 'е', 'н', 'г', 'ш', 'щ', 'з'],
     &['ф', 'ы', 'в', 'а', 'п', 'р', 'о', 'л', 'д', '/'],
     &['я', 'ч', 'с', 'м', 'и', 'т', 'ь', 'б', 'ю', '.'],
-    &['~', ' ', NEWLINE, BACKSPACE, LANG_TOGGLE],
+    &['~', ' ', NEWLINE, BACKSPACE, CLEAR, LANG_TOGGLE],
 ];
 
 /// Keyboard language.
@@ -579,6 +582,11 @@ impl OskState {
                     OskMode::InputEdit => self.delete_before_cursor(),
                 }
             }
+            CLEAR => {
+                self.text.clear();
+                self.cursor_pos = 0;
+                self.scroll_line = 0;
+            }
             LANG_TOGGLE => {
                 // Toggle language without moving the cursor.
                 self.lang = self.lang.toggle();
@@ -600,7 +608,7 @@ impl OskState {
     }
 
     fn is_non_letter(ch: char) -> bool {
-        ch == BACKSPACE || ch == LANG_TOGGLE || ch == ' ' || ch == '~' || ch == '\n'
+        ch == BACKSPACE || ch == LANG_TOGGLE || ch == CLEAR || ch == ' ' || ch == '~' || ch == '\n'
     }
 
     // ── Backspace (in Keyboard mode, removes last char) ──
@@ -662,15 +670,18 @@ mod tests {
         osk.move_down();
         assert_eq!(osk.row, 3);
         assert_eq!(osk.col, 5);
-        // Move down from row 3 col 5: row 4 has only 5 cols (0..4), col 5 doesn't exist.
-        // With the new skip algorithm, we jump OVER row 4 and land on row 0 col 5.
+        // Move down from row 3 col 5: row 4 has 6 cols (0..5), col 5 = LANG_TOGGLE → OK.
         osk.move_down();
-        assert_eq!(osk.row, 0);
-        assert_eq!(osk.col, 5); // digit '6' in row 0
-        // Move up from row 0 col 5: row 4 lacks col 5 → skip → land on row 3 col 5.
+        assert_eq!(osk.row, 4);
+        assert_eq!(osk.col, 5);
+        // Move up → back to row 3 col 5.
         osk.move_up();
         assert_eq!(osk.row, 3);
-        assert_eq!(osk.col, 5); // restored
+        assert_eq!(osk.col, 5);
+        // desired_col should be preserved.
+        osk.move_down();
+        osk.move_up();
+        assert_eq!(osk.col, 5);
     }
 
     #[test]
@@ -692,7 +703,7 @@ mod tests {
 
     #[test]
     fn test_vertical_col_5_skips_special_row() {
-        // col 5 doesn't exist in row 4 (only 5 keys) → skip it when moving vertically.
+        // col 5 exists in row 4 (LANG_TOGGLE) → normal behavior, no skipping.
         let mut osk = OskState::new();
         osk.row = 0;
         osk.col = 5;
@@ -705,14 +716,31 @@ mod tests {
         assert_eq!(osk.row, 2);
         osk.move_down();
         assert_eq!(osk.row, 3);
-        // Down from row 3 col 5: row 4 lacks col 5 → skip → wrap to row 0.
+        // Down from row 3 col 5: row 4 has col 5 (LANG_TOGGLE) → land on it.
         osk.move_down();
-        assert_eq!(osk.row, 0);
+        assert_eq!(osk.row, 4);
         assert_eq!(osk.col, 5);
-        // Up from row 0 col 5: row 4 lacks col 5 → skip → wrap to row 3.
+        // Up from row 4 col 5 → row 3 col 5 (normal).
         osk.move_up();
         assert_eq!(osk.row, 3);
         assert_eq!(osk.col, 5);
+    }
+
+    #[test]
+    fn test_vertical_col_6_skips_special_row() {
+        // col 6 doesn't exist in row 4 (only 6 cols: 0..5) → skip it.
+        let mut osk = OskState::new();
+        osk.row = 3;
+        osk.col = 6;
+        osk.desired_col = 6;
+        // Down from row 3 col 6: row 4 lacks col 6 → skip → wrap to row 0.
+        osk.move_down();
+        assert_eq!(osk.row, 0);
+        assert_eq!(osk.col, 6);
+        // Up from row 0 col 6: row 4 lacks col 6 → skip → wrap to row 3.
+        osk.move_up();
+        assert_eq!(osk.row, 3);
+        assert_eq!(osk.col, 6);
     }
 
     #[test]

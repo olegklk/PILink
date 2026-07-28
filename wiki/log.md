@@ -12,6 +12,39 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-26] feat | Platform-aware hints, CLEAR клавиша, path draft, B=ProjectSelector
+
+**Исправлены замечания пользователя:**
+
+### 1. Text wrapping в input field
+Исправлен расчёт `chars_per_line`: для Press Start 2P font glyph width ≈ font_size (не 0.65×).
+```rust
+let approx_char_w = font_size_input; // fixed-width pixel font
+let inner_w = field_w - PROJECT_INPUT_PADDING * 2.0;
+let chars_per_line = (inner_w / approx_char_w).max(1.0) as usize;
+```
+
+### 2. Platform-aware HintBar
+Добавлены `key_select()`, `key_back()`, `key_clear()`, `key_submit()`, `key_edit()` в hint_bar.rs. Все hints теперь используют эти функции: enter/esc на Mac, A/B/Y/X на Anbernic.
+
+### 3. Draft для path input
+- Добавлено поле `path_draft: Option<String>` в App
+- При B из KeyboardInput без X — текст сохраняется в draft
+- При входе в KeyboardInput (A на [+]) — draft восстанавливается
+
+### 4. CLEAR клавиша
+- Добавлена в оба layout'ы (row 4, col 4): `['~', ' ', NEWLINE, BACKSPACE, CLEAR, LANG_TOGGLE]`
+- Отображается как "CLR" на сетке
+- `activate_char(CLEAR)` → `text.clear(); cursor_pos=0; scroll_line=0;`
+
+### 5. B на Dashboard → ProjectSelector
+- Dashboard B handler: вместо `exit(0)` → переход в `Mode::ProjectSelector`
+- При смене проекта (другой путь выбран) → `rpc.close_session()` для restart PI в новом пути
+
+**Тесты:** 28 passed (+1 новый `test_vertical_col_6_skips_special_row`, обновлён `test_vertical_col_5_skips_special_row` для новой ширины row 4=6).
+
+---
+
 ## [2026-07-25] fix | Dynamic field height, vertical wrap fix for row 4, EN/RU toggle label
 
 **Исправления по замечаниям:**

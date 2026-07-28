@@ -63,6 +63,25 @@ fn key_page_down() -> &'static str {
     }
 }
 
+fn key_clear() -> &'static str {
+    match platform::current() {
+        Platform::Mac => "Y",
+        Platform::Anbernic => "Y",
+    }
+}
+
+fn key_submit() -> &'static str {
+    match platform::current() {
+        Platform::Mac => "X",
+        Platform::Anbernic => "X",
+    }
+}
+
+fn key_edit() -> &'static str {
+    // Tab on both platforms (Anbernic maps a button to Tab).
+    "Tab"
+}
+
 /// The Navigate key (d-pad / arrows) is the same on both platforms.
 fn key_navigate() -> &'static str {
     "↑↓"
@@ -241,8 +260,30 @@ pub fn hint_project() -> Vec<HintButton> {
 pub fn hint_keyboard() -> Vec<HintButton> {
     vec![
         HintButton::new(key_select(), "Char"),
-        HintButton::new("Y", "Backspace"),
-        HintButton::new("X", "Add"),
+        HintButton::new(key_clear(), "Del"),
+        HintButton::new(key_submit(), "Add"),
+        HintButton::new(key_back(), "Back"),
+    ]
+}
+
+/// Hints when inside the edit mode (cursor in the input field).
+pub fn hint_keyboard_edit() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_edit(), "Done"),
+        HintButton::new("↑↓←→", "Move"),
+        HintButton::new(key_clear(), "Del"),
+        HintButton::new(key_select(), "Char"),
+        HintButton::new(key_submit(), "Add"),
+    ]
+}
+
+/// Hints when in keyboard mode (cursor on the keyboard).
+pub fn hint_keyboard_normal() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_edit(), "Edit"),
+        HintButton::new(key_select(), "Char"),
+        HintButton::new(key_clear(), "Del"),
+        HintButton::new(key_submit(), "Add"),
         HintButton::new(key_back(), "Back"),
     ]
 }

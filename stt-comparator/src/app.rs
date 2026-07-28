@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
-    hint_select_back, hint_voice, hint_text, hint_scroll_back};
+    hint_select_back, hint_voice, hint_text, hint_scroll_back, hint_project};
 use crate::model_selector::ModelSelector;
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
@@ -81,6 +81,8 @@ pub struct App {
     osk_state: OskState,
     /// Cursor index in the ProjectSelector list.
     project_selector_cursor: usize,
+    /// Draft text for the path input field (saved when exiting KeyboardInput without confirming).
+    path_draft: Option<String>,
 }
 
 impl App {
@@ -100,6 +102,7 @@ impl App {
             project_manager,
             osk_state: OskState::new(),
             project_selector_cursor: 0,
+            path_draft: None,
         }
     }
 
@@ -192,9 +195,11 @@ impl App {
                     }
                 }
                 if back {
-                    // B from dashboard = exit app
-                    eprintln!("[PI Link] exit from dashboard");
-                    std::process::exit(0);
+                    // B from dashboard = return to project selector
+                    eprintln!("[PI Link] dashboard → project selector");
+                    self.osk_state.clear();
+                    self.project_selector_cursor = 0;
+                    self.mode = Mode::ProjectSelector;
                 }
             }
             Mode::ModelSelector => {
@@ -299,13 +304,24 @@ impl App {
                 if toggle {
                     let c = self.project_selector_cursor;
                     if c < projects.len() {
-                        // Select an existing project → Dashboard
-                        let path = projects[c].clone();
-                        self.project_manager.select_project(&path);
+                        // Select an existing project → Dashboard.
+                        // If path changed from current — restart PI with new cwd.
+                        let new_path = projects[c].clone();
+                        let current = self.project_manager.current_project_path()
+                            .map(|s| s.to_string());
+                        if current.as_deref() != Some(new_path.as_str()) {
+                            // Close existing session so PI restarts in new dir.
+                            self.rpc.close_session();
+                        }
+                        self.project_manager.select_project(&new_path);
                         self.mode = Mode::Dashboard;
                     } else {
                         // [+] → open keyboard input screen
                         self.osk_state.clear();
+                        // Restore draft if exists.
+                        if let Some(draft) = self.path_draft.take() {
+                            self.osk_state.text.push_str(&draft);
+                        }
                         self.mode = Mode::KeyboardInput;
                     }
                 }
@@ -448,9 +464,13 @@ impl App {
                         self.mode = Mode::Dashboard;
                     }
 
-                    // B = back to project selector / Dashboard
+                    // B = back to project selector / Dashboard (save draft first)
                     if back {
                         self.osk_state.cancel_a_press();
+                        // Save whatever was typed as draft so user can resume.
+                        if !self.osk_state.text().is_empty() {
+                            self.path_draft = Some(self.osk_state.text().to_string());
+                        }
                         if self.project_manager.current_project_path().is_some() {
                             self.mode = Mode::Dashboard;
                         } else {
@@ -933,24 +953,13 @@ impl App {
                 }
 
                 // ── Bottom hint bar ─────────────────────────────────────────
-                let hint: Vec<HintButton> = if self.project_manager.current_project_path().is_some() {
-                    vec![
-                        HintButton::new("↑↓", "Select"),
-                        HintButton::new("A", "Open"),
-                        HintButton::new("B", "Exit")
-                    ]
-                } else {
-                    vec![
-                        HintButton::new("↑↓", "Navigate"),
-                        HintButton::new("A", "Open"),
-                    ]
-                };
-                HintBar::show_from_slice(ui, &hint);
+                HintBar::show_from_slice(ui, &hint_project());
             });
     }
 
     fn draw_keyboard_input(&mut self, ctx: &egui::Context) {
-        use crate::on_screen_keyboard::{LANG_TOGGLE, BACKSPACE, NEWLINE, MAX_VISIBLE_LINES};
+        use crate::on_screen_keyboard::{LANG_TOGGLE, BACKSPACE, NEWLINE, CLEAR, MAX_VISIBLE_LINES};
+        use crate::hint_bar::{hint_keyboard_edit, hint_keyboard_normal};
 
         egui::CentralPanel::default()
             .frame(
@@ -983,9 +992,11 @@ impl App {
                 let line_h = font_size_input * 1.6;
 
                 // Compute chars_per_line based on available width and font.
-                let approx_char_w = font_size_input * 0.65;
+                // Press Start 2P is fixed-width: glyph width ≈ font_size (pixel font).
+                let approx_char_w = font_size_input;
                 let field_w = ui.available_width().max(0.0);
-                let chars_per_line = (field_w / approx_char_w).max(1.0) as usize;
+                let inner_w = (field_w - PROJECT_INPUT_PADDING * 2.0).max(1.0);
+                let chars_per_line = (inner_w / approx_char_w).max(1.0) as usize;
                 self.osk_state.chars_per_line = chars_per_line;
                 // Update visual lines + scroll to keep cursor visible.
                 self.osk_state.update_visual_scroll();
@@ -1159,6 +1170,7 @@ impl App {
 
                                 let (label, is_special) = match ch {
                                     BACKSPACE   => ("DEL", true),
+                                    CLEAR       => ("CLR", true),
                                     LANG_TOGGLE => (self.osk_state.lang().label(), true),
                                     NEWLINE     => ("NL", true),
                                     ' '         => ("spc", true),
@@ -1208,24 +1220,10 @@ impl App {
                     ui.add_space(remaining);
                 }
 
-                let hint: Vec<HintButton> = if editing {
-                    // Edit mode hints.
-                    vec![
-                        HintButton::new("Tab", "Done"),
-                        HintButton::new("↑↓←→", "Move"),
-                        HintButton::new("Y", "Del"),
-                        HintButton::new("A", "Char"),
-                        HintButton::new("X", "Add"),
-                    ]
+                let hint = if editing {
+                    hint_keyboard_edit()
                 } else {
-                    // Keyboard mode hints.
-                    vec![
-                        HintButton::new("Tab", "Edit"),
-                        HintButton::new("A", "Char"),
-                        HintButton::new("Y", "Del"),
-                        HintButton::new("X", "Add"),
-                        HintButton::new("B", "Back"),
-                    ]
+                    hint_keyboard_normal()
                 };
                 HintBar::show_from_slice(ui, &hint);
             });
