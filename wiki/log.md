@@ -12,6 +12,26 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-25] fix | Keyboard input screen right-edge clipping
+
+**Исправлены layout проблемы на экране ввода пути:**
+
+### 1. Input field overflow
+- Удалён вызов `ui.set_min_width(field_w)` внутри Frame
+- Проблема: `field_w = ui.available_width()` включал только внешний margin, но Frame имеет свой inner_margin
+- Результат: содержимое выходило за границы Frame, обрезая правый край
+- Решение: использовать естественную ширину из `allocate_ui()`
+
+### 2. Keyboard grid cell_w calculation
+- Обновлён расчёт ширины ячеек с учётом spacing
+- Формула: `cell_w = (available_width - total_spacing) / cols`
+- Ранее не учитывались gaps между ячейками (spacing=2.0, 5 gaps = 10px)
+- Результат: общая ширина ряда превышала available_width, обрезая правые ячейки
+
+**Все 28 тестов проходят**
+
+---
+
 ## [2026-07-26] feat | Platform-aware hints, CLEAR клавиша, path draft, B=ProjectSelector
 
 **Исправлены замечания пользователя:**

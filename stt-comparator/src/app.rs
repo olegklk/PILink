@@ -1134,9 +1134,12 @@ impl App {
                     .unwrap_or(false);
                 let dim_keyboard = editing;
 
+                let available_width = ui.available_width();
                 for (row_idx, row_chars) in layout.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
+                    // Allocate full width for each row to prevent right-side gap
+                    ui.allocate_ui(egui::vec2(available_width, cell_h + spacing), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
                         for (col_idx, &ch) in row_chars.iter().enumerate() {
                             let is_cursor = !editing
                                 && self.osk_state.row == row_idx
@@ -1218,7 +1221,8 @@ impl App {
                                 );
                             });
                         }
-                    });
+                        }); // ui.horizontal
+                    }); // ui.allocate_ui
                     ui.add_space(2.0);
                 }
 
