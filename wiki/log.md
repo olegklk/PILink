@@ -12,6 +12,44 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-29] feat | SessionView: отображение содержимого сессий с markdown-рендерингом
+
+**Что сделано:**
+1. **RPC: загрузка истории сообщений**
+   - `load_session()` теперь после `switch_session` отправляет `get_messages` запрос
+   - `handle_get_messages_response()` парсит массив сообщений с поддержкой:
+     * string content (user messages): `Hello!`
+     * array content (assistant/toolResult): `[{"type":"text","text":"..."}, {"type":"toolCall",...}]`
+   - `MessageRole::ToolResult` для сообщений от инструментов
+   - `extract_message_text()` — извлекает текст из разных форматов content
+   - `walk_json_array_bodies()` — для ручного парсинга массивов JSON без serde
+
+2. **json_str_field() bug fix**
+   - Исправлен баг: `json_str_field(json, "text")` находил `"text"` в `"type":"text"` (значение вместо ключа)
+   - Теперь ищет `"key":` паттерны, пропуская значения, где имя ключа — просто значение другого поля
+
+3. **SessionView: стилизация по ролям + markdown**
+   - `render_message()` — рендеринг одного сообщения с учётом роли:
+     * **User** — cyan, префикс `> `
+     * **Assistant** — белый, markdown (заголовки, параграфы, списки, links)
+     * **ToolResult** — gray (MUTED), усечённый до 300 chars
+     * **System** — gray italic
+   - `render_markdown()` — pulldown-cmark рендеринг:
+     * Заголовки (`#`, `##`, `###`) — крупнее и accent
+     * Параграфы с отступами
+     * Code blocks (` ``` `) — в тёмной рамке, monospace, с подсветкой языка
+     * Inline код (`` ` ``) — accent color, monospace
+     * Bold/italic текст
+     * Списки (• для первого уровня, – для вложенных)
+     * Горизонтальные разделители
+
+4. **pulldown-cmark** добавлен как dependency (lightweight markdown parser)
+
+**Тесты:** 34 passed (+5 новых: 5 для extract_message_text)
+**Коммит:** `d7cacef`
+
+---
+
 ## [2026-07-29] feat | Dashboard: список всех сессий + новый стиль (чёрный фон, пунктирная рамка)
 
 **Что сделано:**
