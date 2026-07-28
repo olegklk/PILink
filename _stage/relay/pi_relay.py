@@ -29,7 +29,7 @@ import struct
 import fcntl
 import errno
 
-DEFAULT_CMD = "pi --mode rpc --no-session"
+DEFAULT_CMD = "pi --mode rpc"
 
 
 def set_pty_raw(fd):
@@ -59,7 +59,7 @@ def set_window_size(fd, rows=24, cols=200):
         pass
 
 
-def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts):
+def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
     """
     Fork PI into a PTY slave, relay between TCP socket ↔ PTY master.
 
@@ -76,6 +76,13 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts):
 
         # Create a new session so PTY becomes our controlling terminal
         os.setsid()
+
+        # Change working directory if specified
+        if pi_cwd:
+            try:
+                os.chdir(pi_cwd)
+            except OSError as e:
+                print(f"[relay] Warning: cannot chdir to {pi_cwd}: {e}", file=sys.stderr)
 
         # Set PTY slave as controlling terminal
         try:
@@ -252,6 +259,8 @@ def main():
                         help="TCP listen port (default: 9900)")
     parser.add_argument("--pi-cmd", default=DEFAULT_CMD,
                         help=f"Command to start PI RPC (default: '{DEFAULT_CMD}')")
+    parser.add_argument("--cwd", default=None,
+                        help="Working directory for PI (default: current dir)")
     parser.add_argument("--bind", default="0.0.0.0",
                         help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--debug", action="store_true",
@@ -260,6 +269,8 @@ def main():
 
     pi_cmd = args.pi_cmd.split()
     print(f"[relay] PI command: {' '.join(pi_cmd)}")
+    if args.cwd:
+        print(f"[relay] Working dir: {args.cwd}")
     print(f"[relay] Listening on {args.bind}:{args.port} (PTY mode)")
     print(f"[relay] Connect TCP client → PTY → PI JSONL RPC")
 
@@ -294,7 +305,7 @@ def main():
         master_fd, slave_fd = pty.openpty()
 
         try:
-            relay_with_pty(master_fd, slave_fd, conn, pi_cmd)
+            relay_with_pty(master_fd, slave_fd, conn, pi_cmd, args.cwd)
         except Exception as e:
             print(f"[relay] Error: {e}")
             import traceback

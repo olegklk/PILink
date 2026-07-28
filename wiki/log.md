@@ -12,6 +12,98 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-25] feat | OSK: input edit mode, font ×3, cursor, vertical wrap fix, Lng cursor fix, 5-line field
+
+**5 изменений (замечания пользователя):**
+
+### 1. Vertical wrap с сохранением колонок (`desired_col`)
+Добавлено поле `desired_col` — при движении ↑/↓ по клавиатуре колонка сохраняется. При возврате к длинному ряду колонка восстанавливается, при движении в короткий ряд — clamp к его последней ячейке.
+
+### 2. Cursor на Lng кнопке остаётся при смене языка
+Убран `self.row = 0; self.col = 0;` в `activate_char(LANG_TOGGLE)`.
+
+### 3. Input field ограничен 5 линиями с upward scroll
+- `MAX_VISIBLE_LINES = 5`
+- Фиксированная высота поля ввода = 5 × (line_height)
+- `scroll_line` — первая видимая visual line (автоматический scroll вверх при переполнении)
+
+### 4. Режим редактирования (Tab → toggle)
+- Новая команда **Tab** (Select на Anbernic + Tab на Mac)
+- `OskMode::Keyboard` ↔ `OskMode::InputEdit`
+- В edit mode:
+  - Курсор в тексте (char index + visual line/col)
+  - ←→ → двигать cursor в тексте
+  - ↑↓ → двигать между visual lines (если col=0 → конец предыдущей)
+  - Y → delete before cursor
+  - A → insert at cursor (+ long-press = UPPERCASE)
+  - B → вернуться к keyboard mode
+- Повторный Tab → back to keyboard mode
+- HintBar показывает разные подсказки для режимов:
+  - keyboard: `[Tab] Edit [A] Char [Y] Del [X] Add [B] Back`
+  - edit: `[Tab] Done [↑↓←→] Move [Y] Del [A] Char [X] Add`
+
+### 5. Font ×3 в input поле в edit mode
+- `FONT_BODY * 3.0` в edit mode
+- Визуальный cursor (мигающая вертикальная полоса)
+- Keyboard grid становится dimmed в edit mode
+
+**Новые структуры:**
+- `OskMode { Keyboard, InputEdit }`
+- `NEWLINE` (`'\n'`) клавиша в special row
+- `visual_lines()` / `char_to_visual()` / `visual_to_char()`
+- `chars_per_line` вычисляется из ширины input field
+
+**Тесты:** 25 passed (добавлены: `test_move_cursor_up_down_across_logical_lines`, `test_visual_lines_basic`, `test_visual_scroll`, `test_newline_char`, `test_insert_at_cursor_in_edit_mode`, `test_delete_before_cursor`, `test_vertical_col_preservation`)
+
+---
+
+## [2026-07-25] feat | OSK: hold-repeat, long-press capital, переключение языка (EN/RU)
+
+**`on_screen_keyboard.rs` переписан:**
+
+- **Hold-repeat**: удержание стрелок → повтор движения с wrap-around.
+  - initial delay: 0.35s, repeat period: 0.07s (~14 chars/sec).
+  - смена направления сбрасывает таймер.
+- **Long-press A**: удержание A > 0.4s → capital letter, < 0.4s → lowercase.
+  - Специальные символы (DEL, Lng, spc, ~) не зависят от длительности.
+- **Переключение языка**: отдельная кнопка `Lng` в каждом layout.
+  - EN: qwerty + path punctuation (`/ - . _`)
+  - RU: йцукен + path punctuation
+  - `Lang::toggle()` переключает EN↔RU, при этом cursor сбрасывается в 0,0.
+
+**`draw_keyboard_input` обновлён:**
+- В заголовке показывается текущий язык: "Add Project (EN)" / "Add Project (RU)"
+- При long-press курсорная ячейка подсвечивается жёлтым (preview uppercase).
+- Специальные клавиши отображаются как текст: `DEL`, `Lng`, `spc`, `~`.
+
+**Новые тесты:** 4 (hold_repeat_timing, long_press_capital, lang_toggle, lang_toggle_via_activate, backspace_char_activation). Всего: **19 тестов.**
+
+---
+
+## [2026-07-25] fix | HintBar прижат к низу экрана на ProjectSelector и ModelSelector
+
+**ProjectSelector — отдельный экран, первый при запуске:**
+- Список recent projects + [+], последний выбранный выделен курсором
+- A на проекте → Dashboard, A на [+] → KeyboardInput
+- B → выход (если дефолтный проект уже установлен)
+
+**KeyboardInput — отдельный экран:**
+- Поле ввода пути сверху + полноэкранная on-screen клавиатура
+- X = подтвердить путь → Dashboard
+- B = назад в ProjectSelector
+
+**Новые модули:**
+- `on_screen_keyboard.rs` — OskState: 5×10 grid, path-optimized charset, D-pad navigation (↑↓←→)
+- `project_manager.rs` — ProjectManager: recent projects (max 10), default project, persist в `~/.pi-link/config.json`
+
+**Dashboard (упрощён):** секция ProjectPath удалена.
+
+**Relay (pi_relay.py):**
+- Удалён `--no-session` из default PI launch command
+- Добавлен `--cwd PATH` аргумент
+
+---
+
 ## [2026-07-28] deploy | Cross-compile + WiFi deploy + wiki build sections
 
 **Сборка:** `cargo zigbuild --release --target aarch64-unknown-linux-gnu` (~2.5 мин, 8.2 MB ELF aarch64 stripped). macOS: `cargo build --release` (~70 сек, 4.4 MB Mach-O).

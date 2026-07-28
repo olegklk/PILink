@@ -225,3 +225,24 @@ pub fn hint_text() -> Vec<HintButton> {
         HintButton::new(key_page_down(), "pgDown"),
     ]
 }
+
+/// Navigate / Select / Back / pgUp/pgDown — used by ProjectSelector.
+pub fn hint_project() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_navigate(), "Navigate"),
+        HintButton::new(key_select(), "Select"),
+        HintButton::new(key_back(), "Back"),
+        HintButton::new(key_page_up(), "⇅Switch"),
+        HintButton::new(key_page_down(), ""),
+    ]
+}
+
+/// Select char / Backspace / Send / Back — used by On-screen keyboard.
+pub fn hint_keyboard() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_select(), "Char"),
+        HintButton::new("Y", "Backspace"),
+        HintButton::new("X", "Add"),
+        HintButton::new(key_back(), "Back"),
+    ]
+}

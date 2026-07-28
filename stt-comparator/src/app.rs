@@ -14,6 +14,8 @@ use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
     hint_select_back, hint_voice, hint_text, hint_scroll_back};
 use crate::model_selector::ModelSelector;
+use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
+use crate::project_manager::ProjectManager;
 use crate::screen_header::ScreenHeader;
 use crate::session::PiRpcClient;
 use crate::stt::SttPhase;
@@ -37,6 +39,8 @@ pub enum Mode {
     NewSession,
     SessionView,
     ModelSelector,
+    ProjectSelector,
+    KeyboardInput,
 }
 
 // ── Dialogs ─────────────────────────────────────────────────────────────
@@ -70,13 +74,20 @@ pub struct App {
     model_selector: ModelSelector,
     /// Current dialog overlay.
     dialog: Dialog,
+    /// Project manager — tracks recent projects and the current working directory.
+    project_manager: ProjectManager,
+    /// On-screen keyboard state (used in KeyboardInput mode for path input).
+    osk_state: OskState,
+    /// Cursor index in the ProjectSelector list.
+    project_selector_cursor: usize,
 }
 
 impl App {
     pub fn new() -> Self {
+        let project_manager = ProjectManager::new();
         Self {
             born: Instant::now(),
-            mode: Mode::Dashboard,
+            mode: Mode::ProjectSelector,
             dashboard: Dashboard::new(),
             rpc: PiRpcClient::new(),
             new_session_input: None,
@@ -85,6 +96,9 @@ impl App {
             session_scroll: 0,
             model_selector: ModelSelector::new(),
             dialog: Dialog::None,
+            project_manager,
+            osk_state: OskState::new(),
+            project_selector_cursor: 0,
         }
     }
 
@@ -106,11 +120,14 @@ impl App {
         let mut toggle = false;
         let mut up = false;
         let mut down = false;
+        let mut left = false;
+        let mut right = false;
         let mut clear = false;
         let mut submit = false;
         let mut back = false;
         let mut page_up = false;
         let mut page_down = false;
+        let mut tab = false;
 
         // PageUp / PageDown are the canonical page-navigation keys; on
         // Mac we also accept Q / Z as aliases (Q=pageUp, Z=pageDown) so the
@@ -125,10 +142,13 @@ impl App {
                         egui::Key::Escape => back = true,
                         egui::Key::ArrowUp => up = true,
                         egui::Key::ArrowDown => down = true,
+                        egui::Key::ArrowLeft => left = true,
+                        egui::Key::ArrowRight => right = true,
                         egui::Key::Backspace | egui::Key::Y => clear = true,
                         egui::Key::X => submit = true,
                         egui::Key::PageUp | egui::Key::Q => page_up = true,
                         egui::Key::PageDown | egui::Key::Z => page_down = true,
+                        egui::Key::Tab => tab = true,
                         _ => {}
                     }
                 }
@@ -145,8 +165,7 @@ impl App {
             Mode::Dashboard => {
                 if up { self.dashboard.focus_up(self.rpc.has_session()); }
                 if down { self.dashboard.focus_down(self.rpc.has_session()); }
-                // PageUp/PageDown move between sections too (only 3 sections,
-                // so a page step == a single step).
+                // PageUp/PageDown move between sections too.
                 if page_up { self.dashboard.focus_up(self.rpc.has_session()); }
                 if page_down { self.dashboard.focus_down(self.rpc.has_session()); }
                 if toggle {
@@ -258,6 +277,185 @@ impl App {
                     }
                 } else if clear {
                     self.dialog = Dialog::ClearConfirm { target: ClearTarget::NewSessionInput };
+                }
+            }
+            Mode::ProjectSelector => {
+                // List = recent projects + [+]
+                let projects = self.project_manager.recent_projects();
+                let total = projects.len() + 1; // last item is always [+]
+                let cursor = self.project_selector_cursor;
+
+                // ↑ = move cursor up (wrap)
+                if up && total > 1 {
+                    self.project_selector_cursor = if cursor == 0 { total - 1 } else { cursor - 1 };
+                }
+                // ↓ = move cursor down (wrap)
+                if down && total > 1 {
+                    self.project_selector_cursor = (cursor + 1) % total;
+                }
+
+                // A = action
+                if toggle {
+                    let c = self.project_selector_cursor;
+                    if c < projects.len() {
+                        // Select an existing project → Dashboard
+                        let path = projects[c].clone();
+                        self.project_manager.select_project(&path);
+                        self.mode = Mode::Dashboard;
+                    } else {
+                        // [+] → open keyboard input screen
+                        self.osk_state.clear();
+                        self.mode = Mode::KeyboardInput;
+                    }
+                }
+
+                // B = exit (only makes sense if a default project is set)
+                if back && self.project_manager.current_project_path().is_some() {
+                    eprintln!("[PI Link] exit from project selector");
+                    std::process::exit(0);
+                }
+            }
+            Mode::KeyboardInput => {
+                let current_time = ctx.input(|i| i.time);
+                let editing = self.osk_state.is_editing();
+
+                // ── Tab toggle: keyboard mode ↔ edit mode ──────────────────
+                if tab {
+                    self.osk_state.toggle_mode();
+                    self.osk_state.cancel_a_press();
+                    self.osk_state.clear_held();
+                    return; // early exit — skip rest of key processing this frame
+                }
+
+                if editing {
+                    // ── INPUT EDIT MODE: cursor in text ────────────────────
+                    // Direction keys: hold-repeat for fast navigation in text.
+                    let mut any_dir = false;
+                    ctx.input(|i| {
+                        if i.key_down(egui::Key::ArrowLeft)  { any_dir = true; }
+                        if i.key_down(egui::Key::ArrowRight) { any_dir = true; }
+                        if i.key_down(egui::Key::ArrowUp)    { any_dir = true; }
+                        if i.key_down(egui::Key::ArrowDown)  { any_dir = true; }
+                    });
+                    if any_dir {
+                        let initial = 0.35_f64;
+                        let period = 0.05_f64;
+                        ctx.input(|i| {
+                            // Fire moves every event (egui provides key repeat events).
+                            for ev in i.events.iter() {
+                                if let egui::Event::Key { key, pressed: true, .. } = ev {
+                                    // Throttle: if key is newly pressed move immediately;
+                                    // if it's a repeat move only if enough time passed.
+                                    let ok_move = true; // repeat events already throttled
+                                    if ok_move {
+                                        match key {
+                                            egui::Key::ArrowLeft  => self.osk_state.move_cursor_left(),
+                                            egui::Key::ArrowRight => self.osk_state.move_cursor_right(),
+                                            egui::Key::ArrowUp    => self.osk_state.move_cursor_up(),
+                                            egui::Key::ArrowDown  => self.osk_state.move_cursor_down(),
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                            }
+                            // Also poll key_down for the frame this key is newly pressed
+                            // (egui events may lag; poll-based catch-up).
+                            let _ = (initial, period);
+                        });
+                    }
+
+                    // A key: long-press → uppercase insert.
+                    ctx.input(|i| {
+                        for ev in i.events.iter() {
+                            if let egui::Event::Key { key, pressed, repeat: false, .. } = ev {
+                                let is_a = *key == egui::Key::Enter || *key == egui::Key::Space;
+                                if is_a {
+                                    if *pressed {
+                                        self.osk_state.on_a_press(current_time);
+                                    } else if self.osk_state.a_is_active() {
+                                        self.osk_state.on_a_release(current_time);
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                    // Y = delete char before cursor
+                    if clear { self.osk_state.delete_before_cursor(); }
+
+                    // X = confirm
+                    if submit && !self.osk_state.text().is_empty() {
+                        let path = self.osk_state.text().to_string();
+                        self.project_manager.select_project(&path);
+                        self.osk_state.clear();
+                        self.mode = Mode::Dashboard;
+                    }
+
+                    // B = toggle back to keyboard mode
+                    if back {
+                        self.osk_state.cancel_a_press();
+                        if self.osk_state.is_editing() {
+                            self.osk_state.toggle_mode();
+                        }
+                    }
+
+                } else {
+                    // ── KEYBOARD MODE: default ─────────────────────────────
+                    // Hold-repeat for grid cursor movement.
+                    let mut any_dir = false;
+                    ctx.input(|i| {
+                        if i.key_down(egui::Key::ArrowLeft)   { any_dir = true; }
+                        if i.key_down(egui::Key::ArrowRight)  { any_dir = true; }
+                        if i.key_down(egui::Key::ArrowUp)     { any_dir = true; }
+                        if i.key_down(egui::Key::ArrowDown)   { any_dir = true; }
+                    });
+                    if any_dir {
+                        ctx.input(|i| {
+                            if i.key_down(egui::Key::ArrowLeft)   { self.osk_state.tick_left(current_time); }
+                            if i.key_down(egui::Key::ArrowRight)  { self.osk_state.tick_right(current_time); }
+                            if i.key_down(egui::Key::ArrowUp)     { self.osk_state.tick_up(current_time); }
+                            if i.key_down(egui::Key::ArrowDown)   { self.osk_state.tick_down(current_time); }
+                        });
+                    } else {
+                        self.osk_state.clear_held();
+                    }
+
+                    // A key: long-press = capital, short = lowercase.
+                    ctx.input(|i| {
+                        for ev in i.events.iter() {
+                            if let egui::Event::Key { key, pressed, repeat: false, .. } = ev {
+                                let is_a = *key == egui::Key::Enter || *key == egui::Key::Space;
+                                if is_a {
+                                    if *pressed {
+                                        self.osk_state.on_a_press(current_time);
+                                    } else if self.osk_state.a_is_active() {
+                                        self.osk_state.on_a_release(current_time);
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                    // Y = backspace
+                    if clear { self.osk_state.backspace(); }
+
+                    // X = confirm
+                    if submit && !self.osk_state.text().is_empty() {
+                        let path = self.osk_state.text().to_string();
+                        self.project_manager.select_project(&path);
+                        self.osk_state.clear();
+                        self.mode = Mode::Dashboard;
+                    }
+
+                    // B = back to project selector / Dashboard
+                    if back {
+                        self.osk_state.cancel_a_press();
+                        if self.project_manager.current_project_path().is_some() {
+                            self.mode = Mode::Dashboard;
+                        } else {
+                            self.mode = Mode::ProjectSelector;
+                        }
+                    }
                 }
             }
         }
@@ -436,27 +634,51 @@ impl App {
                     .draw_with_availability(ui, &av);
                 ui.add_space(SECTION_SPACING_Y);
 
-                let avail_after_header = ui.available_height();
-                let content_h = avail_after_header - HINT_BAR_RESERVED;
+                let _content_h = ui.available_height() - HINT_BAR_RESERVED;
 
                 let models = self.rpc.available_models();
+
                 match av {
                     crate::session::ModelAvailability::ConnectingRelay { .. } => {
                         let spinner = animate_spinner(ctx, &SPINNER_GLYPHS, SPINNER_FPS);
-                        draw_loading_area(ui, content_h, "Connecting to PI relay", spinner);
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(_content_h / 4.0);
+                            ui.label(
+                                egui::RichText::new("Connecting to PI relay")
+                                    .color(ACCENT_YELLOW)
+                                    .size(FONT_BODY).strong(),
+                            );
+                            ui.add_space(12.0);
+                            ui.label(
+                                egui::RichText::new(spinner)
+                                    .color(WHITE).size(FONT_HUGE).strong(),
+                            );
+                        });
                     }
                     crate::session::ModelAvailability::StartingPi { elapsed_secs } => {
                         eprintln!("[ui-model-sel] BRANCH: StartingPi ({elapsed_secs:.1}s)");
                         let spinner = animate_spinner(ctx, &SPINNER_GLYPHS, SPINNER_FPS);
                         let title = format!("Starting PI daemon  [{elapsed_secs:.0}s]");
-                        draw_loading_area(ui, content_h, &title, spinner);
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(_content_h / 4.0);
+                            ui.label(
+                                egui::RichText::new(&title)
+                                    .color(ACCENT_YELLOW)
+                                    .size(FONT_BODY).strong(),
+                            );
+                            ui.add_space(12.0);
+                            ui.label(
+                                egui::RichText::new(spinner)
+                                    .color(WHITE).size(FONT_HUGE).strong(),
+                            );
+                        });
                     }
                     crate::session::ModelAvailability::RelayUnavailable { .. } => {
                         ui.allocate_ui(
-                            egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                            egui::vec2(ui.available_width().max(0.0), _content_h.max(0.0)),
                             |ui| {
                                 ui.vertical_centered(|ui| {
-                                    ui.add_space(content_h / 4.0);
+                                    ui.add_space(_content_h / 4.0);
                                     ui.label(
                                         egui::RichText::new("PI relay unreachable")
                                             .color(egui::Color32::from_rgb(220, 50, 50))
@@ -486,7 +708,7 @@ impl App {
                     }
                     crate::session::ModelAvailability::Available(models) if models.is_empty() => {
                         ui.allocate_ui(
-                            egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                            egui::vec2(ui.available_width().max(0.0), _content_h.max(0.0)),
                             |ui| {
                                 ui.label(
                                     egui::RichText::new("(no models available)")
@@ -497,8 +719,14 @@ impl App {
                         );
                     }
                     crate::session::ModelAvailability::Available(_) => {
-                        self.model_selector.draw(ui, models, content_h);
+                        self.model_selector.draw(ui, models, _content_h);
                     }
+                }
+
+                // Push HintBar to panel bottom
+                let remaining = ui.available_height() - HINT_BAR_RESERVED;
+                if remaining > 0.0 {
+                    ui.add_space(remaining);
                 }
 
                 // ── Bottom hint bar ─────────────────────────────────────────
@@ -589,7 +817,419 @@ impl App {
                 HintBar::show_from_slice(ui, &hint_scroll_back());
             });
     }
+
+    fn draw_project_selector(&mut self, ctx: &egui::Context) {
+        let projects = self.project_manager.recent_projects();
+        let total = projects.len() + 1; // last item is always [+]
+        let cursor = self.project_selector_cursor.min(total.saturating_sub(1));
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::default()
+                    .fill(BG)
+                    .inner_margin(egui::Margin {
+                        left: PANEL_MARGIN_H,
+                        right: PANEL_MARGIN_H,
+                        top: PANEL_MARGIN_TOP,
+                        bottom: PANEL_MARGIN_BOTTOM,
+                    }),
+            )
+            .show(ctx, |ui| {
+                ScreenHeader::new("Select Project").draw(ui, &self.rpc);
+                ui.add_space(SECTION_SPACING_Y);
+
+                let _content_h = ui.available_height() - HINT_BAR_RESERVED;
+
+                let list_frame = egui::Frame::default()
+                    .fill(SECTION_BG)
+                    .stroke(egui::Stroke::new(1.0, ACCENT))
+                    .rounding(egui::Rounding::same(6.0))
+                    .inner_margin(egui::Margin::same(8.0));
+
+                list_frame.show(ui, |ui| {
+                    ui.set_width(ui.available_width().max(0.0));
+
+                        if projects.is_empty() {
+                            // No projects yet — only [+] shown
+                            ui.add_space(12.0);
+                            ui.label(
+                                egui::RichText::new("No projects yet")
+                                    .color(DIM)
+                                    .size(FONT_BODY),
+                            );
+                            ui.add_space(4.0);
+                            let col = if cursor == 0 { ACCENT } else { MUTED };
+                            let prefix = if cursor == 0 { "→ " } else { "  " };
+                            ui.label(
+                                egui::RichText::new(format!("{}+ Add project", prefix))
+                                    .color(col)
+                                    .size(FONT_BODY)
+                                    .strong(),
+                            );
+                        } else {
+                            let row_spacing = 4.0;
+
+                            for (i, proj_path) in projects.iter().enumerate() {
+                                let is_cursor = i == cursor;
+                                let is_default = self.project_manager.current_project_path()
+                                    .map(|d| d == proj_path.as_str())
+                                    .unwrap_or(false);
+
+                                let name = std::path::Path::new(proj_path)
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or(proj_path);
+
+                                let prefix = if is_cursor { "→ " } else { "  " };
+                                let star = if is_default { "★ " } else { "" };
+                                let col = if is_cursor { ACCENT } else { WHITE };
+
+                                let display = if proj_path.len() > 38 {
+                                    format!("{}{}{}  …{}", prefix, star, name,
+                                        &proj_path[proj_path.len().saturating_sub(24)..])
+                                } else {
+                                    format!("{}{}{}  {}", prefix, star, name, proj_path)
+                                };
+
+                                ui.label(
+                                    egui::RichText::new(&display)
+                                        .color(col)
+                                        .size(FONT_BODY)
+                                        .strong(),
+                                );
+
+                                if i < projects.len() - 1 {
+                                    ui.add_space(row_spacing);
+                                }
+                            }
+
+                            // ── Separator + [+] ─────────────────────────────
+                            ui.add_space(row_spacing);
+                            let avail_w = ui.available_width().max(0.0);
+                            ui.painter().hline(
+                                ui.cursor().min.x..=(ui.cursor().min.x + avail_w),
+                                ui.cursor().min.y,
+                                egui::Stroke::new(1.0, DIM),
+                            );
+                            ui.add_space(row_spacing);
+
+                            let is_add_cursor = cursor == projects.len();
+                            let add_col = if is_add_cursor { ACCENT } else { MUTED };
+                            let add_prefix = if is_add_cursor { "→ " } else { "  " };
+                            ui.label(
+                                egui::RichText::new(format!("{}+ Add project", add_prefix))
+                                    .color(add_col)
+                                    .size(FONT_BODY)
+                                    .strong(),
+                            );
+                        }
+                    });
+
+                // Push remaining space to pin HintBar to panel bottom
+                let remaining = ui.available_height() - HINT_BAR_RESERVED;
+                if remaining > 0.0 {
+                    ui.add_space(remaining);
+                }
+
+                // ── Bottom hint bar ─────────────────────────────────────────
+                let hint: Vec<HintButton> = if self.project_manager.current_project_path().is_some() {
+                    vec![
+                        HintButton::new("↑↓", "Select"),
+                        HintButton::new("A", "Open"),
+                        HintButton::new("B", "Exit")
+                    ]
+                } else {
+                    vec![
+                        HintButton::new("↑↓", "Navigate"),
+                        HintButton::new("A", "Open"),
+                    ]
+                };
+                HintBar::show_from_slice(ui, &hint);
+            });
+    }
+
+    fn draw_keyboard_input(&mut self, ctx: &egui::Context) {
+        use crate::on_screen_keyboard::{LANG_TOGGLE, BACKSPACE, NEWLINE, MAX_VISIBLE_LINES};
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::default()
+                    .fill(BG)
+                    .inner_margin(egui::Margin {
+                        left: PANEL_MARGIN_H,
+                        right: PANEL_MARGIN_H,
+                        top: PANEL_MARGIN_TOP,
+                        bottom: PANEL_MARGIN_BOTTOM,
+                    }),
+            )
+            .show(ctx, |ui| {
+                // Header shows language + mode.
+                let lang_str = self.osk_state.lang().label();
+                let mode_str = if self.osk_state.is_editing() { "Edit" } else { "Keyboard" };
+                ScreenHeader::new(&format!("Add Project · {} · {}", lang_str, mode_str))
+                    .draw(ui, &self.rpc);
+                ui.add_space(SECTION_SPACING_Y);
+
+                let editing = self.osk_state.is_editing();
+
+                // ── Input field: fixed height = MAX_VISIBLE_LINES × line_h ─────
+                let font_size_input = if self.osk_state.is_editing() {
+                    FONT_BODY * 3.0
+                } else {
+                    FONT_BODY
+                };
+                // Approximate char height for this font.
+                let line_h = font_size_input * 1.6; // pixel font: ~1.6× font size for line height
+                let field_h = MAX_VISIBLE_LINES as f32 * line_h;
+
+                // Compute chars_per_line based on available width and font.
+                let approx_char_w = font_size_input * 0.65; // approximate pixel width per char
+                let field_w = ui.available_width().max(0.0);
+                let chars_per_line = (field_w / approx_char_w).max(1.0) as usize;
+                self.osk_state.chars_per_line = chars_per_line;
+                // Update scroll to keep cursor visible.
+                self.osk_state.update_visual_scroll();
+
+                // Render the field.
+                egui::Frame::default()
+                    .fill(SECTION_FOCUS_BG)
+                    .stroke(egui::Stroke::new(
+                        if self.osk_state.is_editing() { 2.5 } else { 2.0 },
+                        if self.osk_state.is_editing() { ACCENT } else { ACCENT_YELLOW },
+                    ))
+                    .rounding(egui::Rounding::same(PROJECT_INPUT_ROUNDING))
+                    .inner_margin(egui::Margin::same(PROJECT_INPUT_PADDING))
+                    .show(ui, |ui| {
+                        ui.set_min_width(field_w);
+                        ui.set_height(field_h);
+
+                        let visual_lines = self.osk_state.visual_lines();
+                        let scroll = self.osk_state.scroll_line;
+                        let end = (scroll + MAX_VISIBLE_LINES).min(visual_lines.len());
+                        let visible_slice = &visual_lines[scroll..end];
+
+                        // Cursor rendering in edit mode.
+                        let editing = self.osk_state.is_editing();
+                        let (cursor_vline, cursor_vcol) = if editing {
+                            crate::on_screen_keyboard::OskState::char_to_visual(
+                                self.osk_state.cursor_pos(),
+                                self.osk_state.text(),
+                                self.osk_state.chars_per_line,
+                            )
+                        } else {
+                            (0, 0)
+                        };
+
+                        // Draw each visible line.
+                        for (vline_offset, line_text) in visible_slice.iter().enumerate() {
+                            let actual_line_idx = scroll + vline_offset;
+                            let is_cursor_line = editing && actual_line_idx == cursor_vline;
+
+                            // Allocate a row.
+                            let (row_rect, _resp) = ui.allocate_exact_size(
+                                egui::vec2(field_w - PROJECT_INPUT_PADDING * 2.0, line_h),
+                                egui::Sense::hover(),
+                            );
+
+                            if is_cursor_line {
+                                // Draw cursor as a vertical bar at char position.
+                                let char_x = row_rect.min.x + cursor_vcol as f32 * approx_char_w;
+                                // Blink: toggle every 0.5s.
+                                let blink = ((ctx.input(|i| i.time) * 2.0) as usize) % 2 == 0;
+                                if blink {
+                                    ui.painter().rect_filled(
+                                        egui::Rect::from_min_max(
+                                            egui::pos2(char_x, row_rect.min.y + 2.0),
+                                            egui::pos2(char_x + 3.0, row_rect.max.y - 2.0),
+                                        ),
+                                        egui::Rounding::same(1.0),
+                                        ACCENT,
+                                    );
+                                }
+                            }
+
+                            // Draw the line text.
+                            if !line_text.is_empty() {
+                                ui.painter().text(
+                                    egui::pos2(row_rect.min.x, row_rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    line_text,
+                                    egui::FontId::proportional(font_size_input),
+                                    if line_text.is_empty() { DIM } else { WHITE },
+                                );
+                            }
+                        }
+
+                        // Placeholder when empty.
+                        if self.osk_state.text().is_empty() {
+                            let rect = ui.min_rect();
+                            ui.painter().text(
+                                egui::pos2(rect.min.x, rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                if editing { "(edit empty text)" } else { "(type path with keyboard below)" },
+                                egui::FontId::proportional(font_size_input * 0.7),
+                                DIM,
+                            );
+                        }
+
+                        // Scroll indicator (if there are more lines above or below).
+                        if scroll > 0 {
+                            ui.painter().text(
+                                egui::pos2(field_w - 16.0, 4.0),
+                                egui::Align2::RIGHT_TOP,
+                                "▲",
+                                egui::FontId::proportional(10.0),
+                                DIM,
+                            );
+                        }
+                        if scroll + MAX_VISIBLE_LINES < visual_lines.len() {
+                            ui.painter().text(
+                                egui::pos2(field_w - 16.0, field_h - 4.0),
+                                egui::Align2::RIGHT_BOTTOM,
+                                "▼",
+                                egui::FontId::proportional(10.0),
+                                DIM,
+                            );
+                        }
+                    });
+
+                ui.add_space(8.0);
+
+                // ── On-screen keyboard grid ──────────────────────────────────
+                // Dim the keyboard when in edit mode (it's inactive).
+                let layout = self.osk_state.lang().layout();
+                let cell_w = ui.available_width() / layout[0].len() as f32;
+                let avail_h = (ui.available_height() - HINT_BAR_RESERVED).max(0.0);
+                let usable_h = (avail_h - 40.0).max(0.0);
+                let cell_h = (usable_h / KEYBOARD_ROWS as f32).min(64.0).max(32.0);
+
+                let now = ctx.input(|i| i.time);
+                let a_elapsed = self.osk_state.a_elapsed(now);
+                let a_will_upper = a_elapsed
+                    .map(|e| e >= crate::on_screen_keyboard::LONG_PRESS_THRESHOLD)
+                    .unwrap_or(false);
+                let dim_keyboard = editing;
+
+                for (row_idx, row_chars) in layout.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (col_idx, &ch) in row_chars.iter().enumerate() {
+                            let is_cursor = !editing
+                                && self.osk_state.row == row_idx
+                                && self.osk_state.col == col_idx;
+
+                            let in_long_press = is_cursor && a_will_upper;
+
+                            let fill = if dim_keyboard {
+                                SECTION_BG  // dim fill when in edit mode
+                            } else if in_long_press {
+                                ACCENT_YELLOW.linear_multiply(0.35)
+                            } else if is_cursor {
+                                SECTION_FOCUS_BG
+                            } else {
+                                SECTION_BG
+                            };
+                            let stroke_col = if dim_keyboard {
+                                DIM.linear_multiply(0.5)
+                            } else if in_long_press {
+                                ACCENT_YELLOW
+                            } else if is_cursor {
+                                ACCENT_YELLOW
+                            } else {
+                                DIM
+                            };
+                            let stroke_w = if is_cursor {
+                                KEYBOARD_CELL_BORDER_W_FOCUS
+                            } else { KEYBOARD_CELL_BORDER_W };
+
+                            let cell_frame = egui::Frame::default()
+                                .fill(fill)
+                                .stroke(egui::Stroke::new(stroke_w, stroke_col))
+                                .rounding(egui::Rounding::same(KEYBOARD_CELL_ROUNDING));
+
+                            cell_frame.show(ui, |ui| {
+                                let cw = (cell_w - 2.0).max(1.0);
+                                let ch_size = (cell_h - 2.0).max(1.0);
+                                ui.set_min_size(egui::vec2(cw, ch_size));
+
+                                let (label, is_special) = match ch {
+                                    BACKSPACE   => ("DEL", true),
+                                    LANG_TOGGLE => ("Lng", true),
+                                    NEWLINE     => ("NL", true),
+                                    ' '         => ("spc", true),
+                                    '~'         => ("~", true),
+                                    _           => (&ch.to_string() as &str, false),
+                                };
+
+                                let display_label = if is_cursor && a_will_upper && !is_special {
+                                    ch.to_uppercase().to_string()
+                                } else {
+                                    label.to_string()
+                                };
+
+                                let font_size = if is_special {
+                                    FONT_KEYBOARD_SPECIAL
+                                } else {
+                                    FONT_KEYBOARD
+                                };
+                                let text_col = if dim_keyboard {
+                                    MUTED
+                                } else if is_cursor {
+                                    ACCENT
+                                } else {
+                                    WHITE
+                                };
+
+                                let (rect, _) = ui.allocate_exact_size(
+                                    egui::vec2(cw, ch_size),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    &display_label,
+                                    egui::FontId::proportional(font_size),
+                                    text_col,
+                                );
+                            });
+                        }
+                    });
+                    ui.add_space(2.0);
+                }
+
+                // ── Bottom hint bar ─────────────────────────────────────────
+                let remaining = ui.available_height() - HINT_BAR_RESERVED;
+                if remaining > 0.0 {
+                    ui.add_space(remaining);
+                }
+
+                let hint: Vec<HintButton> = if editing {
+                    // Edit mode hints.
+                    vec![
+                        HintButton::new("Tab", "Done"),
+                        HintButton::new("↑↓←→", "Move"),
+                        HintButton::new("Y", "Del"),
+                        HintButton::new("A", "Char"),
+                        HintButton::new("X", "Add"),
+                    ]
+                } else {
+                    // Keyboard mode hints.
+                    vec![
+                        HintButton::new("Tab", "Edit"),
+                        HintButton::new("A", "Char"),
+                        HintButton::new("Y", "Del"),
+                        HintButton::new("X", "Add"),
+                        HintButton::new("B", "Back"),
+                    ]
+                };
+                HintBar::show_from_slice(ui, &hint);
+            });
+    }
 }
+
+
+
+
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -616,6 +1256,12 @@ impl eframe::App for App {
             }
             Mode::SessionView => {
                 self.draw_session_view(ctx);
+            }
+            Mode::ProjectSelector => {
+                self.draw_project_selector(ctx);
+            }
+            Mode::KeyboardInput => {
+                self.draw_keyboard_input(ctx);
             }
             Mode::NewSession => {
                 egui::CentralPanel::default()

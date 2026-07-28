@@ -184,7 +184,7 @@ impl Default for RpcConfig {
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(plat.default_rpc_port()),
-            pi_cmd: "pi --mode rpc --no-session".to_string(),
+            pi_cmd: "pi --mode rpc".to_string(),
         }
     }
 }

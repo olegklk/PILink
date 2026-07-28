@@ -35,9 +35,10 @@
 
 | Page | Description | Tags |
 |---|---|---|
-| [[ui_components]] | Переиспользуемые компоненты UI: HintBar, CursorList, ScreenHeader, ConnectionDot, PulsingDot, ModelSelector | `ui, components` |
+| [[ui_components]] | Переиспользуемые компоненты UI: HintBar, CursorList, ScreenHeader, ConnectionDot, PulsingDot, ModelSelector, OskState, ProjectManager | `ui, components` |
 | [[ui_dashboard_layout]] | Dashboard layout, layout contract, theme + Press Start 2P font | `ui, dashboard, font` |
 | [[model_selector_ui]] | ModelSelector: cursor (→) vs selected (★), wrap-around, centering scroll | `ui, selector` |
+| [[project_selector_ui]] | Project Selector + On-Screen Keyboard: OskState, ProjectManager, dashboard ProjectPath секция, relay --cwd | `ui, project, keyboard` |
 
 ## Хронология
 
@@ -52,15 +53,16 @@
 | "Как запустить PI Link на Mac?" | [[device_cheatsheet#mac-local-test]] |
 | "Почему текст ответа не появляется?" | [[rpc_client_implementation#streaming]] |
 | "Как переключить модель?" | [[model_selector_ui]] |
+| "Как выбрать проект?" | [[project_selector_ui]] |
 | "Почему PI не отвечает на команды через pipe?" | [[pi_rpc_protocol#transport]] → PTY required |
 
 ## Метрики
 
-- Всего wiki-страниц: **7**
+- Всего wiki-страниц: **8**
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-07-24** (HintBar + Press Start 2P font + ScreenHeader + CursorList + ModelAvailability)
+- Последнее обновление: **2026-07-25** (Project Selector + On-Screen Keyboard + ProjectManager + relay --cwd)
 
 ---
 

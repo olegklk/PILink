@@ -20,6 +20,8 @@ related: [[ui_dashboard_layout]], [[model_selector_ui]]
 | `cursor_list.rs` | `CursorList` | Generic scrollable список с wrap-around курсором. Принимает closure для рендера строки. Базовый кирпич для ModelSelector. |
 | `model_selector.rs` | `ModelSelector` | Построен на `CursorList<Model>`. Список моделей с навигацией ↑/↓. Возвращает `ModelSelectorAction` (None, Select, Cancel). |
 | `screen_header.rs` | `ScreenHeader`, `ConnectionDot`, `PulsingDot` | Общий header для всех экранов. Слева — title, справа — connection dot + optional trailing (tokens, status). |
+| `on_screen_keyboard.rs` | `OskState` | Экранная клавиатура для D-pad/analog stick. 5×10 grid. A=select char, Y=⌫, B=back. [[on_screen_keyboard\|Details]]. |
+| `project_manager.rs` | `ProjectManager` | Управление проектами: recent list (max 10), default project, персистентность в `~/.pi-link/config.json`. |
 
 ## CursorList — алгоритм скролла
 
@@ -88,6 +90,6 @@ egui::CentralPanel::default().show(ctx, |ui| {
 
 ## Метрики
 
-- Компоненты: 3 файла (cursor_list, model_selector, screen_header)
+- Компоненты: 5 файлов (cursor_list, model_selector, screen_header, on_screen_keyboard, project_manager)
 - Упрощение: убран `Frame`+padding у курсора, убраны `HIGHLIGHT_PADDING_*` для ModelSelector
 - Scroll accuracy: нулевой drift (абсолютная формула + измеренный pitch)

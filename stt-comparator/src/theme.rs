@@ -199,6 +199,28 @@ pub const SESSION_TITLE_MAX_CHARS: usize = 40;
 /// Space to subtract from available height for the "Text Input" header.
 pub const TEXT_INPUT_HEADER_H: f32 = 40.0;
 
+// ── Project selector ───────────────────────────────────────────────────
+
+/// Height of the input field in the project selector.
+pub const PROJECT_INPUT_H: f32 = 40.0;
+/// Padding inside the input field.
+pub const PROJECT_INPUT_PADDING: f32 = 8.0;
+/// Corner rounding of the input field.
+pub const PROJECT_INPUT_ROUNDING: f32 = 4.0;
+
+// ── On-screen keyboard ──────────────────────────────────────────────────
+
+/// Corner rounding of each keyboard cell frame.
+pub const KEYBOARD_CELL_ROUNDING: f32 = 4.0;
+/// Border width for normal keyboard cells.
+pub const KEYBOARD_CELL_BORDER_W: f32 = 1.0;
+/// Border width for the focused keyboard cell.
+pub const KEYBOARD_CELL_BORDER_W_FOCUS: f32 = 2.0;
+/// Font size for keyboard characters.
+pub const FONT_KEYBOARD: f32 = 14.0;
+/// Font size for the special key labels (⌫, spc).
+pub const FONT_KEYBOARD_SPECIAL: f32 = 11.0;
+
 // ── helpers: rounded frames ─────────────────────────────────────────────
 
 /// Main panel — dark fill with subtle border.

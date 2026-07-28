@@ -73,7 +73,7 @@ impl Dashboard {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(SECTION_SPACING_X, SECTION_SPACING_Y);
 
-                // 1. Content — header + cards + new-session button
+                // 1. Content — header + session card + new-session button
                 self.draw_header(ui, rpc, focused);
                 ui.add_space(SECTION_SPACING_Y);
                 if has_session {
