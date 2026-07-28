@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "wiki/device_cheatsheet.md",
+                "file": "wiki/project_selector_ui.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "device_cheatsheet"
+              "title": "project_selector_ui"
             }
           }
         ]
@@ -94,7 +94,7 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "wiki/device_cheatsheet.md",
+                "file": "wiki/project_selector_ui.md",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -104,7 +104,7 @@
                 "unlinkedCollapsed": true
               },
               "icon": "links-coming-in",
-              "title": "Backlinks for device_cheatsheet"
+              "title": "Backlinks for project_selector_ui"
             }
           },
           {
@@ -113,12 +113,12 @@
             "state": {
               "type": "outgoing-link",
               "state": {
-                "file": "wiki/device_cheatsheet.md",
+                "file": "wiki/project_selector_ui.md",
                 "linksCollapsed": false,
                 "unlinkedCollapsed": true
               },
               "icon": "links-going-out",
-              "title": "Outgoing links from device_cheatsheet"
+              "title": "Outgoing links from project_selector_ui"
             }
           },
           {
@@ -156,13 +156,13 @@
             "state": {
               "type": "outline",
               "state": {
-                "file": "wiki/device_cheatsheet.md",
+                "file": "wiki/project_selector_ui.md",
                 "followCursor": false,
                 "showSearch": false,
                 "searchQuery": ""
               },
               "icon": "lucide-list",
-              "title": "Outline of device_cheatsheet"
+              "title": "Outline of project_selector_ui"
             }
           }
         ]
@@ -185,19 +185,20 @@
   },
   "active": "3c49f3be8c0a5794",
   "lastOpenFiles": [
-    "stt-comparator/target/debug/deps/pi_link-44d5a6c365282e9d.ce9v9eylxiywy80xcscxbr27d.16s4gp7.rcgu.o",
-    "stt-comparator/target/debug/deps/pi_link-44d5a6c365282e9d.71sq6z3szk00mswljlnchxzlj.16s4gp7.rcgu.o",
-    "stt-comparator/target/debug/deps/pi_link-44d5a6c365282e9d.br8ukpxsngly6zfghyc6h36ov.16s4gp7.rcgu.o",
-    "stt-comparator/target/debug/deps/pi_link-44d5a6c365282e9d.ah9v6zvaxpsewr6lr3b7xhoke.16s4gp7.rcgu.o",
-    "stt-comparator/target/debug/deps/pi_link-44d5a6c365282e9d.79y6bv8u7pl6wdi3ozy86fcwd.16s4gp7.rcgu.o",
-    "stt-comparator/target/debug/deps/pi_link-44d5a6c365282e9d.a2l17jl59kiaazytm0cw4pl9k.16s4gp7.rcgu.o",
-    "stt-comparator/target/debug/deps/pi_link-44d5a6c365282e9d.7arztopl6a03e6h1ahl45hbhy.16s4gp7.rcgu.o",
-    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktp3lx96e-1ia73je-working/work-products.bin",
-    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktp3lx96e-1ia73je-working/query-cache.bin",
-    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktp3lx96e-1ia73je-working/f4wiaks8n6tyccdaoudrhr9fg.o",
-    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktp3lx96e-1ia73je-working/f4sl4x1vedoek6u3jwg9vgs4t.o",
-    "wiki/project_selector_ui.md",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/work-products.bin",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/query-cache.bin",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/f4wiaks8n6tyccdaoudrhr9fg.o",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/f4sl4x1vedoek6u3jwg9vgs4t.o",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/f0kcqgu5yz8k6wenuwzhnd8iz.o",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/etvea18wot394w0ps5wpm0adw.o",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/ejrw0rjszenisx059wrenlpat.o",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/esx5sw4k4ytawh5ff3r3smb8c.o",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/elybjq7fsqg3xy08gegg2nsbd.o",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/e8z0awga4njsv0u1nt5spd5bw.o",
+    "stt-comparator/target/debug/incremental/pi_link-10mzpzf4h3r4t/s-hktprp8nqz-0mi0cle-8nktshw1s9m1lq5rcat0bo6hv/e2akdxlnjb2js29ran7olnm1r.o",
+    "wiki/model_selector_ui.md",
     "wiki/device_cheatsheet.md",
+    "wiki/project_selector_ui.md",
     "wiki/ui_components.md",
     "TASKS/04-persist-draft.md",
     "TASKS/05-real-rpc-client.md",

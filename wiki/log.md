@@ -12,6 +12,30 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-25] fix | Dynamic field height, vertical wrap fix for row 4, EN/RU toggle label
+
+**Исправления по замечаниям:**
+
+### 1. Динамическая высота поля ввода
+Вместо фиксированной высоты 5 строк высота растёт по мере ввода (от 1 до MAX_VISIBLE_LINES=5).
+```rust
+let visible_vlines = cmp::min(total_vlines, MAX_VISIBLE_LINES).max(1);
+let field_h = visible_vlines as f32 * line_h;
+```
+
+### 2. Вертикальный wrap с пропуском row 4
+`move_up`/`move_down` теперь ищут первую строку в направлении wrap, где `desired_col < row.len()`:
+- Row 4 имеет 5 клавиш (`, spc, NL, DEL, EN/RU)` → cols 0-4
+- Для col ≥ 5: row 4 «прозрачен» — cursor перескакивает через него
+- Пример: row 3 col=5 `n` → ↓ → row 0 col=5 `6` (minует row 4)
+
+### 3. LANG_TOGGLE показывает имя языка
+`self.osk_state.lang().label()` = "EN" / "RU" (пользователь сделал это локально).
+
+**Тесты:** 27 passed (+1 новый: `test_vertical_col_5_skips_special_row`).
+
+---
+
 ## [2026-07-25] feat | OSK: input edit mode, font ×3, cursor, vertical wrap fix, Lng cursor fix, 5-line field
 
 **5 изменений (замечания пользователя):**

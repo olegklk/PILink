@@ -8,6 +8,7 @@
 //   (future: AnswerSelector — answer choices from PI)
 
 use eframe::egui;
+use std::cmp;
 use std::time::Instant;
 
 use crate::dashboard::{Dashboard, DashboardSection};
@@ -978,17 +979,21 @@ impl App {
                 } else {
                     FONT_BODY
                 };
-                // Approximate char height for this font.
-                let line_h = font_size_input * 1.6; // pixel font: ~1.6× font size for line height
-                let field_h = MAX_VISIBLE_LINES as f32 * line_h;
+                // Line height depends on edit mode (3x) or normal (1x).
+                let line_h = font_size_input * 1.6;
 
                 // Compute chars_per_line based on available width and font.
-                let approx_char_w = font_size_input * 0.65; // approximate pixel width per char
+                let approx_char_w = font_size_input * 0.65;
                 let field_w = ui.available_width().max(0.0);
                 let chars_per_line = (field_w / approx_char_w).max(1.0) as usize;
                 self.osk_state.chars_per_line = chars_per_line;
-                // Update scroll to keep cursor visible.
+                // Update visual lines + scroll to keep cursor visible.
                 self.osk_state.update_visual_scroll();
+
+                // Dynamic field height: 1 line initially, grows up to MAX_VISIBLE_LINES.
+                let total_vlines = self.osk_state.visual_lines().len();
+                let visible_vlines = if total_vlines == 0 { 1 } else { cmp::min(total_vlines, MAX_VISIBLE_LINES) };
+                let field_h = visible_vlines as f32 * line_h;
 
                 // Render the field.
                 egui::Frame::default()
@@ -1154,7 +1159,7 @@ impl App {
 
                                 let (label, is_special) = match ch {
                                     BACKSPACE   => ("DEL", true),
-                                    LANG_TOGGLE => ("Lng", true),
+                                    LANG_TOGGLE => (self.osk_state.lang().label(), true),
                                     NEWLINE     => ("NL", true),
                                     ' '         => ("spc", true),
                                     '~'         => ("~", true),

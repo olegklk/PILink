@@ -450,16 +450,35 @@ impl OskState {
 
     pub fn move_up(&mut self) {
         let rows = self.layout().len();
-        self.row = if self.row == 0 { rows - 1 } else { self.row - 1 };
         let cols = self.layout()[self.row].len();
-        self.col = cmp::min(self.desired_col, cols - 1);
+        if self.desired_col >= cols {
+            // Should not happen but sanity clamp
+            self.desired_col = cols - 1;
+        }
+        // Search upward (wrapping) for the first row that has a cell at desired_col.
+        // This makes row 4 (special keys, only 5 wide) "transparent" when
+        // desired_col >= 5 so cursor passes through to row 3.
+        for offset in 1..=rows {
+            let target = (self.row + rows - offset) % rows;
+            if self.desired_col < self.layout()[target].len() {
+                self.row = target;
+                self.col = self.desired_col;
+                return;
+            }
+        }
     }
 
     pub fn move_down(&mut self) {
         let rows = self.layout().len();
-        self.row = (self.row + 1) % rows;
-        let cols = self.layout()[self.row].len();
-        self.col = cmp::min(self.desired_col, cols - 1);
+        // Search downward (wrapping) for the first row that has a cell at desired_col.
+        for offset in 1..=rows {
+            let target = (self.row + offset) % rows;
+            if self.desired_col < self.layout()[target].len() {
+                self.row = target;
+                self.col = self.desired_col;
+                return;
+            }
+        }
     }
 
     // ── Hold-repeat (direction key held down) ──────────────────────────
@@ -635,19 +654,62 @@ mod tests {
         osk.row = 3;
         osk.col = 5;
         osk.desired_col = 5;
-        // Move up → row 3 has 10 cols, row 2 has 10 cols: col = 5 (preserved)
+        // Move up → row 2 has 10 cols, col 5 exists → OK.
         osk.move_up();
         assert_eq!(osk.row, 2);
         assert_eq!(osk.col, 5);
-        // Move down to row 4 (which has 5 cols). desired_col = 5 > cols-1=4 → clamp to 4.
+        // Move down → back to row 3 (10 cols) → OK.
         osk.move_down();
         assert_eq!(osk.row, 3);
         assert_eq!(osk.col, 5);
-        // Move to row 4 (last special row). desired_col=5, row 4 has 5 cols → clamp to 4.
+        // Move down from row 3 col 5: row 4 has only 5 cols (0..4), col 5 doesn't exist.
+        // With the new skip algorithm, we jump OVER row 4 and land on row 0 col 5.
+        osk.move_down();
+        assert_eq!(osk.row, 0);
+        assert_eq!(osk.col, 5); // digit '6' in row 0
+        // Move up from row 0 col 5: row 4 lacks col 5 → skip → land on row 3 col 5.
+        osk.move_up();
+        assert_eq!(osk.row, 3);
+        assert_eq!(osk.col, 5); // restored
+    }
+
+    #[test]
+    fn test_vertical_col_4_reaches_special_row() {
+        // col 4 exists in row 4 → normal behavior, no skipping.
+        let mut osk = OskState::new();
+        osk.row = 3;
+        osk.col = 4;
+        osk.desired_col = 4;
+        // Move down → row 4 has col 4 (LANG_TOGGLE) → OK.
         osk.move_down();
         assert_eq!(osk.row, 4);
-        assert_eq!(osk.col, 4); // clamped
-        // Move back up — desired_col remains 5, so restore to col 5.
+        assert_eq!(osk.col, 4);
+        // Move up from row 4 col 4 → row 3 col 4 (normal).
+        osk.move_up();
+        assert_eq!(osk.row, 3);
+        assert_eq!(osk.col, 4);
+    }
+
+    #[test]
+    fn test_vertical_col_5_skips_special_row() {
+        // col 5 doesn't exist in row 4 (only 5 keys) → skip it when moving vertically.
+        let mut osk = OskState::new();
+        osk.row = 0;
+        osk.col = 5;
+        osk.desired_col = 5;
+        // Down through rows 1, 2, 3 (all have col 5).
+        osk.move_down();
+        assert_eq!(osk.row, 1);
+        assert_eq!(osk.col, 5);
+        osk.move_down();
+        assert_eq!(osk.row, 2);
+        osk.move_down();
+        assert_eq!(osk.row, 3);
+        // Down from row 3 col 5: row 4 lacks col 5 → skip → wrap to row 0.
+        osk.move_down();
+        assert_eq!(osk.row, 0);
+        assert_eq!(osk.col, 5);
+        // Up from row 0 col 5: row 4 lacks col 5 → skip → wrap to row 3.
         osk.move_up();
         assert_eq!(osk.row, 3);
         assert_eq!(osk.col, 5);
