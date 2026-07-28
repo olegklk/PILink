@@ -534,3 +534,20 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 - All magic constants centralized in theme.rs with documented names
 - FONT_TITLE=12, FONT_HINT=16, HINT_BAR_HEIGHT=48
 
+
+## [2026-07-29] fix | Dashboard: устранено наложение сессий через ScrollArea + vertical layout
+
+**Проблема:** В `draw_session_list()` использовался ручной расчёт координат (`y_offset`, `allocate_exact_size` с ручным scroll), что приводило к наложению рядов друг на друга.
+
+**Решение:** Переписан метод с использованием чистого egui `ScrollArea::vertical()` + `ui.spacing_mut().item_spacing.y = SESSION_ROW_SPACING`.
+
+Ключевые изменения:
+- Убран ручной `y_offset` и pixel-based `session_scroll`
+- Используется `ScrollArea::vertical()` с `max_height(SESSION_LIST_MAX_H)`
+- Автопрокрутка к курсору через `ui.scroll_to_rect(row_rect, None)`
+- Поле `Dashboard.session_scroll: f32` удалено (больше не нужно)
+- Добавлена функция `truncate_str(text, max_chars)` для безопасного урезания UTF-8
+
+**Файлы:** `src/dashboard.rs` (полная перезапись), `src/app.rs` (убрать `session_scroll`)
+
+**Тесты:** cargo build --release ✅
