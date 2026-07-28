@@ -1175,9 +1175,9 @@ impl App {
                                 .rounding(egui::Rounding::same(KEYBOARD_CELL_ROUNDING));
 
                             cell_frame.show(ui, |ui| {
-                                let cw = (cell_w - 2.0).max(1.0);
-                                let ch_size = (cell_h - 2.0).max(1.0);
-                                ui.set_min_size(egui::vec2(cw, ch_size));
+                                // Set exact width and height for the cell content
+                                ui.set_width(cell_w);
+                                ui.set_height(cell_h);
 
                                 let (label, is_special) = match ch {
                                     BACKSPACE   => ("DEL", true),
@@ -1208,17 +1208,14 @@ impl App {
                                     WHITE
                                 };
 
-                                let (rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(cw, ch_size),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().text(
-                                    rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    &display_label,
-                                    egui::FontId::proportional(font_size),
-                                    text_col,
-                                );
+                                // Center text in the cell
+                                ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
+                                    ui.label(
+                                        egui::RichText::new(&display_label)
+                                            .color(text_col)
+                                            .font(egui::FontId::proportional(font_size))
+                                    );
+                                });
                             });
                         }
                         }); // ui.horizontal
