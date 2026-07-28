@@ -1016,7 +1016,8 @@ impl App {
                     .rounding(egui::Rounding::same(PROJECT_INPUT_ROUNDING))
                     .inner_margin(egui::Margin::same(PROJECT_INPUT_PADDING))
                     .show(ui, |ui| {
-                        ui.set_min_width(field_w);
+                        // Don't set min_width inside frame — frame already handles margins.
+                        // Instead use allocate_ui with the correct size.
                         ui.set_height(field_h);
 
                         let visual_lines = self.osk_state.visual_lines();
@@ -1036,14 +1037,15 @@ impl App {
                             (0, 0)
                         };
 
-                        // Draw each visible line.
+                        // Allocate each row within the frame's content area.
+                        let row_width = ui.available_width();
                         for (vline_offset, line_text) in visible_slice.iter().enumerate() {
                             let actual_line_idx = scroll + vline_offset;
                             let is_cursor_line = editing && actual_line_idx == cursor_vline;
 
                             // Allocate a row.
                             let (row_rect, _resp) = ui.allocate_exact_size(
-                                egui::vec2(field_w - PROJECT_INPUT_PADDING * 2.0, line_h),
+                                egui::vec2(row_width, line_h),
                                 egui::Sense::hover(),
                             );
 
@@ -1071,7 +1073,7 @@ impl App {
                                     egui::Align2::LEFT_CENTER,
                                     line_text,
                                     egui::FontId::proportional(font_size_input),
-                                    if line_text.is_empty() { DIM } else { WHITE },
+                                    WHITE,
                                 );
                             }
                         }
@@ -1090,8 +1092,9 @@ impl App {
 
                         // Scroll indicator (if there are more lines above or below).
                         if scroll > 0 {
+                            let rect = ui.min_rect();
                             ui.painter().text(
-                                egui::pos2(field_w - 16.0, 4.0),
+                                egui::pos2(rect.max.x - 8.0, rect.min.y + 4.0),
                                 egui::Align2::RIGHT_TOP,
                                 "▲",
                                 egui::FontId::proportional(10.0),
@@ -1099,8 +1102,9 @@ impl App {
                             );
                         }
                         if scroll + MAX_VISIBLE_LINES < visual_lines.len() {
+                            let rect = ui.min_rect();
                             ui.painter().text(
-                                egui::pos2(field_w - 16.0, field_h - 4.0),
+                                egui::pos2(rect.max.x - 8.0, rect.max.y - 4.0),
                                 egui::Align2::RIGHT_BOTTOM,
                                 "▼",
                                 egui::FontId::proportional(10.0),
@@ -1114,7 +1118,11 @@ impl App {
                 // ── On-screen keyboard grid ──────────────────────────────────
                 // Dim the keyboard when in edit mode (it's inactive).
                 let layout = self.osk_state.lang().layout();
-                let cell_w = ui.available_width() / layout[0].len() as f32;
+                let spacing = 2.0;
+                let cols = layout[0].len();
+                // Account for spacing between cells
+                let total_spacing = (cols - 1) as f32 * spacing;
+                let cell_w = (ui.available_width() - total_spacing) / cols as f32;
                 let avail_h = (ui.available_height() - HINT_BAR_RESERVED).max(0.0);
                 let usable_h = (avail_h - 40.0).max(0.0);
                 let cell_h = (usable_h / KEYBOARD_ROWS as f32).min(64.0).max(32.0);
