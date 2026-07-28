@@ -12,6 +12,28 @@ tags: [log, meta]
 
 ---
 
+## [2026-01-10] fix | Keyboard rows now use full width (asymmetric gap fix)
+
+**Проблема**: После исправления overflow оставалась асимметрия — справа от клавиатуры gap был значительно больше, чем слева.
+
+**Причина**: `ui.horizontal()` в egui не растягивается автоматически на всю доступную ширину. Строки клавиатуры получали минимально необходимую ширину, оставляя видимый gap справа.
+
+**Решение**: Обернуть каждую `ui.horizontal()` строку в `ui.allocate_ui(egui::vec2(available_width, ...))`, принудительно задавая ширину равной `ui.available_width()`.
+
+```rust
+for (row_idx, row_chars) in layout.iter().enumerate() {
+    ui.allocate_ui(egui::vec2(available_width, cell_h + spacing), |ui| {
+        ui.horizontal(|ui| {
+            // ... cells
+        });
+    });
+}
+```
+
+**Все 28 тестов проходят**
+
+---
+
 ## [2026-07-25] fix | Keyboard input screen right-edge clipping
 
 **Исправлены layout проблемы на экране ввода пути:**
