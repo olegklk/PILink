@@ -127,6 +127,7 @@ impl Session {
 pub struct SessionEntry {
     pub id: String,
     pub name: String,
+    pub preview: String,
     pub timestamp: String,
     pub file: String,
 }
@@ -153,14 +154,20 @@ impl SessionEntry {
         }
     }
 
-    /// Display name: session name if set, else short hash from ID.
+    /// Display name for the session list.
+    /// Priority: name > preview > short id hash.
     pub fn display_name(&self) -> &str {
-        if self.name.is_empty() && self.id.len() >= 8 {
+        if !self.name.is_empty() {
+            return &self.name;
+        }
+        if !self.preview.is_empty() {
+            // preview can be longer, truncate for display
+            return &self.preview;
+        }
+        if self.id.len() >= 8 {
             &self.id[..8]
-        } else if self.name.is_empty() {
-            &self.id
         } else {
-            &self.name
+            &self.id
         }
     }
 }
@@ -1005,9 +1012,10 @@ impl PiRpcClient {
                             let obj_str = &arr_content[abs_start..=obj_end];
                             let id = json_str_field(obj_str, "id").unwrap_or_default();
                             let name = json_str_field(obj_str, "name").unwrap_or_default();
+                            let preview = json_str_field(obj_str, "preview").unwrap_or_default();
                             let timestamp = json_str_field(obj_str, "timestamp").unwrap_or_default();
                             let file = json_str_field(obj_str, "file").unwrap_or_default();
-                            self.history.push(SessionEntry { id, name, timestamp, file });
+                            self.history.push(SessionEntry { id, name, preview, timestamp, file });
                             pos = obj_end + 1;
                         } else {
                             break;

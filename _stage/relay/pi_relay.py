@@ -140,19 +140,63 @@ def scan_and_send_sessions(sock, cwd):
     for f in files[:30]:  # cap at 30 sessions
         try:
             with open(f, 'r') as fh:
-                first_line = fh.readline().strip()
-            meta = json.loads(first_line) if first_line else {}
+                # Read first few lines to get metadata + first user prompt
+                lines = []
+                for _ in range(20):  # max 20 lines to find first user message
+                    line = fh.readline()
+                    if not line:
+                        break
+                    lines.append(line.strip())
+
+            meta = json.loads(lines[0]) if lines else {}
+            
             # Extract name: sessionName if set, else derive from timestamp/id
             name = meta.get('sessionName', '')
+            
+            # Find first user prompt preview
+            preview = ''
+            for line in lines[1:]:
+                try:
+                    event = json.loads(line)
+                    # User messages come as {"type":"message","message":{"role":"user","content":"..."}}
+                    if event.get('type') == 'message':
+                        msg = event.get('message', {})
+                        if isinstance(msg, dict) and msg.get('role') == 'user':
+                            content = msg.get('content', '')
+                            if isinstance(content, str) and content:
+                                preview = content[:60]
+                                break
+                            elif isinstance(content, list):
+                                # Concatenate text blocks
+                                texts = [b.get('text', '') for b in content
+                                         if isinstance(b, dict) and b.get('type') == 'text']
+                                joined = ''.join(texts)
+                                if joined:
+                                    preview = joined[:60]
+                                    break
+                    # Also handle legacy {"type":"prompt","message":"..."}
+                    elif event.get('type') == 'prompt':
+                        msg = event.get('message', '')
+                        if msg:
+                            preview = msg[:60]
+                            break
+                except:
+                    continue
+            
+            # Fallback name: use preview if no sessionName
             if not name:
-                # Use session ID suffix (short) as fallback name
-                session_id = meta.get('id', '')
-                if session_id:
-                    # Show first 8 chars of UUID
-                    name = session_id[:8]
+                if preview:
+                    name = preview[:40] + ('…' if len(preview) > 40 else '')
+                else:
+                    # Use session ID suffix (short) as last fallback
+                    session_id = meta.get('id', '')
+                    if session_id:
+                        name = session_id[:8]
+            
             entries.append({
                 "id": meta.get('id', os.path.basename(f)),
                 "name": name,
+                "preview": preview,
                 "timestamp": meta.get('timestamp', ''),
                 "file": os.path.basename(f),
             })

@@ -316,6 +316,11 @@ impl Dashboard {
                         });
                     },
                 );
+
+                // Add spacing after this row (but not after the last one)
+                if idx < count - 1 {
+                    ui.add_space(spacing);
+                }
             }
         });
     }
