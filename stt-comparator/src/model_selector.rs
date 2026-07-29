@@ -17,7 +17,7 @@ use eframe::egui;
 
 use crate::cursor_list::CursorList;
 use crate::session::Model;
-use crate::theme::{ACCENT, ACCENT_YELLOW, FONT_BODY, MODEL_SELECTOR_ROW_GAP, MUTED, WHITE};
+use crate::theme::{ACCENT, ACCENT_YELLOW, FONT_BODY, FONT_GLYPH_BODY, MODEL_SELECTOR_ROW_GAP, MUTED, WHITE};
 
 // ── Prefix symbols ─────────────────────────────────────────────────────
 const PREFIX_SELECTED_CURSOR: &str = "▶ ";
@@ -122,7 +122,7 @@ impl ModelSelector {
                     PREFIX_EMPTY
                 };
 
-                let text = format!("{}{}/{}", prefix, model.provider, model.model);
+                let text = format!("{}/{}", model.provider, model.model);
 
                 // Colors:
                 //   cursor: cyan (ACCENT) — primary focus indicator
@@ -136,12 +136,25 @@ impl ModelSelector {
                     WHITE
                 };
 
-                ui.label(
-                    egui::RichText::new(&text)
-                        .color(col)
-                        .size(FONT_BODY)
-                        .strong(),
-                );
+                // Prefix glyph renders at the reduced glyph scale so ★/→/▶
+                // stay proportional to the model text.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    if !prefix.trim().is_empty() {
+                        ui.label(
+                            egui::RichText::new(prefix)
+                                .color(col)
+                                .size(FONT_GLYPH_BODY)
+                                .strong(),
+                        );
+                    }
+                    ui.label(
+                        egui::RichText::new(&text)
+                            .color(col)
+                            .size(FONT_BODY)
+                            .strong(),
+                    );
+                });
             },
         );
 

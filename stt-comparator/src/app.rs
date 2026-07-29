@@ -819,8 +819,16 @@ impl App {
         };
 
         let page_size = SESSION_PAGE_SIZE;
+        // Defensive clamp: `session_scroll` may be stale if `current_session`
+        // was asynchronously replaced with a shorter message list (streaming
+        // update, session reload). Without this `start` can exceed `len` and
+        // `&messages[start..end]` panics. `max_first` is the largest page index
+        // that still yields at least one message (or 0 when the list is empty).
+        let n = session.messages.len();
+        let max_first = n.saturating_sub(1) / page_size;
+        self.session_scroll = self.session_scroll.min(max_first);
         let start = self.session_scroll * page_size;
-        let end = (start + page_size).min(session.messages.len());
+        let end = (start + page_size).min(n);
         let visible = &session.messages[start..end];
 
         egui::CentralPanel::default()
@@ -922,13 +930,24 @@ impl App {
                             );
                             ui.add_space(4.0);
                             let col = if cursor == 0 { ACCENT } else { MUTED };
-                            let prefix = if cursor == 0 { "→ " } else { "  " };
-                            ui.label(
-                                egui::RichText::new(format!("{}+ Add project", prefix))
-                                    .color(col)
-                                    .size(FONT_BODY)
-                                    .strong(),
-                            );
+                            let prefix = if cursor == 0 { "→ " } else { "" };
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                if !prefix.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(prefix)
+                                            .color(col)
+                                            .size(FONT_GLYPH_BODY)
+                                            .strong(),
+                                    );
+                                }
+                                ui.label(
+                                    egui::RichText::new("+ Add project")
+                                        .color(col)
+                                        .size(FONT_BODY)
+                                        .strong(),
+                                );
+                            });
                         } else {
                             let row_spacing = 4.0;
 
@@ -943,23 +962,35 @@ impl App {
                                     .and_then(|n| n.to_str())
                                     .unwrap_or(proj_path);
 
-                                let prefix = if is_cursor { "→ " } else { "  " };
+                                let prefix = if is_cursor { "→ " } else { "" };
                                 let star = if is_default { "★ " } else { "" };
                                 let col = if is_cursor { ACCENT } else { WHITE };
 
-                                let display = if proj_path.len() > 38 {
-                                    format!("{}{}{}  …{}", prefix, star, name,
+                                let glyph_part = format!("{}{}", prefix, star);
+                                let text_part = if proj_path.len() > 38 {
+                                    format!("{}  …{}", name,
                                         &proj_path[proj_path.len().saturating_sub(24)..])
                                 } else {
-                                    format!("{}{}{}  {}", prefix, star, name, proj_path)
+                                    format!("{}  {}", name, proj_path)
                                 };
 
-                                ui.label(
-                                    egui::RichText::new(&display)
-                                        .color(col)
-                                        .size(FONT_BODY)
-                                        .strong(),
-                                );
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    if !glyph_part.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new(&glyph_part)
+                                                .color(col)
+                                                .size(FONT_GLYPH_BODY)
+                                                .strong(),
+                                        );
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(&text_part)
+                                            .color(col)
+                                            .size(FONT_BODY)
+                                            .strong(),
+                                    );
+                                });
 
                                 if i < projects.len() - 1 {
                                     ui.add_space(row_spacing);
@@ -978,13 +1009,24 @@ impl App {
 
                             let is_add_cursor = cursor == projects.len();
                             let add_col = if is_add_cursor { ACCENT } else { MUTED };
-                            let add_prefix = if is_add_cursor { "→ " } else { "  " };
-                            ui.label(
-                                egui::RichText::new(format!("{}+ Add project", add_prefix))
-                                    .color(add_col)
-                                    .size(FONT_BODY)
-                                    .strong(),
-                            );
+                            let add_prefix = if is_add_cursor { "→ " } else { "" };
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                if !add_prefix.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new(add_prefix)
+                                            .color(add_col)
+                                            .size(FONT_GLYPH_BODY)
+                                            .strong(),
+                                    );
+                                }
+                                ui.label(
+                                    egui::RichText::new("+ Add project")
+                                        .color(add_col)
+                                        .size(FONT_BODY)
+                                        .strong(),
+                                );
+                            });
                         }
                     });
 
@@ -1451,7 +1493,7 @@ fn render_message(ui: &mut egui::Ui, msg: &crate::session::Message, _ctx: &egui:
         MessageRole::User => {
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("❯ ").color(ACCENT).size(FONT_BODY).strong(),
+                    egui::RichText::new("❯ ").color(ACCENT).size(FONT_GLYPH_BODY).strong(),
                 );
                 ui.label(
                     egui::RichText::new(&msg.content)
@@ -1466,13 +1508,13 @@ fn render_message(ui: &mut egui::Ui, msg: &crate::session::Message, _ctx: &egui:
         MessageRole::ToolResult => {
             // Truncate very long tool outputs
             let display = if msg.content.len() > 300 {
-                format!("{}… ({}b)", &msg.content[..300], msg.content.len())
+                format!("{}… ({}b)", crate::session::truncate_at_char_boundary(&msg.content, 300), msg.content.len())
             } else {
                 msg.content.clone()
             };
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new("⎾ ").color(MUTED).size(FONT_SMALL),
+                    egui::RichText::new("⎾ ").color(MUTED).size(FONT_GLYPH_SMALL),
                 );
                 ui.label(
                     egui::RichText::new(&display)

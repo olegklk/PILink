@@ -38,18 +38,30 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native("PI Link", opts, Box::new(move |cc| {
-        // ── Load retro pixel font (Press Start 2P) ────────────────
-        //    Supports Latin + Cyrillic. Pixel-console aesthetic out of the box.
-        let font_bytes = include_bytes!("../assets/fonts/PressStart2P-Regular.ttf");
-        eprintln!("[PI Link] font: {} bytes", font_bytes.len());
+        // ── Load fonts ────────────────────────────────────────────
+        //    The primary font is `theme::ACTIVE_FONT` (see theme.rs); its base
+        //    body size drives every `FONT_*` constant. Press Start 2P is the
+        //    fallback, used for any glyph the primary font lacks.
+        let ithaca_bytes = include_bytes!("../assets/fonts/Ithaca-LVB75.ttf");
+        let pixel_bytes  = include_bytes!("../assets/fonts/PressStart2P-Regular.ttf");
+        let primary = theme::ACTIVE_FONT.name();
+        let fallback = theme::ActiveFont::PressStart2P.name();
+        eprintln!("[PI Link] primary font:  {} ({} bytes, base={})",
+            primary, ithaca_bytes.len(), theme::font_base_size(theme::ACTIVE_FONT));
+        eprintln!("[PI Link] fallback font: {} ({} bytes)", fallback, pixel_bytes.len());
         let mut fonts = egui::FontDefinitions::default();
         fonts
             .font_data
-            .insert("press_start_2p".into(), egui::FontData::from_static(font_bytes));
+            .insert(primary.into(), egui::FontData::from_static(ithaca_bytes));
+        fonts
+            .font_data
+            .insert(fallback.into(), egui::FontData::from_static(pixel_bytes));
         fonts.families.entry(egui::FontFamily::Proportional).or_default().clear();
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().push("press_start_2p".into());
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().push(primary.into());
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().push(fallback.into());
         fonts.families.entry(egui::FontFamily::Monospace).or_default().clear();
-        fonts.families.entry(egui::FontFamily::Monospace).or_default().push("press_start_2p".into());
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().push(primary.into());
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().push(fallback.into());
         eprintln!("[PI Link] font families: {:?}", fonts.families);
         cc.egui_ctx.set_fonts(fonts);
 

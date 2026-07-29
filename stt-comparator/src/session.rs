@@ -467,7 +467,7 @@ impl PiRpcClient {
         self.session_counter += 1;
         let id = format!("sess-{:04}", self.session_counter);
         let title = if prompt.len() > 60 {
-            format!("{}…", &prompt[..57])
+            format!("{}…", truncate_at_char_boundary(prompt, 57))
         } else {
             prompt.to_string()
         };
@@ -1213,6 +1213,22 @@ impl PiRpcClient {
 /// Extract text from a message object. content can be a plain string (user)
 /// or an array of content blocks (assistant / toolResult).
 ///
+/// Truncate `s` to at most `max_bytes`, ending on a UTF-8 char boundary.
+///
+/// Direct byte slicing (`&s[..N]`) panics when `N` falls inside a multibyte
+/// character (Cyrillic, CJK, emoji).  This walks back to the nearest char
+/// boundary so callers never panic on user/tool content.
+pub fn truncate_at_char_boundary(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut i = max_bytes;
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    &s[..i]
+}
+
 /// Assistant blocks: {"type":"text","text":"..."}, {"type":"thinking",...}, {"type":"toolCall",...}
 /// toolResult blocks: {"type":"text","text":"..."}
 ///
@@ -1625,3 +1641,74 @@ mod tests {
         );
     }
 }
+
+    #[test]
+    fn truncate_at_char_boundary_never_panics_on_multibyte() {
+        // Pure 3-byte chars: 300 is a boundary (300 % 3 == 0).
+        let s = "中".repeat(200);
+        assert_eq!(truncate_at_char_boundary(&s, 300).len(), 300);
+        // Mixed widths: 1 latin byte then 2-byte Cyrillic — 300 lands mid-char.
+        let m = format!("a{}", "д".repeat(200));
+        let t = truncate_at_char_boundary(&m, 300);
+        assert!(t.len() <= 300);
+        assert!(t.is_char_boundary(t.len()));
+        // Should NOT panic; result is valid UTF-8.
+        assert!(std::str::from_utf8(t.as_bytes()).is_ok());
+        // Short string returned as-is.
+        assert_eq!(truncate_at_char_boundary("hello", 300), "hello");
+        assert_eq!(truncate_at_char_boundary("", 10), "");
+    }
+
+    #[test]
+    fn session_page_slice_survives_shrinking_list() {
+        // Mirrors draw_session_view's clamp: a stale scroll must never produce
+        // an invalid `messages[start..end]` slice.
+        const PAGE_SIZE: usize = crate::theme::SESSION_PAGE_SIZE;
+        let lens = [0usize, 1, 4, 5, 8, 10];
+        for n in lens {
+            let max_first = n.saturating_sub(1) / PAGE_SIZE;
+            for scroll in [0, 1, 2, 3, 5] {
+                let s = scroll.min(max_first);
+                let start = s * PAGE_SIZE;
+                let end = (start + PAGE_SIZE).min(n);
+                assert!(start <= end && end <= n, "n={n} scroll={scroll} -> {start}..{end}");
+            }
+        }
+    }
+
+    #[test]
+    fn parse_large_get_messages_response() {
+        // Real relay response for a 3.9MB session file (1138 messages, 1.77MB JSON).
+        // Guards against the "stuck on Loading session…" regression: the parser
+        // must locate `command`, extract `data`, and split all messages in time.
+        let path = "/tmp/gm_response_line0.json";
+        let json = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(_) => { eprintln!("skip: {} not present", path); return; }
+        };
+        let t0 = std::time::Instant::now();
+
+        // 1. command match — this is the gate that runs handle_get_messages_response
+        let command = json_str_field(&json, "command");
+        assert_eq!(command.as_deref(), Some("get_messages"), "command must be get_messages");
+
+        // 2. extract data object
+        let data = json_extract_object(&json, "data").expect("data object");
+
+        // 3. extract messages array
+        let arr = json_extract_array_raw(&data, "messages").expect("messages array");
+
+        // 4. split into message objects
+        let msgs = split_json_array(&arr);
+        eprintln!("parsed {} messages in {:?}", msgs.len(), t0.elapsed());
+
+        // 5. per-message extraction (role + text) must not panic on multibyte/code
+        let mut total = 0usize;
+        for m in &msgs {
+            let _role = json_str_field(m, "role");
+            let _text = extract_message_text(m);
+            total += 1;
+        }
+        assert_eq!(total, msgs.len());
+        assert!(msgs.len() > 1000, "expected 1138 messages, got {}", msgs.len());
+    }

@@ -31,15 +31,90 @@ pub const STATUS_WORKING: Color32  = Color32::from_rgb(59, 130, 246);   // blue
 pub const STATUS_WAITING: Color32  = Color32::from_rgb(168, 85, 247);   // purple
 pub const STATUS_DONE: Color32     = Color32::from_rgb(96, 220, 250);    // green
 
-// ── font sizes (tuned for pixel/retro font: Press Start 2P) ──────────
-//   Press Start 2P glyphs are 8 units tall.
-pub const FONT_TITLE: f32     = 12.0;   // dashboard header: model name, tokens
-pub const FONT_BODY: f32      = 12.0;   // main text: session titles, messages
-pub const FONT_SMALL: f32     = 10.0;   // status labels, connection dots
-pub const FONT_MICRO: f32     = 8.0;    // secondary / muted text
-pub const FONT_HINT: f32      = 14.0;   // hint bar labels
-pub const FONT_HUGE: f32      = 24.0;   // the "+" new-session button
-pub const FONT_TEXT_INPUT: f32 = 14.0;   // voice/text input area text
+// ── font sizes ──────────────────────────────────────────────────────
+//   Every font renders comfortably at a different size. We store a per-font
+//   **base** body size (see `font_base_size` below) and derive every other
+//   size from it, so swapping the active font rescales the whole UI.
+//
+//   `const fn` can match on enum discriminants (but not on `&str`), so the
+//   dictionary is keyed by `ActiveFont`; `font_base_size_by_name(&str)` is the
+//   runtime string-keyed mirror used wherever a font name is known.
+
+/// Identifies a font registered in `main.rs`. Single source of truth for the
+/// per-font base size.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ActiveFont {
+    Ithaca,
+    PressStart2P,
+}
+
+impl ActiveFont {
+    /// The string used as the egui `font_data` key (see `main.rs`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            ActiveFont::Ithaca => "ithaca",
+            ActiveFont::PressStart2P => "press_start_2p",
+        }
+    }
+}
+
+/// The font that sits first in egui's `Proportional` / `Monospace` families —
+/// i.e. the primary UI font. Switch this to re-skin the app.
+pub const ACTIVE_FONT: ActiveFont = ActiveFont::Ithaca;
+
+/// **Dictionary keyed by font**: the comfortable body-text size for each font.
+/// Ithaca renders small, so it needs a larger base than Press Start 2P.
+pub const fn font_base_size(font: ActiveFont) -> f32 {
+    match font {
+        ActiveFont::Ithaca => 24.0,
+        ActiveFont::PressStart2P => 12.0,
+    }
+}
+
+/// Runtime string-keyed mirror of `font_base_size` — look up a base size by
+/// the font name used in `main.rs` (e.g. `"ithaca"`).
+pub fn font_base_size_by_name(name: &str) -> f32 {
+    match name {
+        "ithaca" => font_base_size(ActiveFont::Ithaca),
+        "press_start_2p" => font_base_size(ActiveFont::PressStart2P),
+        _ => font_base_size(ACTIVE_FONT),
+    }
+}
+
+/// Base size for the currently active font.
+pub const FONT_BASE: f32 = font_base_size(ACTIVE_FONT);
+
+/// The absolute `*_REF` values below were hand-tuned for a reference base of
+/// 12.0 (Press Start 2P). We scale them by the ratio of the active base to
+/// the reference base so every size tracks the active font.
+const REFERENCE_BASE: f32 = 12.0;
+const SCALE: f32 = FONT_BASE / REFERENCE_BASE;
+
+const fn scaled(ref_val: f32) -> f32 {
+    ref_val * SCALE
+}
+
+/// True if `s` contains an arrow/utility glyph that should render at the
+/// reduced glyph scale rather than the normal text scale.
+pub fn is_glyph_key(s: &str) -> bool {
+    s.chars()
+        .any(|c| matches!(c, '↑' | '↓' | '←' | '→' | '❯' | '⎾' | '⎿' | '★' | '▶' | '⌫' | '➤'))
+}
+
+/// Glyph font size matching `FONT_BODY` (for pointers like ❯, selector ★/→).
+pub const FONT_GLYPH_BODY: f32 = 20.0;
+/// Glyph font size matching `FONT_SMALL` (for ⎾ tool-result marker).
+pub const FONT_GLYPH_SMALL: f32 = 16.0;
+/// Glyph font size matching `FONT_HINT` (for hint-bar arrow keys like [↑↓]).
+pub const FONT_GLYPH_HINT: f32 = 16.0;
+
+pub const FONT_TITLE: f32     = scaled(12.0);   // dashboard header: model name, tokens
+pub const FONT_BODY: f32      = scaled(12.0);   // main text: session titles, messages
+pub const FONT_SMALL: f32     = scaled(11.0);   // status labels, connection dots
+pub const FONT_MICRO: f32     = scaled(10.0);    // secondary / muted text
+pub const FONT_HINT: f32      = scaled(14.0);   // hint bar labels
+pub const FONT_HUGE: f32      = scaled(24.0);   // the "+" new-session button
+pub const FONT_TEXT_INPUT: f32 = scaled(14.0);   // voice/text input area text
 
 /// Grace period after which an STT model is considered stuck.
 pub const STT_LOADING_TIMEOUT_SECS: u64 = 5;
@@ -132,7 +207,7 @@ pub const SESSION_ROW_BORDER_W_NORMAL: f32 = 1.0;
 /// Inner padding of session rows.
 pub const SESSION_ROW_PADDING: f32 = 6.0;
 /// Font size for session row names.
-pub const SESSION_ROW_FONT_SIZE: f32 = 11.0;
+pub const SESSION_ROW_FONT_SIZE: f32 = scaled(11.0);
 
 // ── Dashboard: new-session [+] button ───────────────────────────────────
 
@@ -242,9 +317,9 @@ pub const KEYBOARD_CELL_BORDER_W: f32 = 1.0;
 /// Border width for the focused keyboard cell.
 pub const KEYBOARD_CELL_BORDER_W_FOCUS: f32 = 2.0;
 /// Font size for keyboard characters.
-pub const FONT_KEYBOARD: f32 = 14.0;
+pub const FONT_KEYBOARD: f32 = scaled(14.0);
 /// Font size for the special key labels (⌫, spc).
-pub const FONT_KEYBOARD_SPECIAL: f32 = 11.0;
+pub const FONT_KEYBOARD_SPECIAL: f32 = scaled(11.0);
 
 // ── helpers: rounded frames ─────────────────────────────────────────────
 
@@ -290,4 +365,59 @@ pub fn frame_hint_bar() -> egui::Frame {
             top: HINT_BAR_PADDING_V,
             bottom: HINT_BAR_PADDING_V,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base_size_dictionary_keyed_by_name() {
+        // The string-keyed mirror must agree with the enum-keyed dictionary
+        // for every registered font, whatever the actual numbers are.
+        assert_eq!(font_base_size_by_name("ithaca"), font_base_size(ActiveFont::Ithaca));
+        assert_eq!(font_base_size_by_name("press_start_2p"), font_base_size(ActiveFont::PressStart2P));
+        // unknown falls back to the active font's base
+        assert_eq!(font_base_size_by_name("unknown"), font_base_size(ACTIVE_FONT));
+    }
+
+    #[test]
+    fn active_font_sizes_track_base() {
+        // FONT_BODY uses the reference ref (12.0), so it always equals the base.
+        assert!((FONT_BODY - FONT_BASE).abs() < f32::EPSILON);
+        // Every scaled() size must equal ref * SCALE, whatever the ref is.
+        // (samples chosen to be distinct from the reference so the math is real)
+        for x in [1.0_f32, 3.5, 10.0, 24.0, 100.0] {
+            assert!((scaled(x) - x * SCALE).abs() < f32::EPSILON, "scaled({x}) mismatch");
+        }
+    }
+
+    #[test]
+    fn enum_name_matches_registered_key() {
+        // The string used to look up the base size must match the egui font key.
+        assert_eq!(ActiveFont::Ithaca.name(), "ithaca");
+        assert_eq!(ActiveFont::PressStart2P.name(), "press_start_2p");
+    }
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::*;
+
+    #[test]
+    fn glyph_sizes_smaller_than_text_equivalents() {
+        // Glyph sizes must not exceed their text counterparts.
+        assert!(FONT_GLYPH_BODY <= FONT_BODY);
+        assert!(FONT_GLYPH_SMALL <= FONT_SMALL);
+        assert!(FONT_GLYPH_HINT <= FONT_HINT);
+    }
+
+    #[test]
+    fn is_glyph_key_detects_arrows() {
+        assert!(is_glyph_key("↑↓"));
+        assert!(is_glyph_key("↑↓←→"));
+        assert!(!is_glyph_key("A"));
+        assert!(!is_glyph_key("Enter"));
+        assert!(!is_glyph_key("L1"));
+    }
 }
