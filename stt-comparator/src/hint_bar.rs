@@ -85,7 +85,7 @@ fn key_edit() -> &'static str {
 fn key_switch() -> &'static str {
     // Tab on Mac, Select on Anbernic
     match platform::current() {
-        Platform::Mac => "Tab",
+        Platform::Mac => "Tab Tab", // Show both keys for clarity
         Platform::Anbernic => "Select",
     }
 }

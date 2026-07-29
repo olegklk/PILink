@@ -164,6 +164,15 @@ project_manager.select_project(path)    → ()       // add + set as default
 project_manager.remove_project(path)    → ()
 ```
 
+### ⚠ Смена проекта = переподключение к релею
+
+Релей `pi_relay.py` — **one-connection-per-PI-process**: `accept()` → одно `init` (с `cwd`) → один PI в этом cwd → `scan_and_send_sessions` один раз → relay до закрытия TCP. Поэтому смена проекта **требует обрыва TCP**, иначе релей живёт со старым PI/старым cwd и `init_sessions` для нового проекта не приходит (баг «No Sessions» после переключения, фикс 2026-07-30).
+
+`PiRpcClient::set_project_path(path)` при смене пути обрывает связь:
+`close_session()` + `stream = None` + `state = Disconnected` + `init_sent = false` + `models_handshake_done = false` + `first_poll_at = None` + `history.clear()`. Следующий `poll()` переподключается и шлёт новый `init` → релей форкает новый PI и шлёт свежий `init_sessions`.
+
+Ветка `RpcState::Error` в `poll()` ретраит `try_connect` при `current_session.is_some() || project_path.is_some()` (иначе гонка «релей ещё не вернулся в accept()» → зависание).
+
 ## Порядок экранов при запуске
 
 ```

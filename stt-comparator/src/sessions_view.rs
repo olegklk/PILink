@@ -9,8 +9,6 @@
 
 use eframe::egui;
 use crate::cursor_list::CursorList;
-use crate::hint_bar;
-use crate::hint_bar::HintBar;
 use crate::screen_header::ScreenHeader;
 use crate::session::{PiRpcClient, SessionEntry};
 use crate::theme::*;
@@ -19,32 +17,13 @@ pub struct SessionsView;
 
 impl SessionsView {
     /// Draw the full-screen sessions list.
-    /// Returns the index of the session the user opened (A key), if any.
     pub fn draw(
         list: &mut CursorList,
         ctx: &egui::Context,
         rpc: &PiRpcClient,
-    ) -> Option<usize> {
+    ) -> () {
         let history = rpc.session_history();
         let count = history.len();
-
-        let mut open_idx: Option<usize> = None;
-
-        // Detect A key (Enter/Space)
-        ctx.input(|i| {
-            for ev in i.events.iter() {
-                if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
-                    match key {
-                        egui::Key::Enter | egui::Key::Space => {
-                            if count > 0 {
-                                open_idx = Some(list.cursor());
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        });
 
         egui::CentralPanel::default()
             .frame(
@@ -88,12 +67,7 @@ impl SessionsView {
                         },
                     );
                 }
-
-                ui.add_space(SECTION_SPACING_Y);
-                HintBar::show_from_slice(ui, &hint_bar::hint_sessions());
             });
-
-        open_idx
     }
 }
 

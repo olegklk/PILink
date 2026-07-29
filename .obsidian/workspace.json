@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "wiki/project_selector_ui.md",
+                "file": "wiki/rpc_client_implementation.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "project_selector_ui"
+              "title": "rpc_client_implementation"
             }
           }
         ]
@@ -94,7 +94,7 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "wiki/project_selector_ui.md",
+                "file": "wiki/rpc_client_implementation.md",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -104,7 +104,7 @@
                 "unlinkedCollapsed": true
               },
               "icon": "links-coming-in",
-              "title": "Backlinks for project_selector_ui"
+              "title": "Backlinks for rpc_client_implementation"
             }
           },
           {
@@ -113,12 +113,12 @@
             "state": {
               "type": "outgoing-link",
               "state": {
-                "file": "wiki/project_selector_ui.md",
+                "file": "wiki/rpc_client_implementation.md",
                 "linksCollapsed": false,
                 "unlinkedCollapsed": true
               },
               "icon": "links-going-out",
-              "title": "Outgoing links from project_selector_ui"
+              "title": "Outgoing links from rpc_client_implementation"
             }
           },
           {
@@ -156,13 +156,13 @@
             "state": {
               "type": "outline",
               "state": {
-                "file": "wiki/project_selector_ui.md",
+                "file": "wiki/rpc_client_implementation.md",
                 "followCursor": false,
                 "showSearch": false,
                 "searchQuery": ""
               },
               "icon": "lucide-list",
-              "title": "Outline of project_selector_ui"
+              "title": "Outline of rpc_client_implementation"
             }
           }
         ]
@@ -185,17 +185,18 @@
   },
   "active": "3c49f3be8c0a5794",
   "lastOpenFiles": [
-    "stt-comparator/target/release/deps/pi_link-b84a14ea791b9253.objc2_foundation-4026411981666614.objc2_foundation.3127c072f399a78d-cgu.0.rcgu.o.rcgu.o",
-    "stt-comparator/target/release/deps/pi_link-b84a14ea791b9253.icu_properties-7abd4c6096a18a16.icu_properties.cf58e50e1fc51bb4-cgu.0.rcgu.o.rcgu.o",
-    "stt-comparator/target/release/deps/pi_link-b84a14ea791b9253.objc2_app_kit-9b5b0434dac60da9.objc2_app_kit.23a71c02b0472b20-cgu.0.rcgu.o.rcgu.o",
-    "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hku8apo7p6-0w109nu-eplj5zhci143758ggh21qy3el/work-products.bin",
-    "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hku8apo7p6-0w109nu-eplj5zhci143758ggh21qy3el/query-cache.bin",
-    "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hku8apo7p6-0w109nu-eplj5zhci143758ggh21qy3el/dep-graph.bin",
-    "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hku8apo7p6-0w109nu-eplj5zhci143758ggh21qy3el",
-    "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hku8apo7p6-0w109nu-working/work-products.bin",
-    "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hku8apo7p6-0w109nu-working/query-cache.bin",
-    "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hku8apo7p6-0w109nu-working/dep-graph.part.bin",
-    "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hku8apo7p6-0w109nu-working/dep-graph.bin",
+    "Fonts/ithaca-font",
+    "Fonts/ithaca-font.zip",
+    "Fonts",
+    "untitled folder",
+    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/work-products.bin",
+    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/query-cache.bin",
+    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/f0rb1fvtlrqgtvn2ewthqimpl.o",
+    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/ervonr94qxxm3ujyhncw0vj98.o",
+    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/eq0x4c0ksww3hy19688zo2zgf.o",
+    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/enw76ebky9as4vuczwqzugvo3.o",
+    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/ejs8w2gktpi8st082lqu5an0l.o",
+    "wiki/project_selector_ui.md",
     "stt-comparator/target/doc/static.files/rust-logo-9a9549ea.svg",
     "stt-comparator/target/doc/static.files/favicon-32x32-eab170b8.png",
     "stt-comparator/target/doc/static.files/favicon-044be391.svg",
@@ -203,7 +204,6 @@
     "wiki/2026-01-10-keyboard-layout-fix.md",
     "wiki/model_selector_ui.md",
     "wiki/device_cheatsheet.md",
-    "wiki/project_selector_ui.md",
     "wiki/ui_components.md",
     "TASKS/04-persist-draft.md",
     "TASKS/05-real-rpc-client.md",

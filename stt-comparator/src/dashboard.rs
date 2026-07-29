@@ -140,13 +140,21 @@ impl Dashboard {
                 self.draw_header(ui, rpc, focused);
                 ui.add_space(SECTION_SPACING_Y * 2.0);
 
-                // 2. Sessions section (grows to fill available space)
+                // 2. Sessions section (fixed height)
                 self.draw_sessions_section(ui, rpc, focused);
 
                 // 3. New session button [+]
                 self.draw_new_session_button(ui, focused);
+            });
 
-                // 4. Hint bar at bottom
+        // 4. Hint bar at bottom of screen
+        egui::TopBottomPanel::bottom("dashboard_hintbar")
+            .frame(
+                egui::Frame::default()
+                    .fill(BG)
+                    .inner_margin(egui::Margin::same(4.0)),
+            )
+            .show(ctx, |ui| {
                 HintBar::show_from_slice(ui, &hint_bar::hint_navigate());
             });
     }

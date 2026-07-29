@@ -1309,15 +1309,8 @@ impl eframe::App for App {
                 self.draw_model_selector(ctx);
             }
             Mode::SessionsView => {
-                if let Some(cursor) = SessionsView::draw(&mut self.sessions_list, ctx, &self.rpc) {
-                    // User pressed A — open that session
-                    if let Some(entry) = self.rpc.session_history().get(cursor) {
-                        let file_path = entry.file.clone();
-                        self.rpc.load_session_messages(&file_path);
-                        self.session_scroll = 0;
-                        self.mode = Mode::SessionView;
-                    }
-                }
+                // Render the sessions view
+                SessionsView::draw(&mut self.sessions_list, ctx, &self.rpc);
             }
             Mode::SessionView => {
                 self.draw_session_view(ctx);

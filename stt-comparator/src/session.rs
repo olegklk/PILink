@@ -287,6 +287,13 @@ pub struct PiRpcClient {
     /// Set while history is being loaded after switch_session + get_messages.
     loading_history: bool,
 
+    /// File path of a historical session the user asked to open.  We keep this
+    /// around (in addition to `loading_history`) so the `session_messages`
+    /// request can be resent after a reconnect if the original send was lost
+    /// because the TCP link was down at selection time.  Cleared once the
+    /// `get_messages` response arrives.
+    pending_session_load: Option<String>,
+
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
@@ -317,6 +324,7 @@ impl PiRpcClient {
             init_sent: false,
             history: Vec::new(),
             loading_history: false,
+            pending_session_load: None,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
         }
@@ -363,15 +371,16 @@ impl PiRpcClient {
     pub fn has_history(&self) -> bool { !self.history.is_empty() }
 
     /// Load session messages from file via relay (relay reads .jsonl directly).
+    ///
+    /// The relay answers `session_messages` locally (it never reaches PI), so
+    /// the command can only succeed while the TCP link is up.  If the link is
+    /// currently down (e.g. mid-reconnect after a project switch) `send_raw`
+    /// would silently drop the command and the session would hang on
+    /// "Loading session…".  We therefore stash the file path in
+    /// `pending_session_load` and (re)send the request once `poll()` reports a
+    /// fresh connection.
     pub fn load_session_messages(&mut self, file_path: &str) {
-        let escaped = json_escape(file_path);
-        let cmd = format!(
-            r#"{{"id":"req-{}","type":"session_messages","file":"{}"}}"#,
-            self.next_req_id(), escaped
-        );
-        eprintln!("[pi-rpc @{}ms] Loading session from file: {}", self.elapsed_ms(), file_path);
-        self.send_raw(&cmd);
-        self.loading_history = true;
+        self.pending_session_load = Some(file_path.to_string());
 
         // Placeholder session card while we load
         self.session_counter += 1;
@@ -386,6 +395,26 @@ impl PiRpcClient {
             }],
             scroll_position: 0,
         });
+
+        // If we're connected, fire the request immediately; otherwise poll()
+        // will send it after the next successful reconnect.
+        if self.state == RpcState::Connected && !self.loading_history {
+            self.send_session_messages_request(file_path);
+        }
+    }
+
+    /// Send the `session_messages` command for `file_path` and mark that we're
+    /// awaiting its `get_messages` response.  Called both from
+    /// `load_session_messages` (immediate) and from `poll()` (after reconnect).
+    fn send_session_messages_request(&mut self, file_path: &str) {
+        let escaped = json_escape(file_path);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"session_messages","file":"{}"}}"#,
+            self.next_req_id(), escaped
+        );
+        eprintln!("[pi-rpc @{}ms] Loading session from file: {}", self.elapsed_ms(), file_path);
+        self.send_raw(&cmd);
+        self.loading_history = true;
     }
 
     /// Set model — sends `set_model` command to PI daemon.
@@ -403,6 +432,10 @@ impl PiRpcClient {
 
     /// Start a new session with the given prompt.
     pub fn start_session(&mut self, prompt: &str) {
+        // Starting a live session cancels any pending historical-session load.
+        self.pending_session_load = None;
+        self.loading_history = false;
+
         // Auto-connect if needed
         if self.state != RpcState::Connected {
             self.try_connect();
@@ -512,6 +545,8 @@ impl PiRpcClient {
         self.streaming_text.clear();
         self.streaming_active = false;
         self.assistant_msg_idx = None;
+        self.pending_session_load = None;
+        self.loading_history = false;
     }
 
     /// Handshake status for the UI. Two-phase startup:
@@ -555,30 +590,56 @@ impl PiRpcClient {
                     self.send_init_message();
                     self.init_sent = true;
 
-                    // Notify session that we reconnected
-                    if let Some(ref mut s) = self.current_session {
-                        s.messages.push(Message {
-                            role: MessageRole::System,
-                            content: "✓ Connected to PI daemon".into(),
-                        });
+                    // Notify a *live* session that we reconnected.  Don't pollute
+                    // a historical-session view (pending load) with this banner.
+                    if self.pending_session_load.is_none() {
+                        if let Some(ref mut s) = self.current_session {
+                            s.messages.push(Message {
+                                role: MessageRole::System,
+                                content: "✓ Connected to PI daemon".into(),
+                            });
+                        }
                     }
                     // Request current state and available models from PI
                     eprintln!("[pi-rpc @{}ms] sending handshake: get_available_models + get_state", self.elapsed_ms());
                     self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
                     self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
+
+                    // Resend a pending historical-session load whose original
+                    // request was lost when the previous link dropped.  A fresh
+                    // TCP connection can't have an in-flight response, so resend
+                    // unconditionally (send_session_messages_request resets
+                    // loading_history to true).
+                    if let Some(file) = self.pending_session_load.clone() {
+                        self.send_session_messages_request(&file);
+                    }
                 }
                 return;
             }
             RpcState::Error(_) => {
-                // Retry connection after error (every ~5 seconds, roughly)
-                // Only if we have an active session
-                if self.current_session.is_some() {
+                // Retry connection after error.  We retry not only when a live
+                // session is running but also whenever a project path is set —
+                // e.g. right after switching projects the relay may not have
+                // returned to accept() yet, so the first reconnect can be
+                // refused and we must keep retrying until it comes back.
+                if self.current_session.is_some() || self.project_path.is_some() {
                     self.try_connect();
                     if self.state == RpcState::Connected {
                         self.send_init_message();
                         self.init_sent = true;
+                        if self.pending_session_load.is_none() {
+                            if let Some(ref mut s) = self.current_session {
+                                s.messages.push(Message {
+                                    role: MessageRole::System,
+                                    content: "✓ Connected to PI daemon".into(),
+                                });
+                            }
+                        }
                         self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
                         self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
+                        if let Some(file) = self.pending_session_load.clone() {
+                            self.send_session_messages_request(&file);
+                        }
                     }
                 }
                 return;
@@ -601,6 +662,9 @@ impl PiRpcClient {
                     self.state = RpcState::Disconnected;
                     self.stream = None;
                     self.init_sent = false;
+                    // Any in-flight session_messages request is lost with the
+                    // TCP link — let the reconnect path resend it.
+                    self.loading_history = false;
                     return;
                 }
                 Ok(n) => {
@@ -615,6 +679,7 @@ impl PiRpcClient {
                     eprintln!("[pi-rpc @{}ms] Read error: {}", self.elapsed_ms(), e);
                     self.state = RpcState::Error(format!("Read error: {}", e));
                     self.stream = None;
+                    self.loading_history = false;
                     return;
                 }
             }
@@ -627,16 +692,29 @@ impl PiRpcClient {
     // ── Connection ──
 
     /// Set the working directory for PI — called when a project is selected.
-    /// Takes effect on the next (re)connection.
+    ///
+    /// The relay forks exactly one PI child per TCP connection, using the `cwd`
+    /// from the `init` message, and scans that cwd's sessions once on connect.
+    /// Switching projects therefore requires dropping the current connection so
+    /// the relay kills the old PI, returns to `accept()`, and the next reconnect
+    /// sends a fresh `init` (new cwd) → relay forks a new PI and emits a new
+    /// `init_sessions`.  Without this reconnect the dashboard stays stuck on
+    /// the previous project's (now stale/empty) session list.
     pub fn set_project_path(&mut self, path: Option<String>) {
         if self.project_path != path {
-            // Path changed — close session and reconnect on next poll
-            if self.project_path.is_some() && path.is_some() {
-                self.close_session();
-            }
-            self.project_path = path;
+            // Abort any running session and clear its state.
+            self.close_session();
+            // Drop the TCP stream so the relay recycles (EOF → kill PI → accept).
+            self.stream = None;
+            self.read_buf.clear();
+            self.state = RpcState::Disconnected;
             self.init_sent = false;
-            self.history.clear(); // will be refilled by relay's init_sessions
+            // A brand-new PI process will boot — re-run the model handshake and
+            // restart the connection-timeout window used by `model_availability`.
+            self.models_handshake_done = false;
+            self.first_poll_at = None;
+            self.project_path = path;
+            self.history.clear(); // refilled by the relay's next init_sessions
         }
     }
 
@@ -900,10 +978,13 @@ impl PiRpcClient {
         }
 
         // Handle get_messages response — populate session history
-        // This handles both PI's get_messages and relay's session_messages
+        // This handles both PI's get_messages and relay's session_messages.
+        // Clear the load markers unconditionally (even on malformed responses)
+        // so a bad reply can't trigger endless resends on every reconnect.
         if command.as_deref() == Some("get_messages") && self.loading_history {
             self.handle_get_messages_response(json);
             self.loading_history = false;
+            self.pending_session_load = None;
         }
     }
 
@@ -1113,6 +1194,9 @@ impl PiRpcClient {
             if let Err(e) = stream.write_all(&data) {
                 eprintln!("[pi-rpc @{}ms] Write error: {}", self.elapsed_ms(), e);
                 self.state = RpcState::Error(format!("Write error: {}", e));
+                // The session_messages request we just tried to send is gone;
+                // let the reconnect path resend the pending load.
+                self.loading_history = false;
             }
         }
     }

@@ -12,6 +12,53 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-30] fix | «Loading session…» зависает, если соединение оборвалось после отправки команды
+
+**Симптом (после предыдущего фикса):** иногда сессия открывается и показывает сообщения, иногда — вечное «Loading session…».
+
+**Причина:** предыдущий фикс добавил `pending_session_load` и перепосылку после реконнекта, но перепосылка стояла за гвардом `if !self.loading_history`. Сценарий зависания: 1) выбрали сессию при `Connected` → команда отправлена, `loading_history = true`; 2) TCP-связь упала **до ответа** (relay/PI вышел, read/write error) → `state`/`stream` сброшены, но `loading_history` остался `true`; 3) `poll()` переподключился, но гвард `!loading_history` ложный → перепосылка **пропущена**; 4) `pending_session_load` остаётся, ответ никогда не придёт (новая связь = новый relay/PI без состояния) → вечный плейсхолдер.
+
+**Фикс (`session.rs`):**
+1. На **каждом** обрыве связи (`Ok(0)`, read error, write error) сбрасываем `loading_history = false` — in-flight `session_messages` теряется вместе с TCP-связью, пусть реконнект перепошлёт.
+2. В обеих ветках реконнекта `poll()` перепосылка стала **безусловной** при `pending_session_load.is_some()` (убран гвард `!loading_history`): свежая связь не может иметь in-flight ответ, `send_session_messages_request` сам выставит `loading_history = true`.
+
+**Тесты:** 35 passed ✅
+
+---
+
+## [2026-07-30] fix | Сессия из списка открывается, но сообщения не грузятся («Loading session…» + «✓ Connected to PI daemon»)
+
+**Симптом:** Выбор сессии в SessionsView → SessionView показывает «Loading session…», затем ниже «✓ Connected to PI daemon» и больше ничего. Сообщения не появляются. Бывает не всегда («иногда»).
+
+**Причина:** `load_session_messages` шлёт команду `session_messages` через `send_raw`, а `send_raw` **молча дропает команду, если `self.stream == None`** (соединение разорвано). `loading_history = true` всё равно ставится, ответ никогда не приходит. Затем `poll()` переподключается (Disconnected→Connected) и пушит баннер «✓ Connected to PI daemon» в список сообщений исторической сессии — мусор для просмотра истории, а реальные сообщения не грузятся, т.к. команда потеряна. «Иногда» — потому что состояние соединения в момент выбора плавает (релей ещё не вернулся в `accept()` после смены проекта, или transient read/write error разорвал связь).
+
+**Фикс (`session.rs`):**
+1. Новое поле `pending_session_load: Option<String>`.
+2. `load_session_messages` всегда сохраняет путь в `pending_session_load` и создаёт плейсхолдер; если уже `Connected && !loading_history` — шлёт команду сразу (`send_session_messages_request`), иначе `poll()` дошлёт после реконнекта.
+3. В обеих ветках реконнекта `poll()` (Disconnected и Error): после handshake, если `pending_session_load` есть и `!loading_history` — повторная отправка `session_messages`. Баннер «✓ Connected to PI daemon» пушится только при `pending_session_load.is_none()` (живая сессия, не историческая загрузка).
+4. `handle_get_messages_response`: `loading_history` и `pending_session_load` чистятся безусловно (даже при малформированном ответе — иначе бесконечный ретрай на каждом реконнекте).
+5. `close_session`, `start_session` сбрасывают `pending_session_load`/`loading_history`.
+
+**Тесты:** 35 passed ✅
+
+---
+
+## [2026-07-30] fix | Пустой список сессий («No Sessions») после переключения проекта
+
+**Симптом:** Выход из Dashboard → ProjectSelector → выбор *другого* проекта открывает Dashboard, где список сессий всегда пустой (No Sessions) и больше не заполняется.
+
+**Причина:** Релей `pi_relay.py` — **one-connection-per-PI-process**: `accept()` → читает ОДНО `init` (с `cwd`) → форкает ОДИН PI в этом cwd → `scan_and_send_sessions` (один раз) → relay до закрытия TCP. Смена проекта = нужна новая TCP-связь, чтобы релей убил старый PI, вернулся в `accept()`, а новый `init` (новый cwd) → новый PI + новый `init_sessions`.
+
+Но `PiRpcClient::set_project_path()` лишь ставил `init_sent = false` и звал `history.clear()`, **оставляя `state == Connected` и stream открытым**. В `poll()` ветки `Disconnected`/`Error` (единственные, где зовётся `send_init_message()` + handshake) не срабатывали → релей жил со старым PI/старым cwd, новый `init_sessions` не приходил → `history` пуст.
+
+**Фикс (`session.rs`):**
+1. `set_project_path` при смене пути: `close_session()` + `stream = None` + `state = Disconnected` + `init_sent = false` + `models_handshake_done = false` + `first_poll_at = None` + `history.clear()`. Следующий `poll()` переподключается → новый `init` → релей форкает новый PI и шлёт `init_sessions`.
+2. Ветка `RpcState::Error` в `poll()` теперь ретраит `try_connect` не только при живой сессии, но и при `project_path.is_some()` — иначе гонка (релей ещё не вернулся в `accept()`) → connect refused → `Error` → зависание (т.к. `current_session = None`).
+
+**Тесты:** 35 passed ✅
+
+---
+
 ## [2026-07-29] fix | Dashboard: spacing между блоками + информативные превью сессий
 
 **Что исправлено:**
