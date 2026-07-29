@@ -551,3 +551,17 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 **Файлы:** `src/dashboard.rs` (полная перезапись), `src/app.rs` (убрать `session_scroll`)
 
 **Тесты:** cargo build --release ✅
+
+## [2026-07-29] refactor | Dashboard: идиоматичный egui::Frame для списка сессий
+
+**Проблема:** Рамки сессий перекрывались из-за ручного `allocate_exact_size` + рисование painter поверх.
+
+**Решение:** Переписано с использованием встроенного `egui::Frame`, который автоматически учитывает stroke в своих размерах.
+
+**Ключевые изменения:**
+- Убраны `allocate_exact_size` + `painter().rect()`
+- Используется `Frame.show()` который сам выделяет место с учётом stroke, rounding, margins
+- Простой вертикальный layout с `ui.add_space()` между сессиями
+- Авто-скролл к курсору через `ui.scroll_to_rect()`
+
+**Файлы:** `src/dashboard.rs`
