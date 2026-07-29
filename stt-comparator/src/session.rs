@@ -9,6 +9,7 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::process::Command;
 use std::time::Duration;
 
 // ── Models ──────────────────────────────────────────────────────────────
@@ -297,6 +298,10 @@ pub struct PiRpcClient {
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
+    /// Project cwds whose persistent relay+harness THIS client spawned. Used by
+    /// the app's stop-on-exit lifecycle to kill only the harnesses it owns.
+    spawned_harnesses: Vec<String>,
+
     /// Instant of client creation (for elapsed time logging).
     created_at: std::time::Instant,
 }
@@ -327,6 +332,7 @@ impl PiRpcClient {
             pending_session_load: None,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
+            spawned_harnesses: Vec::new(),
         }
     }
 
@@ -716,6 +722,153 @@ impl PiRpcClient {
             self.project_path = path;
             self.history.clear(); // refilled by the relay's next init_sessions
         }
+    }
+
+    // ── Multi-harness (persistent relay per project) ─────────────────────
+    //
+    //  `connect_by_cwd(cwd)` is the project-switch entry point. It reattaches
+    //  to a warm harness for `cwd` if one is already running (instant, no PI
+    //  restart), or spawns a new `pi_relay.py --persistent --cwd <cwd>` on a
+    //  free port and connects to it. The relay keeps PI warm across our
+    //  disconnects (verified: `get_state.sessionFile` is stable across reconnect).
+    //
+    //  `stop_harness(cwd)` terminates the relay this app spawned for `cwd`
+    //  and drops its registry entry. `spawned_harnesses()` exposes the cwds
+    //  this client owns so the app can clean them up on exit.
+
+    /// Resolve the relay script path: env override `PI_RELAY_PATH`, else the
+    /// default `_stage/relay/pi_relay.py` relative to the project root.
+    fn relay_script_path() -> String {
+        std::env::var("PI_RELAY_PATH")
+            .unwrap_or_else(|_| "_stage/relay/pi_relay.py".to_string())
+    }
+
+    /// Connect to the harness for `cwd`, spawning a persistent relay first if
+    /// none is running. Sets `project_path` and triggers the normal handshake so
+    /// the dashboard receives `init_sessions` + model list for this project.
+    pub fn connect_by_cwd(&mut self, cwd: &str) {
+        let cwd = Self::expand_tilde(cwd);
+
+        // If a warm harness exists, reattach to its port directly.
+        let port = if crate::harness_registry::is_harness_running(&cwd) {
+            crate::harness_registry::read_harness(&cwd)
+                .map(|h| h.port)
+                .unwrap_or_else(|| self.config.port)
+        } else {
+            // Spawn a fresh persistent relay for this cwd on a free port.
+            let Some(port) = crate::harness_registry::free_port() else {
+                eprintln!("[harness] no free port available for {}", cwd);
+                self.state = RpcState::Error("no free TCP port".to_string());
+                return;
+            };
+            let script = Self::relay_script_path();
+            eprintln!(
+                "[harness] spawning persistent relay for {} on port {} ({})",
+                cwd, port, script
+            );
+            let mut cmd = Command::new("python3");
+            cmd.arg(&script)
+                .arg("--persistent")
+                .arg("--port").arg(port.to_string())
+                .arg("--cwd").arg(&cwd);
+            // Detach: no shared stdin/stdout/stderr (the relay manages its own
+            // PTY + TCP). Keeping our handles would let the child inherit TTY
+            // quirks; piped/null is safer for a background daemon.
+            cmd.stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            match cmd.spawn() {
+                Ok(child) => {
+                    let pid = child.id() as i32;
+                    // The spawn returns a Child; we must NOT wait on it. Dropping
+                    // the handle does not kill the process on Unix.
+                    let now = crate::harness_registry::now_secs();
+                    let info = crate::harness_registry::HarnessInfo {
+                        cwd: cwd.clone(),
+                        port,
+                        pid,
+                        pi_pid: 0,
+                        started_at: now,
+                        last_ping: now,
+                    };
+                    crate::harness_registry::write_harness(&info);
+                    self.spawned_harnesses.push(cwd.clone());
+                    std::mem::forget(child);
+                }
+                Err(e) => {
+                    eprintln!("[harness] failed to spawn relay for {}: {}", cwd, e);
+                    self.state = RpcState::Error(format!("spawn relay: {}", e));
+                    return;
+                }
+            }
+            // Wait for the relay to start accepting connections (up to ~10s).
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                if crate::harness_registry::port_listening(port) {
+                    break;
+                }
+                if std::time::Instant::now() > deadline {
+                    eprintln!("[harness] relay for {} did not come up on port {}", cwd, port);
+                    self.state = RpcState::Error("relay did not start".to_string());
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            port
+        };
+
+        // Abort any in-flight session and point the client at the harness port.
+        self.close_session();
+        self.stream = None;
+        self.read_buf.clear();
+        self.init_sent = false;
+        self.models_handshake_done = false;
+        self.first_poll_at = None;
+        self.history.clear();
+        self.project_path = Some(cwd.clone());
+
+        // Connect to the (now running) relay port directly.
+        let addr = format!("127.0.0.1:{}", port);
+        match TcpStream::connect_timeout(
+            &addr.parse().unwrap_or_else(|_| format!("127.0.0.1:{}", port).parse().unwrap()),
+            Duration::from_secs(5),
+        ) {
+            Ok(stream) => {
+                stream.set_nonblocking(true).ok();
+                stream.set_read_timeout(Some(Duration::from_millis(10))).ok();
+                stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
+                self.stream = Some(stream);
+                self.state = RpcState::Connected;
+                eprintln!("[harness] connected to harness for {} on port {}", cwd, port);
+                // Trigger the normal connect-time handshake (init + models + state).
+                self.send_init_message();
+                self.init_sent = true;
+                self.send_raw(r#"{"id":"init-models","type":"get_available_models"}"#);
+                self.send_raw(r#"{"id":"init-state","type":"get_state"}"#);
+            }
+            Err(e) => {
+                eprintln!("[harness] connect to {} failed: {}", addr, e);
+                self.state = RpcState::Error(format!("connect harness: {}", e));
+            }
+        }
+    }
+
+    /// Stop a harness this app spawned: SIGTERM its relay (which reaps PI) and
+    /// drop the registry entry. Safe to call for a cwd we didn't spawn — it
+    /// still cleans the registry if a stale entry lingers.
+    pub fn stop_harness(cwd: &str) {
+        if let Some(info) = crate::harness_registry::read_harness(cwd) {
+            if crate::harness_registry::pid_alive(info.pid) {
+                eprintln!("[harness] stopping harness for {} (relay pid {})", cwd, info.pid);
+                let _ = Command::new("kill").arg("-TERM").arg(info.pid.to_string()).status();
+            }
+        }
+        crate::harness_registry::remove_harness(cwd);
+    }
+
+    /// Project cwds whose harness this client spawned (for stop-on-exit cleanup).
+    pub fn spawned_harnesses(&self) -> &[String] {
+        &self.spawned_harnesses
     }
 
     /// Send an init JSON message to the relay with the project cwd.
