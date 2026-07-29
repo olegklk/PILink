@@ -587,9 +587,13 @@ impl PiRpcClient {
             self.first_poll_at = Some(std::time::Instant::now());
         }
 
-        // Auto-connect on first poll or auto-reconnect if dropped
+        // Auto-connect on first poll or auto-reconnect if dropped. In
+        // multi-harness mode we only auto-connect once a project path is set
+        // (connect_by_cwd sets it + points config at the harness port); on a
+        // fresh startup with no project selected we stay idle so we don't
+        // hammer the legacy default relay.
         match self.state {
-            RpcState::Disconnected => {
+            RpcState::Disconnected if self.project_path.is_some() => {
                 self.try_connect();
                 if self.state == RpcState::Connected {
                     // Send init message to relay with the project path (cwd)
@@ -826,6 +830,9 @@ impl PiRpcClient {
         self.first_poll_at = None;
         self.history.clear();
         self.project_path = Some(cwd.clone());
+        // Route poll()'s auto-reconnect at this harness (not the default 9900).
+        self.config.host = "127.0.0.1".to_string();
+        self.config.port = port;
 
         // Connect to the (now running) relay port directly.
         let addr = format!("127.0.0.1:{}", port);
@@ -1864,4 +1871,64 @@ mod tests {
         }
         assert_eq!(total, msgs.len());
         assert!(msgs.len() > 1000, "expected 1138 messages, got {}", msgs.len());
+    }
+
+    /// Integration test: connect_by_cwd spawns a stub relay, registers it,
+    /// reattaches on a second call (no new spawn), and stop_harness cleans up.
+    /// Ignored by default (spawns a real python process + binds a port).
+    #[test]
+    #[ignore]
+    fn connect_by_cwd_spawns_reattaches_and_stops() {
+        // Stub "relay": bind the given port, accept one connection, hold it.
+        let stub = std::env::temp_dir().join("pi_link_stub_relay.py");
+        std::fs::write(
+            &stub,
+            r#"import socket, sys, time
+port = None
+for i, a in enumerate(sys.argv):
+    if a == '--port' and i + 1 < len(sys.argv):
+        port = int(sys.argv[i + 1])
+log = open('/tmp/pi_link_stub.log', 'a')
+try:
+    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(('127.0.0.1', port)); s.listen(8); s.settimeout(0.5)
+    log.write('bound ' + str(port) + '\n'); log.flush()
+    end = time.time() + 15
+    while time.time() < end:
+        try:
+            c, _ = s.accept(); c.close()
+        except socket.timeout:
+            pass
+except Exception as e:
+    log.write('ERR ' + repr(e) + '\n'); log.flush()
+"#,
+        ).unwrap();
+        std::env::set_var("PI_RELAY_PATH", stub.to_str().unwrap());
+
+        let cwd = "/tmp/pi-link-test-harness-project";
+        // clean slate
+        crate::harness_registry::remove_harness(cwd);
+
+        let mut rpc = PiRpcClient::new();
+        rpc.connect_by_cwd(cwd);
+        assert!(
+            crate::harness_registry::is_harness_running(cwd),
+            "harness should be running after connect_by_cwd"
+        );
+        let port1 = crate::harness_registry::read_harness(cwd).unwrap().port;
+
+        // Second call must REATTACH (same port), not spawn a new relay.
+        let mut rpc2 = PiRpcClient::new();
+        rpc2.connect_by_cwd(cwd);
+        let port2 = crate::harness_registry::read_harness(cwd).unwrap().port;
+        assert_eq!(port1, port2, "reattach should reuse the same harness port");
+
+        // Stop and verify cleanup.
+        PiRpcClient::stop_harness(cwd);
+        assert!(
+            !crate::harness_registry::is_harness_running(cwd),
+            "harness should be gone after stop_harness"
+        );
+        let _ = std::fs::remove_file(&stub);
+        std::env::remove_var("PI_RELAY_PATH");
     }
