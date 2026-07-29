@@ -196,6 +196,20 @@ impl App {
                 // PageUp/PageDown move between sections too.
                 if page_up { self.dashboard.focus_up(has_history); }
                 if page_down { self.dashboard.focus_down(has_history); }
+                
+                // Tab switches between ModelName and SessionList focus
+                if tab {
+                    match self.dashboard.focused_section(has_history) {
+                        DashboardSection::ModelName => {
+                            self.dashboard.focus_down(has_history); // Move to SessionList
+                        }
+                        DashboardSection::SessionList => {
+                            self.dashboard.focus_up(has_history); // Move back to ModelName
+                        }
+                        _ => {}
+                    }
+                }
+                
                 if toggle {
                     let section = self.dashboard.focused_section(has_history);
                     match section {

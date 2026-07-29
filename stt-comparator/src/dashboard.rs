@@ -123,16 +123,11 @@ impl Dashboard {
 
                 // 2. Session list (ScrollArea with pure vertical layout)
                 self.draw_session_list(ui, rpc, focused, ctx);
-                ui.add_space(SECTION_SPACING_Y);
 
-                // 3. New session button
+                // 3. New session button (right after the list, no extra spacing)
                 self.draw_new_session_button(ui, focused);
 
-                // 4. Hint bar at bottom
-                let remaining = ui.available_height() - HINT_BAR_RESERVED;
-                if remaining > 0.0 {
-                    ui.add_space(remaining);
-                }
+                // 4. Hint bar at bottom (no extra space - fills remaining height)
                 HintBar::show_from_slice(ui, &hint_bar::hint_navigate());
             });
     }
@@ -193,11 +188,8 @@ impl Dashboard {
 
         let list_focused = focused == DashboardSection::SessionList;
 
-        // Reserve space for the list (max SESSION_LIST_MAX_H)
-        let available_h = ui.available_height();
-        let list_h = available_h
-            .min(SESSION_LIST_MAX_H)
-            .max(SESSION_ROW_HEIGHT + SESSION_ROW_SPACING);
+        // Use all available space for the list (minus space for + button and HintBar at bottom)
+        let list_h = ui.available_height() - NEW_SESSION_BTN_SIZE - HINT_BAR_RESERVED - SECTION_SPACING_Y;
 
         // ScrollArea with egui::Frame — frames auto-calculate height
         egui::ScrollArea::vertical()
@@ -350,30 +342,65 @@ impl Dashboard {
     fn draw_new_session_button(&self, ui: &mut egui::Ui, focused: DashboardSection) {
         let new_session_focused = focused == DashboardSection::NewSession;
 
-        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-            let ns_frame = egui::Frame::default()
-                .fill(egui::Color32::BLACK)
-                .stroke(egui::Stroke::new(
-                    if new_session_focused { SESSION_CARD_BORDER_W_FOCUS } else { 1.5 },
-                    if new_session_focused { ACCENT_YELLOW } else { STATUS_WORKING },
-                ))
-                .rounding(egui::Rounding::same(NEW_SESSION_BTN_ROUNDING))
-                .inner_margin(egui::Margin::same(0.0));
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), NEW_SESSION_BTN_SIZE),
+            egui::Sense::hover(),
+        );
 
-            ns_frame.show(ui, |ui| {
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(NEW_SESSION_BTN_SIZE, NEW_SESSION_BTN_SIZE),
-                    egui::Sense::hover(),
-                );
-                ui.painter().text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "+",
-                    egui::FontId::proportional(FONT_HUGE),
-                    WHITE,
-                );
-            });
-        });
+        let painter = ui.painter();
+        
+        // Bracket color depends on focus
+        let bracket_color = if new_session_focused { ACCENT_YELLOW } else { DIM };
+        let bracket_stroke = egui::Stroke::new(NEW_SESSION_BTN_BORDER_W, bracket_color);
+        
+        let bracket_h = NEW_SESSION_BTN_SIZE * 0.6; // brackets height
+        let bracket_w = 3.0; // bracket thickness
+        let bracket_indent = NEW_SESSION_BTN_SIZE * 0.15; // horizontal indent
+        
+        // Left bracket [ position
+        let left_x = rect.min.x + bracket_indent;
+        let left_top = rect.center().y - bracket_h / 2.0;
+        let left_bottom = rect.center().y + bracket_h / 2.0;
+        
+        // Draw left bracket [
+        painter.line_segment([
+            egui::pos2(left_x, left_top),
+            egui::pos2(left_x, left_bottom),
+        ], bracket_stroke);
+        painter.line_segment([
+            egui::pos2(left_x, left_top),
+            egui::pos2(left_x + bracket_w, left_top),
+        ], bracket_stroke);
+        painter.line_segment([
+            egui::pos2(left_x, left_bottom),
+            egui::pos2(left_x + bracket_w, left_bottom),
+        ], bracket_stroke);
+        
+        // Right bracket ] position
+        let right_x = rect.max.x - bracket_indent;
+        
+        // Draw right bracket ]
+        painter.line_segment([
+            egui::pos2(right_x, left_top),
+            egui::pos2(right_x, left_bottom),
+        ], bracket_stroke);
+        painter.line_segment([
+            egui::pos2(right_x, left_top),
+            egui::pos2(right_x - bracket_w, left_top),
+        ], bracket_stroke);
+        painter.line_segment([
+            egui::pos2(right_x, left_bottom),
+            egui::pos2(right_x - bracket_w, left_bottom),
+        ], bracket_stroke);
+        
+        // + symbol in center (smaller, not bold)
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "+",
+            egui::FontId::proportional(NEW_SESSION_BTN_PLUS_SIZE),
+            WHITE,
+        );
     }
 }
 

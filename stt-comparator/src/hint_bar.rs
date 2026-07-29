@@ -196,6 +196,7 @@ impl HintBar {
 pub fn hint_navigate() -> Vec<HintButton> {
     vec![
         HintButton::new(key_navigate(), "Scroll"),
+        HintButton::new(key_edit(), "Switch"),
         HintButton::new(key_select(), "Select"),
         HintButton::new(key_back(), "Exit")
     ]

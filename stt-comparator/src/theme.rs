@@ -136,10 +136,12 @@ pub const SESSION_ROW_FONT_SIZE: f32 = 11.0;
 
 // ── Dashboard: new-session [+] button ───────────────────────────────────
 
-/// Side length of the square [+] new-session button.
-pub const NEW_SESSION_BTN_SIZE: f32 = 48.0;
-/// Corner rounding of the [+] button frame.
-pub const NEW_SESSION_BTN_ROUNDING: f32 = 6.0;
+/// Height of the [+] new-session button area.
+pub const NEW_SESSION_BTN_SIZE: f32 = 40.0;
+/// Size of the + symbol (smaller than before).
+pub const NEW_SESSION_BTN_PLUS_SIZE: f32 = 16.0;
+/// Width of the [ ] brackets border.
+pub const NEW_SESSION_BTN_BORDER_W: f32 = 2.0;
 
 // ── Dashboard: session card frame ───────────────────────────────────────
 

@@ -1,6 +1,9 @@
 # Rust build output
 stt-comparator/target/
 
+# Compiled binary
+stt-comparator/pi-link
+
 # Staging dir for PortMaster packaging
 stt-comparator/_stage/
 
@@ -14,3 +17,9 @@ stt-comparator/_stage/
 
 # Node (if any)
 node_modules/
+
+# IDE/Editor
+.obsidian/
+
+# Python cache
+__pycache__/
