@@ -193,20 +193,17 @@ impl Dashboard {
 
         let list_focused = focused == DashboardSection::SessionList;
 
-        // Reserve a fixed-height region for the list (max SESSION_LIST_MAX_H)
+        // Reserve space for the list (max SESSION_LIST_MAX_H)
         let available_h = ui.available_height();
         let list_h = available_h
             .min(SESSION_LIST_MAX_H)
             .max(SESSION_ROW_HEIGHT + SESSION_ROW_SPACING);
 
-        // ScrollArea ensures cursor stays visible via show_row()
+        // ScrollArea with egui::Frame — frames auto-calculate height
         egui::ScrollArea::vertical()
             .max_height(list_h)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Per-row spacing
-                ui.spacing_mut().item_spacing.y = SESSION_ROW_SPACING;
-
                 let cursor = self.session_cursor;
 
                 for (idx, entry) in history.iter().enumerate() {
@@ -215,74 +212,84 @@ impl Dashboard {
                         .map(|s| s.id.starts_with(&entry.id))
                         .unwrap_or(false);
 
-                    // Reserve the exact row rect
-                    let (row_rect, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), SESSION_ROW_HEIGHT),
-                        egui::Sense::hover(),
-                    );
-
-                    // Draw border (dashed unfocused / solid yellow focused)
-                    if is_cursor {
-                        ui.painter().rect(
-                            row_rect,
-                            egui::Rounding::same(SESSION_ROW_ROUNDING),
-                            egui::Color32::BLACK,
-                            egui::Stroke::new(SESSION_ROW_BORDER_FOCUS_W, ACCENT_YELLOW),
-                        );
-                        // Auto-scroll to keep cursor visible
-                        ui.scroll_to_rect(row_rect, None);
-                    } else {
-                        draw_dashed_rect(
-                            ui.painter(),
-                            row_rect,
-                            egui::Color32::BLACK,
-                            egui::Color32::from_rgba_unmultiplied(WHITE.r(), WHITE.g(), WHITE.b(), 100),
-                            SESSION_ROW_BORDER_DASH,
-                            SESSION_ROW_BORDER_DASH_GAP,
-                            SESSION_ROW_BORDER_W_NORMAL,
-                            SESSION_ROW_ROUNDING,
-                        );
-                    }
-
-                    // Content inside row
-                    let text_rect = row_rect.shrink(SESSION_ROW_PADDING);
-                    let text_color = if is_cursor { ACCENT } else { WHITE };
+                    // Text colors based on focus
+                    let name_color = if is_cursor { ACCENT } else { WHITE };
                     let date_color = if is_cursor { ACCENT } else { DIM };
 
-                    ui.allocate_new_ui(
-                        egui::UiBuilder::new().max_rect(text_rect),
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                let name = truncate_str(entry.display_name(), 40);
-                                ui.label(
-                                    egui::RichText::new(&name)
-                                        .color(text_color)
-                                        .size(SESSION_ROW_FONT_SIZE)
-                                        .strong(),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if is_active {
-                                        let t = ctx.input(|i| i.time);
-                                        let pulse = ((t * STATUS_PULSE_FREQ).sin() * 0.5 + 0.5) as f32;
-                                        let pulse_col = egui::Color32::from_rgba_unmultiplied(
-                                            STATUS_WORKING.r(), STATUS_WORKING.g(), STATUS_WORKING.b(),
-                                            (pulse * STATUS_PULSE_ALPHA_MAX) as u8,
-                                        );
-                                        let (dot_rect, _) = ui.allocate_exact_size(
-                                            egui::vec2(STATUS_DOT_DIAMETER, STATUS_DOT_DIAMETER),
-                                            egui::Sense::hover(),
-                                        );
-                                        ui.painter().circle_filled(dot_rect.center(), STATUS_DOT_RADIUS, pulse_col);
-                                    }
-                                    ui.label(
-                                        egui::RichText::new(entry.short_date())
-                                            .color(date_color)
-                                            .size(FONT_MICRO),
+                    // egui::Frame — idiomatic bordered element
+                    // Frame automatically accounts for stroke in allocation
+                    let mut frame = egui::Frame::default()
+                        .fill(egui::Color32::BLACK)
+                        .rounding(egui::Rounding::same(SESSION_ROW_ROUNDING))
+                        .inner_margin(egui::Margin::symmetric(
+                            SESSION_ROW_PADDING,
+                            SESSION_ROW_PADDING / 2.0,
+                        ));
+
+                    // Stroke depends on focus
+                    if is_cursor {
+                        frame = frame.stroke(egui::Stroke::new(
+                            SESSION_ROW_BORDER_FOCUS_W,
+                            ACCENT_YELLOW,
+                        ));
+                    } else {
+                        frame = frame.stroke(egui::Stroke::new(
+                            SESSION_ROW_BORDER_W_NORMAL,
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 100),
+                        ));
+                    }
+
+                    // Show frame — Frame allocates space including stroke
+                    let response = frame.show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+
+                        ui.horizontal(|ui| {
+                            let name = truncate_str(entry.display_name(), 40);
+                            ui.label(
+                                egui::RichText::new(&name)
+                                    .color(name_color)
+                                    .size(SESSION_ROW_FONT_SIZE)
+                                    .strong(),
+                            );
+
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if is_active {
+                                    let t = ctx.input(|i| i.time);
+                                    let pulse = ((t * STATUS_PULSE_FREQ).sin() * 0.5 + 0.5) as f32;
+                                    let pulse_col = egui::Color32::from_rgba_unmultiplied(
+                                        STATUS_WORKING.r(),
+                                        STATUS_WORKING.g(),
+                                        STATUS_WORKING.b(),
+                                        (pulse * STATUS_PULSE_ALPHA_MAX) as u8,
                                     );
-                                });
+                                    let (dot_rect, _) = ui.allocate_exact_size(
+                                        egui::vec2(STATUS_DOT_DIAMETER, STATUS_DOT_DIAMETER),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().circle_filled(
+                                        dot_rect.center(),
+                                        STATUS_DOT_RADIUS,
+                                        pulse_col,
+                                    );
+                                }
+                                ui.label(
+                                    egui::RichText::new(entry.short_date())
+                                        .color(date_color)
+                                        .size(FONT_MICRO),
+                                );
                             });
-                        },
-                    );
+                        });
+                    });
+
+                    // Auto-scroll to keep cursor visible
+                    if is_cursor {
+                        ui.scroll_to_rect(response.response.rect, None);
+                    }
+
+                    // Add spacing between rows (not after the last one)
+                    if idx < count - 1 {
+                        ui.add_space(SESSION_ROW_SPACING);
+                    }
                 }
             });
     }
