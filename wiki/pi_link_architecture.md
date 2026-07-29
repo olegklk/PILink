@@ -105,6 +105,21 @@ Relay разбит на примитивы `_spawn_pi` / `_flush_leftover_and_sc
 
 Экспериментальные файлы: `_stage/relay/pi_relay_persistent.py` (отдельный persistent-relay для теста), `_stage/relay/reconnect_probe.py` (probe: get_state до/после дисконнекта).
 
+### Multi-harness (app-сторона)
+
+Один тёплый harness = один persistent relay + PI на проект. Переключение проекта = reattach к запущенному harness (мгновенно) или spawn нового.
+
+- **`harness_registry.rs`** — discovery-слой. Registry: `~/.pi/agent/harnesses/<sanitized-cwd>.json` (`{cwd, port, pid, pi_pid, started_at, last_ping}`). `is_harness_running(cwd)` жив, только если pid жив **И** порт слушает (защита от pid-reuse и stale-записей → stale-запись удаляется). `free_port()`, `pid_alive` (через `kill -0`), `port_listening`. Hand-rolled JSON (без serde). Тесты: sanitize_cwd, JSON roundtrip, corrupt-file safe.
+- **`PiRpcClient` (session.rs)**:
+  - `connect_by_cwd(cwd)` — точка входа переключения проекта. Если `is_harness_running(cwd)` → reattach к его порту; иначе `free_port()` + spawn `python3 _stage/relay/pi_relay.py --persistent --port P --cwd C` (detached, `Stdio::null`), `write_harness`, ждать `port_listening` до ~10с, connect + handshake. Ставит `config.host/port` на порт harness → `poll()` авто-реконнектит к harness, не к 9900.
+  - `stop_harness(cwd)` — SIGTERM relay (он reap-ит PI) + `remove_harness`.
+  - `spawned_harnesses()` — cwds, которые этот клиент заспавнил (для stop-on-exit).
+  - `poll()` авто-коннект **гейтится** `project_path.is_some()` — на старте без выбранного проекта app не лезет к дефолтному relay.
+- **UI (app.rs)**: project selector показывает ● (зелёный, harness работает) / ○ (серый) перед каждой строкой. Выбор проекта → `connect_by_cwd` (вместо `set_project_path`). Хидер показывает `exit:stop`/`exit:keep`.
+- **Lifecycle**: `stop_harness_on_exit: bool` (default true) в `ProjectConfig` (`~/.pi-link/config.json`). Tab в project selector = toggle. B/Esc (выход) → если toggle on, `stop_harness` для каждого spawned. Y в project selector = `stop_harness` для проекта под курсором.
+- **Hint bar** (`hint_project()`): Navigate / Select / Stop(Y) / ExitTgl(Tab) / Back.
+- **Интеграционный тест** (`connect_by_cwd_spawns_reattaches_and_stops`, `#[ignore]`): spawn stub-relay → registry → reattach (тот же порт) → stop → cleanup.
+
 ### git
 
 - Ветка: `develop`

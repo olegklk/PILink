@@ -670,3 +670,17 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 **Файлы:** `_stage/relay/pi_relay.py` (рефактор + `--persistent`), `_stage/relay/pi_relay_persistent.py`, `_stage/relay/reconnect_probe.py`, `wiki/pi_link_architecture.md` (раздел «Режимы relay»).
 
 **Дальше:** app-сторона — connect-by-cwd + registry harness-ов + UI индикаторы running/stopped.
+
+## 2026-07-29 — Multi-harness app-side (registry + connect_by_cwd + UI + lifecycle)
+
+**Контекст:** Workflow `multi_harness_app_side` упал по токен-бюджету без коммитов (агенты только читали контекст). Реализовано напрямую (token-efficient, т.к. кодбейз уже в контексте) в порядке зависимостей.
+
+**Шаг 1 — `harness_registry.rs`:** модуль discovery. Registry `~/.pi/agent/harnesses/<sanitized-cwd>.json`. `is_harness_running` = pid жив И порт слушает (защита от pid-reuse; stale удаляются). `free_port`, `pid_alive` (`kill -0`), `port_listening`. Hand-rolled JSON. 6 тестов.
+
+**Шаг 2 — `PiRpcClient::connect_by_cwd` (session.rs):** reattach к запущенному harness или spawn `pi_relay.py --persistent` на free-port + ждать + handshake. `config.host/port` → порт harness (poll авто-реконнектит к harness). `stop_harness`, `spawned_harnesses()`. `poll()` авто-коннект гейтится `project_path`.
+
+**Шаг 3 — UI + lifecycle (app.rs/project_manager.rs/hint_bar.rs):** project selector ●/○ индикатор running, выбор → `connect_by_cwd`, `stop_harness_on_exit` toggle (Tab) + cleanup on exit (B), Y=stop harness. Hint bar обновлён.
+
+**Проверка:** cargo build + 49 тестов (+1 ignored integration: stub-relay spawn→reattach→stop). App больше не авто-коннектится к 9900 на старте — ждёт выбора проекта.
+
+**Коммиты:** feat(harness) registry / feat(rpc) connect_by_cwd / feat(ui) indicators+lifecycle / feat(rpc) gate auto-connect + integration test.
