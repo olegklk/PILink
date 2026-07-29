@@ -612,3 +612,61 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 - Авто-скролл к курсору через `ui.scroll_to_rect()`
 
 **Файлы:** `src/dashboard.rs`
+
+## 2026-07-29 — Ithaca font as primary
+
+**Событие:** Добавлен шрифт Ithaca (`Fonts/ithaca-font/Ithaca-LVB75.ttf`) как основной шрифт темы; Press Start 2P остался fallback.
+
+**Изменения:**
+- `stt-comparator/assets/fonts/Ithaca-LVB75.ttf` — скопирован из `Fonts/ithaca-font/`
+- `stt-comparator/src/main.rs` — регистрация обоих шрифтов, Ithaca первым в Proportional/Monospace
+- `wiki/ui_dashboard_layout.md` — обновлён раздел "Шрифт"
+
+## 2026-07-29 — Per-font base size dictionary (font scaling)
+
+**Событие:** В `theme.rs` добавлен словарь базовых размеров шрифта (по имени шрифта); все `FONT_*` константы масштабируются относительно базового размера активного шрифта. Ithaca базовый размер=16, Press Start 2P=12.
+
+**Изменения:**
+- `stt-comparator/src/theme.rs` — `ActiveFont` enum, `ACTIVE_FONT` const, `font_base_size()`, `font_base_size_by_name()`, `FONT_BASE`, `SCALE`, `scaled()` const fn; `FONT_*` стали `scaled(...)`. Тесты добавлены.
+- `stt-comparator/src/main.rs` — primary font name берётся из `theme::ACTIVE_FONT.name()` (синхронизация регистрации шрифта и базового размера).
+- `wiki/ui_dashboard_layout.md` — раздел «Шрифт» расширен блоком «Базовый размер шрифта (font scaling)».
+
+## 2026-07-29 — Glyph scaling (half-growth for utility symbols)
+
+**Событие:** Служебные глифы (стрелки ↑↓←→, указатели ❯/⎾/★/▶) теперь масштабируются с половиной коэффициента роста (`GLYPH_SCALE`), чтобы не доминировать над текстом при смене шрифта.
+
+**Изменения:**
+- `stt-comparator/src/theme.rs` — `GLYPH_SCALE`, `glyph_scaled()`, `FONT_GLYPH_BODY/SMALL/HINT`, `is_glyph_key()`. Восстановлены базовые размеры Ithaca=16, PressStart2P=12 (были случайно сбиты на 24/8). Тесты `glyph_tests`.
+- `stt-comparator/src/hint_bar.rs` — `[key]` рендерится glyph-размером если `is_glyph_key(key)`.
+- `stt-comparator/src/app.rs` — `❯` (FONT_GLYPH_BODY), `⎾` (FONT_GLYPH_SMALL).
+- `stt-comparator/src/model_selector.rs` — префикс-глиф `★`/`→`/`▶` отделён от текста модели в две метки (prefix=FONT_GLYPH_BODY, text=FONT_BODY).
+
+## 2026-07-29 — Fix crash при скроллинге сообщений сессии
+
+**Событие:** Краш (SIGABRT/Rust panic) при скроллинге по списку сообщений внутри сессии. Воспроизведён детерминированно. Две причины:
+
+1. **Гонка пагинации** `draw_session_view` (`app.rs`): `&session.messages[start..end]` с `start = session_scroll*4`, `end = min(start+4, len)`. Если `current_session` асинхронно заменили более коротким списком (streaming/reload), `session_scroll` остаётся устаревшим → `start > end` → panic "slice index starts at N but ends at M".
+2. **Срез по байтам** `&msg.content[..300]` (render_message ToolResult, `app.rs`) и `&prompt[..57]` (`session.rs`) → panic "byte index N is not a char boundary" при мультибайтном UTF-8 (Cyrillic/CJK/emoji), когда N попадает внутрь символа.
+
+**Изменения:**
+- `src/session.rs` — добавлен `pub fn truncate_at_char_boundary(s, max_bytes) -> &str` (откат к ближайшей char-boundary). `prompt[..57]` → безопасный срез. Тесты: multibyte (Chinese/Cyrillic), shrinking-list paging.
+- `src/app.rs` — `draw_session_view`: защитный clamp `session_scroll` к `max_first = (n-1)/PAGE_SIZE` перед срезом; `&msg.content[..300]` → `truncate_at_char_boundary(.., 300)`.
+
+**Проверка:** cargo test 42 passed; паники больше не воспроизводятся.
+
+## 2026-07-29 — Multi-harness: persistent режим relay + эксперимент по реконнекту
+
+**Контекст:** Дизайн «один тёплый PI-harness на проект» (переключение пути = переподключение к уже запущенному PI, без restart). Главный риск — сохраняет ли `pi --mode rpc` сессию через реконнект клиента.
+
+**Эксперимент (главный риск снят):** Написан отдельный persistent-relay (`_stage/relay/pi_relay_persistent.py`, PI спавнится один раз, переживает disconnect) + probe (`_stage/relay/reconnect_probe.py`). Результат: `get_state.sessionFile` **одинаков до/после disconnect и после follow_up** → PI держит живую сессию, пока PTY-bridge не убивает процесс.
+
+**Реализация persistent-режима в `pi_relay.py`:**
+- Добавлен флаг `--persistent` (требует `--cwd`).
+- `relay_with_pty` разобьён на переиспользуемые примитивы: `_spawn_pi` (fork+exec PI в PTY), `_flush_leftover_and_scan` (handshake → PI, session scan → клиент), `_bridge_loop` (select-мост, НЕ убивает PI), `_reap_pi` (terminate+reap).
+- Default-режим (без `--persistent`) — поведение идентично оригиналу (один PI на клиента, kill на disconnect). Проверено: get_state OK.
+- Persistent-режим — PI спавнится один раз, на disconnect клиента relay возвращается в `accept()` не убивая PI; простаивающий stdout дренируется (`_drain_pty`). Проверено: sessionFile стабилен через реконнект.
+- Idle-дрейн PTY чтобы тёплый PI не блокировался на полном буфере без клиента.
+
+**Файлы:** `_stage/relay/pi_relay.py` (рефактор + `--persistent`), `_stage/relay/pi_relay_persistent.py`, `_stage/relay/reconnect_probe.py`, `wiki/pi_link_architecture.md` (раздел «Режимы relay»).
+
+**Дальше:** app-сторона — connect-by-cwd + registry harness-ов + UI индикаторы running/stopped.

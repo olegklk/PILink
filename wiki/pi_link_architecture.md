@@ -92,6 +92,19 @@ stt-comparator/src/
 - PI Link: `PiRpcClient` в `session.rs` (Rust TCP клиент)
 - Конфиг: `PI_RPC_HOST` (default: `192.168.1.2`), `PI_RPC_PORT` (default: `9900`)
 
+### Режимы relay (pi_relay.py)
+
+Relay разбит на примитивы `_spawn_pi` / `_flush_leftover_and_scan` / `_bridge_loop` / `_reap_pi`, используемые обоими режимами:
+
+| Режим | Флаг | Поведение |
+|---|---|---|
+| **Default** (по умолчанию) | — | Один PI на клиента. На disconnect клиента PI убивается (`_reap_pi`), relay возвращается в `accept()`. Переключение проекта = restart PI. |
+| **Persistent** | `--persistent --cwd <dir>` | PI спавнится **один раз** и живёт между клиентами. На disconnect клиента relay возвращается в `accept()` **не убивая PI**; простаивающий stdout PI дренируется (`_drain_pty`). Переключение проекта = переподключение к тёплому harness. |
+
+**Проверено (эксперимент, 2026-07-29):** в persistent-режиме `get_state.sessionFile` **одинаков до/после реконнекта** и после `follow_up` → `pi --mode rpc` сохраняет живую сессию, пока PTY-bridge не убивает процесс. Это база для multi-harness дизайна (один тёплый harness на проект).
+
+Экспериментальные файлы: `_stage/relay/pi_relay_persistent.py` (отдельный persistent-relay для теста), `_stage/relay/reconnect_probe.py` (probe: get_state до/после дисконнекта).
+
 ### git
 
 - Ветка: `develop`

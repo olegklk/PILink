@@ -4,17 +4,25 @@ PI RPC Pseudo-Terminal Relay — bridges a TCP connection to `pi --mode rpc`
 through a PTY so the agent thinks it's connected to a real terminal.
 
 Usage:
-    python3 pi_relay.py [--port PORT] [--pi-cmd CMD]
+    python3 pi_relay.py [--port PORT] [--pi-cmd CMD] [--persistent] [--cwd DIR]
 
 Defaults:
-    port:    9900
-    pi-cmd:  pi --mode rpc --no-session
+    port:       9900
+    pi-cmd:     pi --mode rpc -c
+    persistent: off (one PI per client, killed on disconnect — original behaviour)
 
 Why PTY? The PI agent checks isatty() on stdin before activating RPC JSONL mode.
 Plain pipes (subprocess.PIPE) → PI doesn't process commands → silent hang.
 PTY = PI sees a terminal → RPC activates immediately.
 
 Protocol: JSONL over TCP (LF-delimited). One TCP client at a time.
+
+Persistent mode (--persistent):
+    PI is spawned ONCE (with --cwd) and kept warm across client disconnects.
+    When a client disconnects the relay returns to accept() instead of killing
+    PI, so switching back to this project reconnects to the same live session
+    (verified: `get_state.sessionFile` is stable across reconnect). Requires
+    --cwd so the harness has a fixed working directory.
 """
 
 import sys
@@ -63,11 +71,11 @@ def set_window_size(fd, rows=24, cols=200):
 def read_init_message(sock, timeout=3.0):
     """
     Read an optional JSON init message from the TCP client before PI starts.
-    
+
     The client may send additional RPC commands (e.g. get_available_models,
     get_state) in the same TCP segment immediately after the init message.
     These arrive in `leftover` and must be forwarded to PI's stdin after fork.
-    
+
     Returns (cwd, pi_cmd_override, leftover) or (None, None, b'') on timeout/error.
     """
     sock.settimeout(timeout)
@@ -112,30 +120,30 @@ def scan_and_send_sessions(sock, cwd):
     """
     Scan PI's session directory for the given project path and send
     a JSON list of recent sessions to the TCP client.
-    
+
     Each session .jsonl file has a first line with metadata:
     {"type":"session","id":"...","timestamp":"...","cwd":"...","sessionName":"..."}
-    
+
     Sessions are sorted newest-first by filename (ISO timestamp).
     """
     import glob as _glob
     home = os.path.expanduser('~')
     session_dir_name = session_dir_for(cwd)
     session_dir = os.path.join(home, '.pi', 'agent', 'sessions', session_dir_name)
-    
+
     if not os.path.isdir(session_dir):
         # No sessions yet for this project — send empty list
         msg = json.dumps({"type": "init_sessions", "entries": []}, ensure_ascii=False) + '\n'
         sock.sendall(msg.encode())
         print(f"[relay] No session dir for project: {session_dir}")
         return
-    
+
     files = sorted(
         _glob.glob(os.path.join(session_dir, '*.jsonl')),
         key=os.path.getmtime,
         reverse=True,
     )
-    
+
     entries = []
     for f in files[:30]:  # cap at 30 sessions
         try:
@@ -149,10 +157,10 @@ def scan_and_send_sessions(sock, cwd):
                     lines.append(line.strip())
 
             meta = json.loads(lines[0]) if lines else {}
-            
+
             # Extract name: sessionName if set, else derive from timestamp/id
             name = meta.get('sessionName', '')
-            
+
             # Find first user prompt preview
             preview = ''
             for line in lines[1:]:
@@ -182,7 +190,7 @@ def scan_and_send_sessions(sock, cwd):
                             break
                 except:
                     continue
-            
+
             # Fallback name: use preview if no sessionName
             if not name:
                 if preview:
@@ -192,7 +200,7 @@ def scan_and_send_sessions(sock, cwd):
                     session_id = meta.get('id', '')
                     if session_id:
                         name = session_id[:8]
-            
+
             entries.append({
                 "id": meta.get('id', os.path.basename(f)),
                 "name": name,
@@ -202,7 +210,7 @@ def scan_and_send_sessions(sock, cwd):
             })
         except Exception:
             continue
-    
+
     msg = json.dumps({"type": "init_sessions", "entries": entries}, ensure_ascii=False) + '\n'
     sock.sendall(msg.encode())
     print(f"[relay] Sent {len(entries)} session entries for {session_dir_name}")
@@ -244,7 +252,7 @@ def read_session_messages(filepath, req_id=''):
             'data': {'messages': [], 'error': str(e)},
             'success': False
         })
-    
+
     return json.dumps({
         'type': 'response',
         'command': 'get_messages',
@@ -254,18 +262,235 @@ def read_session_messages(filepath, req_id=''):
     }, ensure_ascii=False, check_circular=False)
 
 
+# ── PI process + bridge primitives ───────────────────────────────────────
+#
+# The relay is split into three reusable pieces so the same code serves both
+# the original "one PI per client" model and the persistent "one warm PI,
+# many clients" model:
+#
+#   _spawn_pi                  — fork+exec PI into a PTY (once or per client)
+#   _flush_leftover_and_scan   — forward the post-init handshake to PI and
+#                                 send the session history to the client
+#   _bridge_loop               — select() loop bridging PTY ↔ socket until
+#                                 the client disconnects or PI exits. NEVER
+#                                 kills PI; returns whether PI is still alive.
+
+
+def _spawn_pi(pty_master, pty_slave_fd, pi_cmd_parts, pi_cwd=None):
+    """Fork PI into the PTY slave. Parent side: closes slave, puts the PTY
+    master into raw non-blocking mode. Returns the PI child pid.
+
+    The child chdir()s into `pi_cwd` (expanding ~), makes the PTY its
+    controlling terminal, then exec()s `pi --mode rpc`. """
+    pid = os.fork()
+    if pid == 0:
+        # ── Child: run PI with PTY slave as stdin/stdout/stderr ──
+        os.close(pty_master)
+        os.setsid()  # new session so PTY becomes controlling terminal
+
+        if pi_cwd:
+            expanded_cwd = os.path.expanduser(pi_cwd)
+            try:
+                os.chdir(expanded_cwd)
+                print(f"[relay] cwd: {expanded_cwd}")
+            except OSError as e:
+                print(f"[relay] Warning: cannot chdir to {expanded_cwd} "
+                      f"(from '{pi_cwd}'): {e}", file=sys.stderr)
+
+        try:
+            fcntl.ioctl(pty_slave_fd, termios.TIOCSCTTY, 0)
+        except (OSError, termios.error):
+            pass
+
+        os.dup2(pty_slave_fd, 0)
+        os.dup2(pty_slave_fd, 1)
+        os.dup2(pty_slave_fd, 2)
+        if pty_slave_fd > 2:
+            os.close(pty_slave_fd)
+
+        try:
+            os.execvp(pi_cmd_parts[0], pi_cmd_parts)
+        except FileNotFoundError:
+            os._exit(127)
+        except Exception:
+            os._exit(1)
+
+    # ── Parent ──
+    os.close(pty_slave_fd)
+    set_pty_raw(pty_master)
+    set_window_size(pty_master, rows=48, cols=200)
+    flags = fcntl.fcntl(pty_master, fcntl.F_GETFL)
+    fcntl.fcntl(pty_master, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+    print(f"[relay] PI child PID: {pid}")
+    return pid
+
+
+def _flush_leftover_and_scan(pty_master, sock, init_leftover, pi_cwd):
+    """Forward the post-init handshake bytes (already-read RPC commands that
+    arrived in the same TCP segment as `init`) to PI's stdin, then scan the
+    session directory and send the history to the client.
+
+    Returns True if the init flush completed within the deadline, False if it
+    timed out (remaining bytes dropped). PI is given ~6s to start its event
+    loop before we flush."""
+    import time as _time
+    _flush_deadline = _time.monotonic() + 6.0
+    while init_leftover:
+        try:
+            written = os.write(pty_master, init_leftover)
+            init_leftover = init_leftover[written:]
+        except BlockingIOError:
+            if _time.monotonic() > _flush_deadline:
+                print("[relay] Timeout flushing init leftover; dropping remaining bytes")
+                break
+            _time.sleep(0.1)
+        except OSError as e:
+            if e.errno == errno.EAGAIN:
+                if _time.monotonic() > _flush_deadline:
+                    print("[relay] Timeout flushing init leftover; dropping remaining bytes")
+                    break
+                _time.sleep(0.1)
+            else:
+                print(f"[relay] Error flushing init leftover: {e}")
+                init_leftover = b''
+                break
+    if not init_leftover:
+        print("[relay] Init handshake flushed to PI")
+
+    if pi_cwd:
+        try:
+            scan_and_send_sessions(sock, pi_cwd)
+        except Exception as e:
+            print(f"[relay] Session scan failed: {e}")
+
+
+def _bridge_loop(pty_master, sock, pid):
+    """Select-loop bridging PTY master ↔ socket. Returns when the TCP client
+    disconnects or PI exits. Returns True if PI is still alive afterwards.
+
+    Handles relay-local commands (session_messages → read session file) inline;
+    everything else is forwarded to PI. This function NEVER kills PI — the
+    caller decides that based on the returned `child_alive` flag."""
+    pty_buf = bytearray()
+    sock_buf = bytearray()
+    child_alive = True
+
+    try:
+        while True:
+            read_fds = [pty_master, sock]
+            try:
+                readable, _, _ = select.select(read_fds, [], [], 0.5)
+            except (select.error, OSError) as e:
+                if getattr(e, 'errno', None) == errno.EINTR:
+                    continue
+                break
+
+            # ── PTY master → socket (PI stdout → TCP client) ──
+            if pty_master in readable:
+                try:
+                    data = os.read(pty_master, 4096)
+                    if data:
+                        cleaned = strip_ansi(data)
+                        if cleaned:
+                            try:
+                                sock.sendall(cleaned)
+                            except (BrokenPipeError, OSError):
+                                break
+                    else:
+                        print("[relay] PTY master EOF — PI exited")
+                        child_alive = False
+                        break
+                except OSError as e:
+                    if e.errno in (errno.EIO, errno.EBADF):
+                        print("[relay] PTY closed (PI exited)")
+                        child_alive = False
+                        break
+                    elif e.errno != errno.EAGAIN:
+                        raise
+
+            # ── socket → PTY master (TCP client → PI stdin) ──
+            if sock in readable:
+                try:
+                    data = sock.recv(4096)
+                    if data:
+                        sock_buf.extend(data)
+                        # Check for relay-handled commands before forwarding to PI
+                        # Look for complete lines (newline-separated)
+                        while b'\n' in sock_buf:
+                            line_end = sock_buf.index(b'\n') + 1
+                            line = sock_buf[:line_end]
+                            sock_buf = sock_buf[line_end:]
+
+                            # Check if this is a relay-handled command
+                            try:
+                                cmd = json.loads(line.strip())
+                                if cmd.get('type') == 'session_messages':
+                                    # Handle locally — read session file and respond
+                                    file_path = cmd.get('file', '')
+                                    req_id = cmd.get('id', '')
+                                    response = read_session_messages(file_path, req_id)
+                                    sock.sendall((response + '\n').encode('utf-8'))
+                                    continue  # skip — don't forward to PI
+                            except (json.JSONDecodeError, UnicodeDecodeError):
+                                pass
+
+                            # Not a relay command — forward to PI
+                            try:
+                                os.write(pty_master, line)
+                            except OSError as e:
+                                if e.errno == errno.EIO:
+                                    print("[relay] PTY write failed — PI may have exited")
+                                    child_alive = False
+                                    break
+                                raise
+
+                            # Also forward any remaining buffer
+                            if sock_buf:
+                                try:
+                                    os.write(pty_master, bytes(sock_buf))
+                                except OSError as e:
+                                    if e.errno == errno.EIO:
+                                        print("[relay] PTY write failed")
+                                        child_alive = False
+                                        break
+                                    raise
+                                sock_buf.clear()
+
+                        if not child_alive:
+                            break
+                    else:
+                        print("[relay] TCP client disconnected")
+                        break
+                except (ConnectionResetError, BrokenPipeError):
+                    print("[relay] TCP connection reset")
+                    break
+    except Exception as e:
+        print(f"[relay] Error: {e}")
+    return child_alive
+
+
+def _reap_pi(pid, child_alive):
+    """Terminate and reap the PI child. Used when shutting down a harness."""
+    if child_alive:
+        try:
+            os.kill(pid, signal.SIGTERM)
+            os.waitpid(pid, 0)
+        except Exception:
+            pass
+    else:
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+
+
 def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
     """
-    Fork PI into a PTY slave, relay between TCP socket ↔ PTY master.
-
-    Data flow:
-      TCP client → socket → pty_master → pi stdin
-      pi stdout → pty_master → socket → TCP client
+    Original (non-persistent) mode: read init from the client, fork PI with
+    that cwd, bridge, then kill PI when the client disconnects. One PI per
+    client. Kept for backward compatibility (default behaviour).
     """
     # ── Init phase: read cwd/pi_cmd from client before forking PI ──
-    # The client may send the init message (with cwd) and then immediately
-    # send RPC commands (get_available_models, etc.) in the same TCP segment.
-    # `init_leftover` holds those bytes and will be piped to PI stdin after fork.
     client_cwd, client_cmd, init_leftover = read_init_message(sock)
     if client_cwd:
         pi_cwd = client_cwd
@@ -273,214 +498,12 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
         pi_cmd_parts = client_cmd.split()
         print(f"[relay] Using client PI command: {' '.join(pi_cmd_parts)}")
 
-    # Fork the child
-    pid = os.fork()
+    pid = _spawn_pi(pty_master, pty_slave_fd, pi_cmd_parts, pi_cwd)
+    sock.setblocking(False)
 
-    if pid == 0:
-        # ── Child process: run PI with PTY slave as stdin/stdout/stderr ──
-        os.close(pty_master)
-
-        # Create a new session so PTY becomes our controlling terminal
-        os.setsid()
-
-        # Change working directory if specified
-        # Note: paths from the client may contain '~' (tilde shorthand for $HOME),
-        # which os.chdir() does not expand — we must expand it explicitly.
-        if pi_cwd:
-            expanded_cwd = os.path.expanduser(pi_cwd)
-            try:
-                os.chdir(expanded_cwd)
-                print(f"[relay] cwd: {expanded_cwd}")
-            except OSError as e:
-                print(f"[relay] Warning: cannot chdir to {expanded_cwd} (from '{pi_cwd}'): {e}", file=sys.stderr)
-
-        # Set PTY slave as controlling terminal
-        try:
-            fcntl.ioctl(pty_slave_fd, termios.TIOCSCTTY, 0)
-        except (OSError, termios.error):
-            pass
-
-        # Redirect stdin/stdout/stderr to PTY slave
-        os.dup2(pty_slave_fd, 0)
-        os.dup2(pty_slave_fd, 1)
-        os.dup2(pty_slave_fd, 2)
-
-        if pty_slave_fd > 2:
-            os.close(pty_slave_fd)
-
-        # Execute PI
-        try:
-            os.execvp(pi_cmd_parts[0], pi_cmd_parts)
-        except FileNotFoundError:
-            os._exit(127)
-        except Exception:
-            os._exit(1)
-    else:
-        # ── Parent: relay between socket and PTY master ──
-        os.close(pty_slave_fd)
-
-        # Set PTY master to raw mode
-        set_pty_raw(pty_master)
-        set_window_size(pty_master, rows=48, cols=200)
-
-        # Non-blocking mode for PTY master
-        flags = fcntl.fcntl(pty_master, fcntl.F_GETFL)
-        fcntl.fcntl(pty_master, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-
-        # Non-blocking socket
-        sock.setblocking(False)
-
-        print(f"[relay] PI child PID: {pid}")
-
-        # ── Flush any leftover RPC commands that arrived with the init message ──
-        # The client sends init + handshake commands in the same TCP segment.
-        # We extracted init above; now forward the rest to PI's stdin via PTY.
-        # Give PI a moment to start up (it needs ~1-2s to init its event loop).
-        import time as _time
-        _flush_deadline = _time.monotonic() + 6.0
-        while init_leftover:
-            try:
-                written = os.write(pty_master, init_leftover)
-                init_leftover = init_leftover[written:]
-            except BlockingIOError:
-                if _time.monotonic() > _flush_deadline:
-                    print("[relay] Timeout flushing init leftover; dropping remaining bytes")
-                    break
-                _time.sleep(0.1)
-            except OSError as e:
-                import errno as _errno
-                if e.errno == _errno.EAGAIN:
-                    if _time.monotonic() > _flush_deadline:
-                        print("[relay] Timeout flushing init leftover; dropping remaining bytes")
-                        break
-                    _time.sleep(0.1)
-                else:
-                    print(f"[relay] Error flushing init leftover: {e}")
-                    init_leftover = b''
-                    break
-        if not init_leftover:
-            print("[relay] Init handshake flushed to PI")
-
-        # ── Scan session history and send to client ──
-        if pi_cwd:
-            try:
-                scan_and_send_sessions(sock, pi_cwd)
-            except Exception as e:
-                print(f"[relay] Session scan failed: {e}")
-
-        pty_buf = bytearray()
-        sock_buf = bytearray()
-        child_alive = True
-
-        try:
-            while True:
-                # Build fd set for select
-                read_fds = [pty_master, sock]
-
-                try:
-                    readable, _, _ = select.select(read_fds, [], [], 0.5)
-                except (select.error, OSError) as e:
-                    if getattr(e, 'errno', None) == errno.EINTR:
-                        continue
-                    break
-
-                # ── PTY master → socket (PI stdout → TCP client) ──
-                if pty_master in readable:
-                    try:
-                        data = os.read(pty_master, 4096)
-                        if data:
-                            cleaned = strip_ansi(data)
-                            if cleaned:
-                                try:
-                                    sock.sendall(cleaned)
-                                except (BrokenPipeError, OSError):
-                                    break
-                        else:
-                            print("[relay] PTY master EOF — PI exited")
-                            child_alive = False
-                            break
-                    except OSError as e:
-                        if e.errno in (errno.EIO, errno.EBADF):
-                            print("[relay] PTY closed (PI exited)")
-                            child_alive = False
-                            break
-                        elif e.errno != errno.EAGAIN:
-                            raise
-
-                # ── socket → PTY master (TCP client → PI stdin) ──
-                if sock in readable:
-                    try:
-                        data = sock.recv(4096)
-                        if data:
-                            sock_buf.extend(data)
-                            # Check for relay-handled commands before forwarding to PI
-                            # Look for complete lines (newline-separated)
-                            while b'\n' in sock_buf:
-                                line_end = sock_buf.index(b'\n') + 1
-                                line = sock_buf[:line_end]
-                                sock_buf = sock_buf[line_end:]
-                                
-                                # Check if this is a relay-handled command
-                                try:
-                                    cmd = json.loads(line.strip())
-                                    if cmd.get('type') == 'session_messages':
-                                        # Handle locally — read session file and respond
-                                        file_path = cmd.get('file', '')
-                                        req_id = cmd.get('id', '')
-                                        response = read_session_messages(file_path, req_id)
-                                        sock.sendall((response + '\n').encode('utf-8'))
-                                        continue  # skip — don't forward to PI
-                                except (json.JSONDecodeError, UnicodeDecodeError):
-                                    pass
-                                
-                                # Not a relay command — forward to PI
-                                try:
-                                    os.write(pty_master, line)
-                                except OSError as e:
-                                    if e.errno == errno.EIO:
-                                        print("[relay] PTY write failed — PI may have exited")
-                                        child_alive = False
-                                        break
-                                    raise
-                                
-                                # Also forward any remaining buffer
-                                if sock_buf:
-                                    try:
-                                        os.write(pty_master, bytes(sock_buf))
-                                    except OSError as e:
-                                        if e.errno == errno.EIO:
-                                            print("[relay] PTY write failed")
-                                            child_alive = False
-                                            break
-                                        raise
-                                    sock_buf.clear()
-                            
-                            if not child_alive:
-                                break
-                        else:
-                            print("[relay] TCP client disconnected")
-                            break
-                    except (ConnectionResetError, BrokenPipeError):
-                        print("[relay] TCP connection reset")
-                        break
-
-        except Exception as e:
-            print(f"[relay] Error: {e}")
-        finally:
-            # Kill PI child if still alive
-            if child_alive:
-                try:
-                    os.kill(pid, signal.SIGTERM)
-                    os.waitpid(pid, 0)
-                except Exception:
-                    pass
-
-            # Reap child if PI exited on its own
-            if not child_alive:
-                try:
-                    os.waitpid(pid, 0)
-                except ChildProcessError:
-                    pass
+    _flush_leftover_and_scan(pty_master, sock, init_leftover, pi_cwd)
+    child_alive = _bridge_loop(pty_master, sock, pid)
+    _reap_pi(pid, child_alive)
 
 
 def strip_ansi(data: bytes) -> bytes:
@@ -532,6 +555,21 @@ def strip_ansi(data: bytes) -> bytes:
     return bytes(out)
 
 
+def _drain_pty(pty_master):
+    """Discard any pending PI stdout so a warm PI doesn't block on a full PTY
+    buffer while no client is connected. Returns False if PI has exited."""
+    try:
+        r, _, _ = select.select([pty_master], [], [], 0)
+        if r:
+            os.read(pty_master, 4096)
+        return True
+    except OSError as e:
+        if e.errno in (errno.EIO, errno.EBADF):
+            print("[relay] PTY closed while idle — PI exited")
+            return False
+        return True
+
+
 def main():
     parser = argparse.ArgumentParser(description="PI RPC Pseudo-Terminal Relay")
     parser.add_argument("--port", type=int, default=9900,
@@ -544,13 +582,23 @@ def main():
                         help="Bind address (default: 0.0.0.0)")
     parser.add_argument("--debug", action="store_true",
                         help="Print all data flowing through relay to stderr")
+    parser.add_argument("--persistent", action="store_true",
+                        help="Keep one warm PI across client disconnects "
+                             "(requires --cwd); the original one-PI-per-client "
+                             "model is the default when this is off")
     args = parser.parse_args()
+
+    if args.persistent and not args.cwd:
+        parser.error("--persistent requires --cwd (the harness needs a fixed "
+                     "working directory)")
 
     pi_cmd = args.pi_cmd.split()
     print(f"[relay] PI command: {' '.join(pi_cmd)}")
     if args.cwd:
         print(f"[relay] Working dir: {args.cwd}")
-    print(f"[relay] Listening on {args.bind}:{args.port} (PTY mode)")
+    mode = "persistent (warm PI across reconnects)" if args.persistent \
+        else "one PI per client"
+    print(f"[relay] Listening on {args.bind}:{args.port} — mode: {mode}")
     print(f"[relay] Connect TCP client → PTY → PI JSONL RPC")
 
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -570,6 +618,61 @@ def main():
     signal.signal(signal.SIGINT, handle_signal)
     signal.signal(signal.SIGTERM, handle_signal)
 
+    # ── Persistent mode: spawn PI once, reuse across clients ──────────────
+    if args.persistent:
+        master_fd, slave_fd = pty.openpty()
+        pid = _spawn_pi(master_fd, slave_fd, pi_cmd, args.cwd)
+        client_no = 0
+        try:
+            while running:
+                try:
+                    conn, addr = server.accept()
+                except socket.timeout:
+                    # No client — drain stray PI stdout so PI never blocks.
+                    if not _drain_pty(master_fd):
+                        print("[relay] PI exited while idle; shutting down")
+                        running = False
+                    continue
+                except OSError:
+                    break
+
+                client_no += 1
+                print(f"[relay] Connection #{client_no} from {addr[0]}:{addr[1]}")
+                try:
+                    # Read the client's init (for session-scan cwd only — PI is
+                    # already running with --cwd, so the init line is NOT forwarded).
+                    client_cwd, client_cmd, init_leftover = read_init_message(conn)
+                    if client_cwd and args.cwd and client_cwd != args.cwd:
+                        print(f"[relay] Warning: client cwd {client_cwd!r} differs "
+                              f"from harness cwd {args.cwd!r}; scanning harness cwd")
+                    scan_cwd = args.cwd or client_cwd
+                    conn.setblocking(False)
+                    _flush_leftover_and_scan(master_fd, conn, init_leftover, scan_cwd)
+                    child_alive = _bridge_loop(master_fd, conn, pid)
+                    if child_alive:
+                        print(f"[relay] Connection #{client_no} closed; PI kept warm")
+                    else:
+                        print("[relay] PI exited during connection; shutting down")
+                        running = False
+                except Exception as e:
+                    print(f"[relay] Error: {e}")
+                    import traceback
+                    traceback.print_exc()
+                finally:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+        finally:
+            _reap_pi(pid, True)
+            try:
+                os.close(master_fd)
+            except OSError:
+                pass
+        print("[relay] Server stopped")
+        return
+
+    # ── Default mode: one PI per client (original behaviour) ──────────────
     while running:
         try:
             conn, addr = server.accept()
