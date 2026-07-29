@@ -13,6 +13,7 @@
 mod app;
 mod cursor_list;
 mod dashboard;
+mod harness_registry;
 mod hint_bar;
 mod model_selector;
 mod on_screen_keyboard;
