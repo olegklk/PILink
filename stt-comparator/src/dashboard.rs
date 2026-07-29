@@ -1,17 +1,18 @@
 // PI Link — Dashboard mode.
 //
 // Full-screen layout with focusable sections:
-//   - Model name       (A → ModelSelector)
-//   - Session list     (A → load session)
-//   - New session [+]  (A → NewSession)
+//   1. Model name       (A → ModelSelector)
+//   2. Sessions section ([All sessions] / [Last session])
+//   3. New session [+]  (A → NewSession)
 //
-// Session list styling:
-//   - Background: BLACK
-//   - Unfocused session: dashed border, white font
-//   - Focused session: solid yellow border, cyan font
+// Tab cycles focus through sections (Model → Session → NewSession → Model).
+// Up/Down navigate within active section or cross boundaries:
+//   - Up at top of Session → switch to ModelName
+//   - Down at bottom of Session → switch to NewSession
 //
-// B = exit app.
-// D-pad Up/Down moves focus between items.
+// All session items and [+] use [ ] brackets styling:
+//   - Not focused: dim brackets, white font
+//   - Focused: yellow brackets, cyan font
 
 use eframe::egui;
 
@@ -22,10 +23,10 @@ use crate::theme::*;
 
 // ── Focusable section indices ───────────────────────────────────────────
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DashboardSection {
     ModelName,
-    SessionList,
+    Sessions,      // sub-cursor: 0 = All Sessions, 1 = Last Session
     NewSession,
 }
 
@@ -33,64 +34,83 @@ pub enum DashboardSection {
 
 pub struct Dashboard {
     focused: usize,
-    /// Cursor position within the session list.
-    session_cursor: usize,
+    /// 0 = All Sessions, 1 = Last Session (when Sessions section is focused)
+    session_sub_cursor: usize,
 }
+
+const SESSIONS_SUB_COUNT: usize = 2;
 
 impl Dashboard {
     pub fn new() -> Self {
         Self {
-            focused: 1, // Start on session list
-            session_cursor: 0,
+            focused: 1, // Start on sessions section
+            session_sub_cursor: 0,
         }
     }
 
-    pub fn focused_section(&self, has_history: bool) -> DashboardSection {
-        let sections = visible_sections(has_history);
-        sections[self.focused.min(sections.len().saturating_sub(1))]
+    pub fn focused_section(&self) -> DashboardSection {
+        let sections = [
+            DashboardSection::ModelName,
+            DashboardSection::Sessions,
+            DashboardSection::NewSession,
+        ];
+        sections[self.focused % sections.len()]
     }
 
-    pub fn focus_up(&mut self, has_history: bool) -> bool {
-        if self.focused_section(has_history) == DashboardSection::SessionList {
-            if self.session_cursor > 0 {
-                self.session_cursor -= 1;
-                return true;
+    /// Cycle focus forward: Model → Sessions → NewSession → Model (Tab key).
+    pub fn cycle_focus(&mut self) {
+        self.focused = (self.focused + 1) % 3;
+        if self.focused_section() == DashboardSection::Sessions {
+            self.session_sub_cursor = 0;
+        }
+    }
+
+    /// Move focus up — handles boundary crossing.
+    /// If at Session and cursor==0, move to ModelName.
+    pub fn focus_up(&mut self) {
+        match self.focused_section() {
+            DashboardSection::Sessions => {
+                if self.session_sub_cursor > 0 {
+                    self.session_sub_cursor -= 1;
+                } else {
+                    // At top of sessions → go to ModelName
+                    self.focused = 0;
+                }
+            }
+            DashboardSection::NewSession => {
+                self.focused = 1; // go to Sessions (cursor = 1 by default)
+                self.session_sub_cursor = 1;
+            }
+            DashboardSection::ModelName => {
+                // Already at top, do nothing
             }
         }
-        if self.focused > 0 {
-            self.focused -= 1;
-            true
-        } else {
-            false
+    }
+
+    /// Move focus down — handles boundary crossing.
+    /// If at Session and cursor==1, move to NewSession.
+    pub fn focus_down(&mut self) {
+        match self.focused_section() {
+            DashboardSection::ModelName => {
+                self.focused = 1; // go to Sessions
+                self.session_sub_cursor = 0;
+            }
+            DashboardSection::Sessions => {
+                if self.session_sub_cursor + 1 < SESSIONS_SUB_COUNT {
+                    self.session_sub_cursor += 1;
+                } else {
+                    // At bottom of sessions → go to NewSession
+                    self.focused = 2;
+                }
+            }
+            DashboardSection::NewSession => {
+                // Already at bottom, do nothing
+            }
         }
     }
 
-    pub fn focus_down(&mut self, has_history: bool) -> bool {
-        let max = visible_sections(has_history).len();
-        if self.focused + 1 < max { self.focused += 1; true } else { false }
-    }
-
-    /// Navigate within session list — returns true if handled.
-    pub fn session_list_up(&mut self, _count: usize) -> bool {
-        if self.session_cursor > 0 {
-            self.session_cursor -= 1;
-            return true;
-        }
-        false
-    }
-
-    pub fn session_list_down(&mut self, count: usize) -> bool {
-        if count > 0 && self.session_cursor + 1 < count {
-            self.session_cursor += 1;
-            return true;
-        }
-        false
-    }
-
-    pub fn session_cursor(&self) -> usize { self.session_cursor }
-
-    pub fn reset_session_cursor(&mut self) {
-        self.session_cursor = 0;
+    pub fn session_sub_cursor(&self) -> usize {
+        self.session_sub_cursor
     }
 
     // ── rendering ───────────────────────────────────────────────────────
@@ -100,8 +120,7 @@ impl Dashboard {
         ctx: &egui::Context,
         rpc: &PiRpcClient,
     ) {
-        let has_history = rpc.has_history();
-        let focused = self.focused_section(has_history);
+        let focused = self.focused_section();
 
         egui::CentralPanel::default()
             .frame(
@@ -119,15 +138,15 @@ impl Dashboard {
 
                 // 1. Header
                 self.draw_header(ui, rpc, focused);
-                ui.add_space(SECTION_SPACING_Y);
+                ui.add_space(SECTION_SPACING_Y * 2.0);
 
-                // 2. Session list (ScrollArea with pure vertical layout)
-                self.draw_session_list(ui, rpc, focused, ctx);
+                // 2. Sessions section (grows to fill available space)
+                self.draw_sessions_section(ui, rpc, focused);
 
-                // 3. New session button (right after the list, no extra spacing)
+                // 3. New session button [+]
                 self.draw_new_session_button(ui, focused);
 
-                // 4. Hint bar at bottom (no extra space - fills remaining height)
+                // 4. Hint bar at bottom
                 HintBar::show_from_slice(ui, &hint_bar::hint_navigate());
             });
     }
@@ -152,189 +171,75 @@ impl Dashboard {
             .draw(ui, rpc);
     }
 
-    // ── Session list ─────────────────────────────────────────────────────
+    // ── Sessions section ────────────────────────────────────────────────
     //
-    // Pure vertical layout inside a fixed-height ScrollArea.
-    // No manual coordinate calculations — egui lays out rows automatically
-    // using item_spacing.y, which we set to SESSION_ROW_SPACING.
+    // A bordered section with two rows:
+    //   [ All sessions...      ← cursor 0
+    //     Last session         ← cursor 1
+    //   ]
+    // Uses [ ] bracket styling for each row (no full frame border).
 
-    fn draw_session_list(
+    fn draw_sessions_section(
         &mut self,
         ui: &mut egui::Ui,
         rpc: &PiRpcClient,
         focused: DashboardSection,
-        ctx: &egui::Context,
     ) {
-        let history = rpc.session_history();
-        let count = history.len();
+        let section_focused = focused == DashboardSection::Sessions;
+        let sub_cursor = self.session_sub_cursor;
+        let has_history = rpc.has_history();
+        let history_count = rpc.session_history().len();
 
-        if count == 0 {
-            if rpc.has_session() {
-                self.draw_active_session_card(ui, rpc, focused);
-                return;
-            }
-            ui.label(
-                egui::RichText::new("No sessions yet")
-                    .color(DIM)
-                    .size(FONT_BODY),
-            );
-            return;
-        }
+        // Section frame — subtle border, darker fill
+        let section_frame = egui::Frame::default()
+            .fill(egui::Color32::from_rgb(8, 8, 12))
+            .stroke(egui::Stroke::new(
+                1.0,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 80),
+            ))
+            .rounding(egui::Rounding::same(8.0))
+            .inner_margin(egui::Margin::symmetric(6.0, 8.0));
 
-        // Clamp cursor
-        if self.session_cursor >= count {
-            self.session_cursor = count.saturating_sub(1);
-        }
+        // Reserve remaining space before + button
+        let content_h = ui.available_height() - NEW_SESSION_BTN_SIZE;
 
-        let list_focused = focused == DashboardSection::SessionList;
+        section_frame.show(ui, |ui| {
+            ui.set_min_height(content_h.max(80.0));
+            ui.set_min_width(ui.available_width());
 
-        // Use all available space for the list (minus space for + button and HintBar at bottom)
-        let list_h = ui.available_height() - NEW_SESSION_BTN_SIZE - HINT_BAR_RESERVED - SECTION_SPACING_Y;
+            let row_h = 44.0;
+            let row_spacing = 6.0;
 
-        // ScrollArea with egui::Frame — frames auto-calculate height
-        egui::ScrollArea::vertical()
-            .max_height(list_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let cursor = self.session_cursor;
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = row_spacing;
 
-                for (idx, entry) in history.iter().enumerate() {
-                    let is_cursor = list_focused && idx == cursor;
-                    let is_active = rpc.current_session()
-                        .map(|s| s.id.starts_with(&entry.id))
-                        .unwrap_or(false);
+                // ── Row 0: "All sessions..."
+                // Show count if sessions exist
+                let all_label = if has_history && history_count > 0 {
+                    format!("All sessions... ({})", history_count)
+                } else {
+                    "All sessions...".to_string()
+                };
+                let is_row_cursor = section_focused && sub_cursor == 0;
+                render_bracket_row(ui, row_h, &all_label, is_row_cursor);
 
-                    // Text colors based on focus
-                    let name_color = if is_cursor { ACCENT } else { WHITE };
-                    let date_color = if is_cursor { ACCENT } else { DIM };
+                ui.add_space(row_spacing);
 
-                    // egui::Frame — idiomatic bordered element
-                    // Frame automatically accounts for stroke in allocation
-                    let mut frame = egui::Frame::default()
-                        .fill(egui::Color32::BLACK)
-                        .rounding(egui::Rounding::same(SESSION_ROW_ROUNDING))
-                        .inner_margin(egui::Margin::symmetric(
-                            SESSION_ROW_PADDING,
-                            SESSION_ROW_PADDING / 2.0,
-                        ));
-
-                    // Stroke depends on focus
-                    if is_cursor {
-                        frame = frame.stroke(egui::Stroke::new(
-                            SESSION_ROW_BORDER_FOCUS_W,
-                            ACCENT_YELLOW,
-                        ));
-                    } else {
-                        frame = frame.stroke(egui::Stroke::new(
-                            SESSION_ROW_BORDER_W_NORMAL,
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 100),
-                        ));
-                    }
-
-                    // Show frame — Frame allocates space including stroke
-                    let response = frame.show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-
-                        ui.horizontal(|ui| {
-                            let name = truncate_str(entry.display_name(), 40);
-                            ui.label(
-                                egui::RichText::new(&name)
-                                    .color(name_color)
-                                    .size(SESSION_ROW_FONT_SIZE)
-                                    .strong(),
-                            );
-
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if is_active {
-                                    let t = ctx.input(|i| i.time);
-                                    let pulse = ((t * STATUS_PULSE_FREQ).sin() * 0.5 + 0.5) as f32;
-                                    let pulse_col = egui::Color32::from_rgba_unmultiplied(
-                                        STATUS_WORKING.r(),
-                                        STATUS_WORKING.g(),
-                                        STATUS_WORKING.b(),
-                                        (pulse * STATUS_PULSE_ALPHA_MAX) as u8,
-                                    );
-                                    let (dot_rect, _) = ui.allocate_exact_size(
-                                        egui::vec2(STATUS_DOT_DIAMETER, STATUS_DOT_DIAMETER),
-                                        egui::Sense::hover(),
-                                    );
-                                    ui.painter().circle_filled(
-                                        dot_rect.center(),
-                                        STATUS_DOT_RADIUS,
-                                        pulse_col,
-                                    );
-                                }
-                                ui.label(
-                                    egui::RichText::new(entry.short_date())
-                                        .color(date_color)
-                                        .size(FONT_MICRO),
-                                );
-                            });
-                        });
-                    });
-
-                    // Auto-scroll to keep cursor visible
-                    if is_cursor {
-                        ui.scroll_to_rect(response.response.rect, None);
-                    }
-
-                    // Add spacing between rows (not after the last one)
-                    if idx < count - 1 {
-                        ui.add_space(SESSION_ROW_SPACING);
-                    }
-                }
+                // ── Row 1: Last session
+                let last_name = if has_history {
+                    rpc.session_history()
+                        .first()
+                        .map(|e| truncate_str(e.display_name(), 35))
+                        .unwrap_or_else(|| "Last session".to_string())
+                } else {
+                    "(none)".to_string()
+                };
+                let is_row_cursor = section_focused && sub_cursor == 1;
+                render_bracket_row(ui, row_h, &last_name, is_row_cursor);
             });
-    }
+        });
 
-    /// Fallback: draw a single active session card when no history is loaded.
-    fn draw_active_session_card(
-        &self,
-        ui: &mut egui::Ui,
-        rpc: &PiRpcClient,
-        focused: DashboardSection,
-    ) {
-        if let Some(session) = rpc.current_session() {
-            let session_focused = focused == DashboardSection::SessionList;
-            let (status_col, _) = match session.status {
-                crate::session::SessionStatus::Working => (STATUS_WORKING, STATUS_WORKING),
-                crate::session::SessionStatus::WaitingUserInput => (STATUS_WAITING, STATUS_WAITING),
-                crate::session::SessionStatus::Done => (STATUS_DONE, STATUS_DONE),
-            };
-
-            let section_frame = egui::Frame::default()
-                .fill(egui::Color32::BLACK)
-                .stroke(egui::Stroke::new(
-                    if session_focused { SESSION_CARD_BORDER_W_FOCUS } else { SESSION_CARD_BORDER_W_NORMAL },
-                    if session_focused { ACCENT_YELLOW } else { status_col },
-                ))
-                .rounding(egui::Rounding::same(SESSION_CARD_ROUNDING))
-                .inner_margin(egui::Margin::same(SESSION_CARD_PADDING));
-
-            section_frame.show(ui, |ui| {
-                ui.set_min_width(ui.available_width().max(0.0));
-                let title = truncate_two_lines(&session.title, SESSION_TITLE_MAX_CHARS);
-                let text_color = if session_focused { ACCENT } else { WHITE };
-                ui.label(
-                    egui::RichText::new(&title)
-                        .color(text_color)
-                        .size(FONT_BODY)
-                        .strong(),
-                );
-                ui.add_space(STATUS_DOT_LABEL_GAP);
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(
-                        egui::vec2(STATUS_DOT_DIAMETER, STATUS_DOT_DIAMETER),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().circle_filled(rect.center(), STATUS_DOT_RADIUS, status_col);
-                    ui.label(
-                        egui::RichText::new(session.status.label())
-                            .color(status_col)
-                            .size(FONT_SMALL),
-                    );
-                });
-            });
-        }
+        ui.add_space(SECTION_SPACING_Y);
     }
 
     // ─ New Session button ────────────────────────────────────────────────
@@ -348,83 +253,93 @@ impl Dashboard {
         );
 
         let painter = ui.painter();
-        
-        // Bracket color depends on focus
+
+        // Bracket color and + color depend on focus
         let bracket_color = if new_session_focused { ACCENT_YELLOW } else { DIM };
+        let plus_color = if new_session_focused { ACCENT } else { WHITE };
         let bracket_stroke = egui::Stroke::new(NEW_SESSION_BTN_BORDER_W, bracket_color);
-        
-        let bracket_h = NEW_SESSION_BTN_SIZE * 0.6; // brackets height
-        let bracket_w = 3.0; // bracket thickness
-        let bracket_indent = NEW_SESSION_BTN_SIZE * 0.15; // horizontal indent
-        
-        // Left bracket [ position
+
+        let bracket_h = NEW_SESSION_BTN_SIZE * 0.6;
+        let bracket_w = 3.0;
+        let bracket_indent = NEW_SESSION_BTN_SIZE * 0.15;
+
+        // Left [
         let left_x = rect.min.x + bracket_indent;
         let left_top = rect.center().y - bracket_h / 2.0;
         let left_bottom = rect.center().y + bracket_h / 2.0;
-        
-        // Draw left bracket [
-        painter.line_segment([
-            egui::pos2(left_x, left_top),
-            egui::pos2(left_x, left_bottom),
-        ], bracket_stroke);
-        painter.line_segment([
-            egui::pos2(left_x, left_top),
-            egui::pos2(left_x + bracket_w, left_top),
-        ], bracket_stroke);
-        painter.line_segment([
-            egui::pos2(left_x, left_bottom),
-            egui::pos2(left_x + bracket_w, left_bottom),
-        ], bracket_stroke);
-        
-        // Right bracket ] position
+
+        painter.line_segment([egui::pos2(left_x, left_top), egui::pos2(left_x, left_bottom)], bracket_stroke);
+        painter.line_segment([egui::pos2(left_x, left_top), egui::pos2(left_x + bracket_w, left_top)], bracket_stroke);
+        painter.line_segment([egui::pos2(left_x, left_bottom), egui::pos2(left_x + bracket_w, left_bottom)], bracket_stroke);
+
+        // Right ]
         let right_x = rect.max.x - bracket_indent;
-        
-        // Draw right bracket ]
-        painter.line_segment([
-            egui::pos2(right_x, left_top),
-            egui::pos2(right_x, left_bottom),
-        ], bracket_stroke);
-        painter.line_segment([
-            egui::pos2(right_x, left_top),
-            egui::pos2(right_x - bracket_w, left_top),
-        ], bracket_stroke);
-        painter.line_segment([
-            egui::pos2(right_x, left_bottom),
-            egui::pos2(right_x - bracket_w, left_bottom),
-        ], bracket_stroke);
-        
-        // + symbol in center (smaller, not bold, cyan when focused)
+        painter.line_segment([egui::pos2(right_x, left_top), egui::pos2(right_x, left_bottom)], bracket_stroke);
+        painter.line_segment([egui::pos2(right_x, left_top), egui::pos2(right_x - bracket_w, left_top)], bracket_stroke);
+        painter.line_segment([egui::pos2(right_x, left_bottom), egui::pos2(right_x - bracket_w, left_bottom)], bracket_stroke);
+
+        // + symbol centered
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             "+",
             egui::FontId::proportional(NEW_SESSION_BTN_PLUS_SIZE),
-            if new_session_focused { ACCENT } else { WHITE },
+            plus_color,
         );
     }
 }
 
 // ─ helpers ─────────────────────────────────────────────────────────────
 
-fn visible_sections(has_history: bool) -> Vec<DashboardSection> {
-    let mut sections = vec![DashboardSection::ModelName];
-    if has_history {
-        sections.push(DashboardSection::SessionList);
-    }
-    sections.push(DashboardSection::NewSession);
-    sections
-}
+/// Render a single row with [ ] brackets styling.
+fn render_bracket_row(
+    ui: &mut egui::Ui,
+    row_h: f32,
+    text: &str,
+    is_cursor: bool,
+) {
+    let text_color = if is_cursor { ACCENT } else { WHITE };
+    let bracket_color = if is_cursor { ACCENT_YELLOW } else { DIM };
 
-fn truncate_two_lines(text: &str, max_chars_per_line: usize) -> String {
-    if text.len() <= max_chars_per_line {
-        return text.to_string();
-    }
-    let line1 = if text.len() > max_chars_per_line {
-        format!("{}…", &text[..max_chars_per_line.saturating_sub(1)])
-    } else {
-        text.to_string()
-    };
-    format!("{}\n", line1)
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), row_h),
+        egui::Sense::hover(),
+    );
+
+    let painter = ui.painter();
+
+    // [ ] brackets
+    let stroke = egui::Stroke::new(SESSION_ROW_BORDER_W_NORMAL, bracket_color);
+    let w = 3.0;
+    let h = row_h * 0.7;
+    let y_top = rect.center().y - h / 2.0;
+    let y_bot = rect.center().y + h / 2.0;
+    let indent = 4.0;
+
+    // Left [
+    let lx = rect.min.x + indent;
+    painter.line_segment([egui::pos2(lx, y_top), egui::pos2(lx, y_bot)], stroke);
+    painter.line_segment([egui::pos2(lx, y_top), egui::pos2(lx + w, y_top)], stroke);
+    painter.line_segment([egui::pos2(lx, y_bot), egui::pos2(lx + w, y_bot)], stroke);
+
+    // Right ]
+    let rx = rect.max.x - indent;
+    painter.line_segment([egui::pos2(rx, y_top), egui::pos2(rx, y_bot)], stroke);
+    painter.line_segment([egui::pos2(rx, y_top), egui::pos2(rx - w, y_top)], stroke);
+    painter.line_segment([egui::pos2(rx, y_bot), egui::pos2(rx - w, y_bot)], stroke);
+
+    // Text inside
+    let inner_rect = rect.shrink(18.0);
+    ui.allocate_new_ui(
+        egui::UiBuilder::new().max_rect(inner_rect),
+        |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .color(text_color)
+                    .size(FONT_BODY),
+            );
+        },
+    );
 }
 
 fn truncate_str(text: &str, max_chars: usize) -> String {
@@ -433,74 +348,5 @@ fn truncate_str(text: &str, max_chars: usize) -> String {
     } else {
         let s: String = text.chars().take(max_chars.saturating_sub(1)).collect();
         format!("{}…", s)
-    }
-}
-
-/// Draw a dashed rect: black fill + dashed border.
-fn draw_dashed_rect(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    fill: egui::Color32,
-    stroke_color: egui::Color32,
-    dash_len: f32,
-    gap_len: f32,
-    stroke_width: f32,
-    rounding: f32,
-) {
-    painter.rect_filled(rect, egui::Rounding::same(rounding), fill);
-
-    let r = rounding.min(rect.width() / 2.0).min(rect.height() / 2.0);
-    let stroke = egui::Stroke::new(stroke_width, stroke_color);
-
-    draw_dashed_line(painter, egui::pos2(rect.min.x + r, rect.min.y), egui::pos2(rect.max.x - r, rect.min.y), stroke, dash_len, gap_len);
-    draw_dashed_line(painter, egui::pos2(rect.max.x, rect.min.y + r), egui::pos2(rect.max.x, rect.max.y - r), stroke, dash_len, gap_len);
-    draw_dashed_line(painter, egui::pos2(rect.max.x - r, rect.max.y), egui::pos2(rect.min.x + r, rect.max.y), stroke, dash_len, gap_len);
-    draw_dashed_line(painter, egui::pos2(rect.min.x, rect.max.y - r), egui::pos2(rect.min.x, rect.min.y + r), stroke, dash_len, gap_len);
-
-    if r > 2.0 {
-        let steps = 8;
-        for corner in 0..4 {
-            let center = match corner {
-                0 => egui::pos2(rect.min.x + r, rect.min.y + r),
-                1 => egui::pos2(rect.max.x - r, rect.min.y + r),
-                2 => egui::pos2(rect.max.x - r, rect.max.y - r),
-                3 => egui::pos2(rect.min.x + r, rect.max.y - r),
-                _ => unreachable!(),
-            };
-            let start_angle = corner as f32 * std::f32::consts::FRAC_PI_2;
-            for i in 0..steps {
-                let a0 = start_angle + std::f32::consts::FRAC_PI_2 * i as f32 / steps as f32;
-                let a1 = start_angle + std::f32::consts::FRAC_PI_2 * (i + 1) as f32 / steps as f32;
-                let p0 = egui::pos2(center.x + r * a0.cos(), center.y + r * a0.sin());
-                let p1 = egui::pos2(center.x + r * a1.cos(), center.y + r * a1.sin());
-                painter.line_segment([p0, p1], stroke);
-            }
-        }
-    }
-}
-
-fn draw_dashed_line(
-    painter: &egui::Painter,
-    from: egui::Pos2,
-    to: egui::Pos2,
-    stroke: egui::Stroke,
-    dash_len: f32,
-    gap_len: f32,
-) {
-    let dx = to.x - from.x;
-    let dy = to.y - from.y;
-    let total_len = (dx * dx + dy * dy).sqrt();
-    if total_len < 1.0 { return; }
-
-    let dir = egui::vec2(dx / total_len, dy / total_len);
-    let cycle = dash_len + gap_len;
-    let mut t = 0.0;
-
-    while t < total_len {
-        let dash_end = (t + dash_len).min(total_len);
-        let p0 = egui::pos2(from.x + dir.x * t, from.y + dir.y * t);
-        let p1 = egui::pos2(from.x + dir.x * dash_end, from.y + dir.y * dash_end);
-        painter.line_segment([p0, p1], stroke);
-        t += cycle;
     }
 }

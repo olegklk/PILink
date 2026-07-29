@@ -15,10 +15,12 @@ use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
     hint_select_back, hint_voice, hint_text, hint_scroll_back, hint_project};
 use crate::model_selector::ModelSelector;
+use crate::cursor_list::CursorList;
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
 use crate::screen_header::ScreenHeader;
 use crate::session::PiRpcClient;
+use crate::sessions_view::SessionsView;
 use crate::stt::SttPhase;
 use crate::voice_input::VoiceInput;
 use crate::theme::*;
@@ -40,6 +42,7 @@ pub enum Mode {
     NewSession,
     SessionView,
     ModelSelector,
+    SessionsView,
     ProjectSelector,
     KeyboardInput,
 }
@@ -73,6 +76,8 @@ pub struct App {
     session_scroll: usize,
     /// Model selector component.
     model_selector: ModelSelector,
+    /// Cursor list for SessionsView.
+    sessions_list: CursorList,
     /// Current dialog overlay.
     dialog: Dialog,
     /// Project manager — tracks recent projects and the current working directory.
@@ -104,6 +109,7 @@ impl App {
             draft: None,
             session_scroll: 0,
             model_selector: ModelSelector::new(),
+            sessions_list: CursorList::new(),
             dialog: Dialog::None,
             project_manager,
             osk_state: OskState::new(),
@@ -173,46 +179,21 @@ impl App {
 
         match &self.mode {
             Mode::Dashboard => {
-                let has_history = self.rpc.has_history();
-                let session_count = self.rpc.session_history().len();
+                // Tab cycles focus: Model → Sessions → NewSession → Model
+                if tab {
+                    self.dashboard.cycle_focus();
+                }
+
+                // Up/Down with boundary crossing between sections
                 if up {
-                    if self.dashboard.focused_section(has_history) == DashboardSection::SessionList
-                        && self.dashboard.session_list_up(session_count)
-                    {
-                        // Handled by session cursor
-                    } else {
-                        self.dashboard.focus_up(has_history);
-                    }
+                    self.dashboard.focus_up();
                 }
                 if down {
-                    if self.dashboard.focused_section(has_history) == DashboardSection::SessionList
-                        && self.dashboard.session_list_down(session_count)
-                    {
-                        // Handled by session cursor
-                    } else {
-                        self.dashboard.focus_down(has_history);
-                    }
+                    self.dashboard.focus_down();
                 }
-                // PageUp/PageDown move between sections too.
-                if page_up { self.dashboard.focus_up(has_history); }
-                if page_down { self.dashboard.focus_down(has_history); }
-                
-                // Tab switches between ModelName and SessionList focus
-                if tab {
-                    match self.dashboard.focused_section(has_history) {
-                        DashboardSection::ModelName => {
-                            self.dashboard.focus_down(has_history); // Move to SessionList
-                        }
-                        DashboardSection::SessionList => {
-                            self.dashboard.focus_up(has_history); // Move back to ModelName
-                        }
-                        _ => {}
-                    }
-                }
-                
+
                 if toggle {
-                    let section = self.dashboard.focused_section(has_history);
-                    match section {
+                    match self.dashboard.focused_section() {
                         DashboardSection::ModelName => {
                             self.model_selector.sync_with_current(
                                 self.rpc.available_models(),
@@ -220,14 +201,20 @@ impl App {
                             );
                             self.mode = Mode::ModelSelector;
                         }
-                        DashboardSection::SessionList => {
-                            // Load session messages from file
-                            let cursor = self.dashboard.session_cursor();
-                            if let Some(entry) = self.rpc.session_history().get(cursor) {
-                                let file_path = entry.file.clone();
-                                self.rpc.load_session_messages(&file_path);
-                                self.session_scroll = 0;
-                                self.mode = Mode::SessionView;
+                        DashboardSection::Sessions => {
+                            let sub = self.dashboard.session_sub_cursor();
+                            if sub == 0 {
+                                // "All sessions" → SessionsView
+                                self.sessions_list.set_cursor(0, self.rpc.session_history().len());
+                                self.mode = Mode::SessionsView;
+                            } else {
+                                // "Last session" → load first (most recent) session
+                                if let Some(entry) = self.rpc.session_history().first() {
+                                    let file_path = entry.file.clone();
+                                    self.rpc.load_session_messages(&file_path);
+                                    self.session_scroll = 0;
+                                    self.mode = Mode::SessionView;
+                                }
                             }
                         }
                         DashboardSection::NewSession => {
@@ -257,6 +244,25 @@ impl App {
                         self.rpc.set_model(m);
                     }
                     self.mode = Mode::Dashboard;
+                }
+                if back {
+                    self.mode = Mode::Dashboard;
+                }
+            }
+            Mode::SessionsView => {
+                let n = self.rpc.session_history().len();
+                if up { self.sessions_list.focus_up(n); }
+                if down { self.sessions_list.focus_down(n); }
+                if page_up { self.sessions_list.page_up(n); }
+                if page_down { self.sessions_list.page_down(n); }
+                if toggle {
+                    // Open the selected session
+                    if let Some(entry) = self.rpc.session_history().get(self.sessions_list.cursor()) {
+                        let file_path = entry.file.clone();
+                        self.rpc.load_session_messages(&file_path);
+                        self.session_scroll = 0;
+                        self.mode = Mode::SessionView;
+                    }
                 }
                 if back {
                     self.mode = Mode::Dashboard;
@@ -1301,6 +1307,17 @@ impl eframe::App for App {
             }
             Mode::ModelSelector => {
                 self.draw_model_selector(ctx);
+            }
+            Mode::SessionsView => {
+                if let Some(cursor) = SessionsView::draw(&mut self.sessions_list, ctx, &self.rpc) {
+                    // User pressed A — open that session
+                    if let Some(entry) = self.rpc.session_history().get(cursor) {
+                        let file_path = entry.file.clone();
+                        self.rpc.load_session_messages(&file_path);
+                        self.session_scroll = 0;
+                        self.mode = Mode::SessionView;
+                    }
+                }
             }
             Mode::SessionView => {
                 self.draw_session_view(ctx);

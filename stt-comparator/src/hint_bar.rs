@@ -82,6 +82,14 @@ fn key_edit() -> &'static str {
     "Tab"
 }
 
+fn key_switch() -> &'static str {
+    // Tab on Mac, Select on Anbernic
+    match platform::current() {
+        Platform::Mac => "Tab",
+        Platform::Anbernic => "Select",
+    }
+}
+
 /// The Navigate key (d-pad / arrows) is the same on both platforms.
 fn key_navigate() -> &'static str {
     "↑↓"
@@ -192,13 +200,22 @@ impl HintBar {
 //
 // Every scrollable screen also advertises pageUp / pageDown.
 
-/// Navigate / Select / Exit / pageUp / pageDown — used by Dashboard.
+/// Navigate / Switch / Select / Exit — used by Dashboard.
 pub fn hint_navigate() -> Vec<HintButton> {
     vec![
         HintButton::new(key_navigate(), "Scroll"),
-        HintButton::new(key_edit(), "Switch"),
+        HintButton::new(key_switch(), "Switch"),
         HintButton::new(key_select(), "Select"),
         HintButton::new(key_back(), "Exit")
+    ]
+}
+
+/// Navigate / Select / Back — used by SessionsView.
+pub fn hint_sessions() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_navigate(), "Navigate"),
+        HintButton::new(key_select(), "Open"),
+        HintButton::new(key_back(), "Back")
     ]
 }
 

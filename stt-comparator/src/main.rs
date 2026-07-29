@@ -20,6 +20,7 @@ mod platform;
 mod project_manager;
 mod screen_header;
 mod session;
+mod sessions_view;
 mod stt;
 mod theme;
 mod voice_input;
