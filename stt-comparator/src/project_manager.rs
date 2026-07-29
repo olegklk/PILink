@@ -15,17 +15,32 @@ const CONFIG_FILE: &str = "config.json";
 
 // ── Config JSON (hand-parsed, no serde) ────────────────────────────────
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct ProjectConfig {
     default_project: Option<String>,
     recent_projects: Vec<String>,
+    /// If true, the app stops every harness it spawned when exiting.
+    /// Defaults to true so a normal exit leaves no orphan relays.
+    stop_harness_on_exit: bool,
+}
+
+impl Default for ProjectConfig {
+    fn default() -> Self {
+        Self {
+            default_project: None,
+            recent_projects: Vec::new(),
+            stop_harness_on_exit: true,
+        }
+    }
 }
 
 impl ProjectConfig {
     fn from_json(json: &str) -> Self {
         let default_project = json_str_field(json, "default_project");
         let recent_projects = json_str_array(json, "recent_projects");
-        Self { default_project, recent_projects }
+        let stop_harness_on_exit = json_bool_field(json, "stop_harness_on_exit")
+            .unwrap_or(true);
+        Self { default_project, recent_projects, stop_harness_on_exit }
     }
 
     fn to_json(&self) -> String {
@@ -36,6 +51,11 @@ impl ProjectConfig {
             None => s.push_str("  \"default_project\": null,"),
         }
         s.push('\n');
+
+        s.push_str(&format!(
+            "  \"stop_harness_on_exit\": {},\n",
+            self.stop_harness_on_exit
+        ));
 
         s.push_str("  \"recent_projects\": [\n");
         for (i, p) in self.recent_projects.iter().enumerate() {
@@ -100,6 +120,17 @@ impl ProjectManager {
         self.config.recent_projects.insert(0, path.clone());
         self.config.recent_projects.truncate(MAX_RECENT);
         self.config.default_project = Some(path);
+        let _ = self.save();
+    }
+
+    /// Whether harnesses spawned by this app should be stopped on exit.
+    pub fn stop_harness_on_exit(&self) -> bool {
+        self.config.stop_harness_on_exit
+    }
+
+    /// Toggle the stop-on-exit lifecycle setting (persisted).
+    pub fn set_stop_harness_on_exit(&mut self, on: bool) {
+        self.config.stop_harness_on_exit = on;
         let _ = self.save();
     }
 
@@ -183,6 +214,21 @@ fn json_str_field(json: &str, key: &str) -> Option<String> {
     }
 }
 
+/// Extract a top-level boolean field from JSON.
+fn json_bool_field(json: &str, key: &str) -> Option<bool> {
+    let pattern = format!("\"{}\"", key);
+    let pos = json.find(&pattern)?;
+    let after = &json[pos + pattern.len()..];
+    let after_colon = after.trim_start().strip_prefix(':')?.trim_start();
+    if after_colon.starts_with("true") {
+        Some(true)
+    } else if after_colon.starts_with("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// Extract a top-level array of strings from JSON.
 fn json_str_array(json: &str, key: &str) -> Vec<String> {
     let pattern = format!("\"{}\"", key);
@@ -241,6 +287,7 @@ mod tests {
                 "/home/user/project".to_string(),
                 "/home/user/other".to_string(),
             ],
+            stop_harness_on_exit: true,
         };
         let json = cfg.to_json();
         let cfg2 = ProjectConfig::from_json(&json);
@@ -259,6 +306,19 @@ mod tests {
         let cfg = ProjectConfig::from_json(json);
         assert_eq!(cfg.default_project, None);
         assert_eq!(cfg.recent_projects, vec!["/a/b"]);
+        // missing field defaults to true
+        assert!(cfg.stop_harness_on_exit);
+    }
+
+    #[test]
+    fn test_stop_harness_on_exit_roundtrip() {
+        let cfg = ProjectConfig {
+            default_project: None,
+            recent_projects: vec![],
+            stop_harness_on_exit: false,
+        };
+        let back = ProjectConfig::from_json(&cfg.to_json());
+        assert!(!back.stop_harness_on_exit);
     }
 
     #[test]

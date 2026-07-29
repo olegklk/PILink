@@ -16,6 +16,7 @@ use crate::hint_bar::{HintBar, HintButton,
     hint_select_back, hint_voice, hint_text, hint_scroll_back, hint_project};
 use crate::model_selector::ModelSelector;
 use crate::cursor_list::CursorList;
+use crate::harness_registry;
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
 use crate::screen_header::ScreenHeader;
@@ -93,12 +94,10 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         let project_manager = ProjectManager::new();
-        let mut rpc = PiRpcClient::new();
-        // Restore the project path from the last session so relay uses the
-        // correct --cwd when PI is launched.
-        if let Some(path) = project_manager.current_project_path() {
-            rpc.set_project_path(Some(path.to_string()));
-        }
+        let rpc = PiRpcClient::new();
+        // Multi-harness: the user picks a project from the selector, which
+        // reattaches to / spawns a persistent harness for that cwd. We do NOT
+        // auto-connect to a default relay on startup.
         Self {
             born: Instant::now(),
             mode: Mode::ProjectSelector,
@@ -336,8 +335,10 @@ impl App {
                 }
             }
             Mode::ProjectSelector => {
-                // List = recent projects + [+]
-                let projects = self.project_manager.recent_projects();
+                // List = recent projects + [+]. Clone to an owned Vec so the
+                // immutable borrow of project_manager ends before we mutate it
+                // (select_project) below.
+                let projects = self.project_manager.recent_projects().to_vec();
                 let total = projects.len() + 1; // last item is always [+]
                 let cursor = self.project_selector_cursor;
 
@@ -354,15 +355,10 @@ impl App {
                 if toggle {
                     let c = self.project_selector_cursor;
                     if c < projects.len() {
-                        // Select an existing project → Dashboard.
+                        // Select an existing project → reattach to / spawn a
+                        // warm harness for that cwd, then go to the Dashboard.
                         let new_path = projects[c].clone();
-                        let current = self.project_manager.current_project_path()
-                            .map(|s| s.to_string());
-                        if current.as_deref() != Some(new_path.as_str()) {
-                            // Path changed → tell relay to use new cwd and reconnect.
-                            self.rpc.close_session();
-                            self.rpc.set_project_path(Some(new_path.clone()));
-                        }
+                        self.rpc.connect_by_cwd(&new_path);
                         self.project_manager.select_project(&new_path);
                         self.mode = Mode::Dashboard;
                     } else {
@@ -376,9 +372,35 @@ impl App {
                     }
                 }
 
-                // B = exit (only makes sense if a default project is set)
+                // Y = stop the harness for the focused project (if running).
+                if clear {
+                    let c = self.project_selector_cursor;
+                    if c < projects.len() {
+                        let p = projects[c].clone();
+                        if harness_registry::is_harness_running(&p) {
+                            eprintln!("[PI Link] stop harness for {}", p);
+                            PiRpcClient::stop_harness(&p);
+                        }
+                    }
+                }
+
+                // Tab = toggle stop-on-exit lifecycle (persisted).
+                if tab {
+                    let on = !self.project_manager.stop_harness_on_exit();
+                    self.project_manager.set_stop_harness_on_exit(on);
+                    eprintln!("[PI Link] stop_harness_on_exit = {}", on);
+                }
+
+                // B = exit (only makes sense if a default project is set).
+                // On exit, stop every harness this app spawned if the lifecycle
+                // toggle is on, so a normal exit leaves no orphan relays.
                 if back && self.project_manager.current_project_path().is_some() {
                     eprintln!("[PI Link] exit from project selector");
+                    if self.project_manager.stop_harness_on_exit() {
+                        for cwd in self.rpc.spawned_harnesses().to_vec() {
+                            PiRpcClient::stop_harness(&cwd);
+                        }
+                    }
                     std::process::exit(0);
                 }
             }
@@ -453,8 +475,7 @@ impl App {
                     // X = confirm
                     if submit && !self.osk_state.text().is_empty() {
                         let path = self.osk_state.text().to_string();
-                        self.rpc.close_session();
-                        self.rpc.set_project_path(Some(path.clone()));
+                        self.rpc.connect_by_cwd(&path);
                         self.project_manager.select_project(&path);
                         self.osk_state.clear();
                         self.mode = Mode::Dashboard;
@@ -511,8 +532,7 @@ impl App {
                     // X = confirm
                     if submit && !self.osk_state.text().is_empty() {
                         let path = self.osk_state.text().to_string();
-                        self.rpc.close_session();
-                        self.rpc.set_project_path(Some(path.clone()));
+                        self.rpc.connect_by_cwd(&path);
                         self.project_manager.select_project(&path);
                         self.osk_state.clear();
                         self.mode = Mode::Dashboard;
@@ -906,7 +926,15 @@ impl App {
                     }),
             )
             .show(ctx, |ui| {
-                ScreenHeader::new("Select Project").draw(ui, &self.rpc);
+                let stop_on_exit = self.project_manager.stop_harness_on_exit();
+                let (stop_lbl, stop_col) = if stop_on_exit {
+                    ("exit:stop", ACCENT_GREEN)
+                } else {
+                    ("exit:keep", MUTED)
+                };
+                ScreenHeader::new("Select Project")
+                    .trailing_text(stop_lbl, stop_col)
+                    .draw(ui, &self.rpc);
                 ui.add_space(SECTION_SPACING_Y);
 
                 let _content_h = ui.available_height() - HINT_BAR_RESERVED;
@@ -976,6 +1004,18 @@ impl App {
 
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 0.0;
+                                    // Running indicator: ● warm harness, ○ none.
+                                    let running = harness_registry::is_harness_running(proj_path);
+                                    let (dcol, dglyph) = if running {
+                                        (STATUS_DONE, "●")
+                                    } else {
+                                        (DIM, "○")
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(dglyph)
+                                            .color(dcol)
+                                            .size(FONT_GLYPH_BODY),
+                                    );
                                     if !glyph_part.is_empty() {
                                         ui.label(
                                             egui::RichText::new(&glyph_part)

@@ -270,14 +270,17 @@ pub fn hint_text() -> Vec<HintButton> {
     ]
 }
 
-/// Navigate / Select / Back / pgUp/pgDown — used by ProjectSelector.
+/// Navigate / Select / Stop / Toggle-exit / Back — used by ProjectSelector.
+///   Y      = stop the harness for the focused project (if running)
+///   Tab    = toggle stop-harness-on-exit lifecycle (persisted)
+///   B/Esc  = exit (stopping spawned harnesses if the toggle is on)
 pub fn hint_project() -> Vec<HintButton> {
     vec![
         HintButton::new(key_navigate(), "Navigate"),
         HintButton::new(key_select(), "Select"),
+        HintButton::new(key_clear(), "Stop"),
+        HintButton::new(key_edit(), "ExitTgl"),
         HintButton::new(key_back(), "Back"),
-        HintButton::new(key_page_up(), "⇅Switch"),
-        HintButton::new(key_page_down(), ""),
     ]
 }
 
