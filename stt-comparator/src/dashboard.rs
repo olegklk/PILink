@@ -393,13 +393,13 @@ impl Dashboard {
             egui::pos2(right_x - bracket_w, left_bottom),
         ], bracket_stroke);
         
-        // + symbol in center (smaller, not bold)
+        // + symbol in center (smaller, not bold, cyan when focused)
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             "+",
             egui::FontId::proportional(NEW_SESSION_BTN_PLUS_SIZE),
-            WHITE,
+            if new_session_focused { ACCENT } else { WHITE },
         );
     }
 }

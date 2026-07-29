@@ -1,29 +1,4 @@
 {
   "nextId": 6,
-  "tasks": [
-    {
-      "id": "4",
-      "subject": "Relay: scan session files during init and send history to client",
-      "description": "Add session scanning to relay: compute escaped path from cwd, scan ~/.pi/agent/sessions/<path>/, read first lines, send as init_sessions JSON to socket before relay loop.",
-      "status": "in_progress",
-      "activeForm": "Adding session scan to relay",
-      "metadata": {},
-      "blocks": [],
-      "blockedBy": [],
-      "createdAt": 1785277702172,
-      "updatedAt": 1785277707464
-    },
-    {
-      "id": "5",
-      "subject": "Load session history via RPC + style by role",
-      "description": "1. load_session → switch_session + get_messages\n2. handle_response → parse messages array (string/array content)\n3. MessageRole::ToolResult\n4. DrawSessionView with role-based styling + pulldown-cmark for markdown rendering",
-      "status": "in_progress",
-      "activeForm": "Implementing session history loading",
-      "metadata": {},
-      "blocks": [],
-      "blockedBy": [],
-      "createdAt": 1785279134612,
-      "updatedAt": 1785279138272
-    }
-  ]
+  "tasks": []
 }
