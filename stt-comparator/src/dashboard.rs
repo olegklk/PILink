@@ -190,52 +190,65 @@ impl Dashboard {
         let has_history = rpc.has_history();
         let history_count = rpc.session_history().len();
 
-        // Section frame — subtle border, darker fill
-        let section_frame = egui::Frame::default()
-            .fill(egui::Color32::from_rgb(8, 8, 12))
-            .stroke(egui::Stroke::new(
-                1.0,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 80),
-            ))
-            .rounding(egui::Rounding::same(8.0))
-            .inner_margin(egui::Margin::symmetric(6.0, 8.0));
+        // Calculate section height based on content
+        let row_h = 44.0;
+        let row_spacing = 6.0;
+        let frame_padding = 8.0 * 2.0; // top + bottom
+        let section_height = if !has_history || history_count == 0 {
+            // Single row
+            row_h + frame_padding
+        } else {
+            // Two rows with spacing
+            row_h * 2.0 + row_spacing + frame_padding
+        };
 
-        // Reserve remaining space before + button
-        let content_h = ui.available_height() - NEW_SESSION_BTN_SIZE;
+        // Reserve fixed height for the section (don't stretch)
+        ui.allocate_ui(egui::vec2(ui.available_width(), section_height), |ui| {
+            // Section frame — subtle border, darker fill
+            let section_frame = egui::Frame::default()
+                .fill(egui::Color32::from_rgb(8, 8, 12))
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 80),
+                ))
+                .rounding(egui::Rounding::same(8.0))
+                .inner_margin(egui::Margin::symmetric(6.0, 8.0));
 
-        section_frame.show(ui, |ui| {
-            ui.set_min_height(content_h.max(80.0));
-            ui.set_min_width(ui.available_width());
+            section_frame.show(ui, |ui| {
+                ui.vertical(|ui| {
+                    if !has_history || history_count == 0 {
+                        // No sessions — show single muted gray message
+                        let is_row_cursor = section_focused && sub_cursor == 0;
+                        render_bracket_row(ui, row_h, "No sessions", is_row_cursor, true);
+                    } else {
+                        // Has sessions — show 2 rows
+                        ui.spacing_mut().item_spacing.y = row_spacing;
 
-            let row_h = 44.0;
-            let row_spacing = 6.0;
+                        // ── Row 0: "All sessions..."
+                        // Show count if sessions exist
+                        let all_label = if has_history && history_count > 0 {
+                            format!("All sessions... ({})", history_count)
+                        } else {
+                            "All sessions...".to_string()
+                        };
+                        let is_row_cursor = section_focused && sub_cursor == 0;
+                        render_bracket_row(ui, row_h, &all_label, is_row_cursor, false);
 
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = row_spacing;
+                        ui.add_space(row_spacing);
 
-                // ── Row 0: "All sessions..."
-                // Show count if sessions exist
-                let all_label = if has_history && history_count > 0 {
-                    format!("All sessions... ({})", history_count)
-                } else {
-                    "All sessions...".to_string()
-                };
-                let is_row_cursor = section_focused && sub_cursor == 0;
-                render_bracket_row(ui, row_h, &all_label, is_row_cursor);
-
-                ui.add_space(row_spacing);
-
-                // ── Row 1: Last session
-                let last_name = if has_history {
-                    rpc.session_history()
-                        .first()
-                        .map(|e| truncate_str(e.display_name(), 35))
-                        .unwrap_or_else(|| "Last session".to_string())
-                } else {
-                    "(none)".to_string()
-                };
-                let is_row_cursor = section_focused && sub_cursor == 1;
-                render_bracket_row(ui, row_h, &last_name, is_row_cursor);
+                        // ── Row 1: Last session
+                        let last_name = if has_history {
+                            rpc.session_history()
+                                .first()
+                                .map(|e| truncate_str(e.display_name(), 35))
+                                .unwrap_or_else(|| "Last session".to_string())
+                        } else {
+                            "(none)".to_string()
+                        };
+                        let is_row_cursor = section_focused && sub_cursor == 1;
+                        render_bracket_row(ui, row_h, &last_name, is_row_cursor, false);
+                    }
+                });
             });
         });
 
@@ -292,13 +305,21 @@ impl Dashboard {
 // ─ helpers ─────────────────────────────────────────────────────────────
 
 /// Render a single row with [ ] brackets styling.
+/// If muted=true, the text is displayed in DIM gray (for empty states like "No sessions").
 fn render_bracket_row(
     ui: &mut egui::Ui,
     row_h: f32,
     text: &str,
     is_cursor: bool,
+    muted: bool,
 ) {
-    let text_color = if is_cursor { ACCENT } else { WHITE };
+    let text_color = if is_cursor {
+        ACCENT
+    } else if muted {
+        DIM
+    } else {
+        WHITE
+    };
     let bracket_color = if is_cursor { ACCENT_YELLOW } else { DIM };
 
     let (rect, _) = ui.allocate_exact_size(
