@@ -29,6 +29,18 @@ tags: [log, meta]
 - **Фикс**: `wrap_width = content_rect.width()` захватывается ДО цикла сообщений; передаётся в `render_message` → `render_markdown` → `md_flush_paragraph`; `LayoutJob::wrap.max_width` использует `wrap_width`, а не `ui.available_width()`
 - **Файлы**: `src/app.rs` (draw_session_view, render_message, render_markdown, md_flush_paragraph)
 
+## [2026-07-30] fix | ROOT CAUSE left-shift: oversized galley + Region::expand_to_include_rect
+- **Симптом**: после строки с длинным путём `/Users/...` ВСЕ последующие строки сдвинуты влево (за cyan border)
+- **Репродукция**: `src/bin/repro_shift.rs` — лог координат показал `[user] rect = [[-7.7..]`, `[para3] = [[-7.7..]` — сдвиг max_rect.min.x с 18 на -7.7
+- **Механизм** (egui 0.29):
+  1. plain `ui.label(RichText)` → word-wrap `break_anywhere: false` → длинное «слово» (путь) = galley 629px > max_rect 604px
+  2. egui right-align'ит oversized виджет: rect = [-7.7 … 621.7] — левый край ЗА border
+  3. `Region::expand_to_include_rect` (`egui/src/layout.rs:57`) делает `max_rect = max_rect.union(rect)` → max_rect.min.x = -7.7 **навсегда**
+  4. cursor.min.x для следующих top_down виджетов = max_rect.min.x → сдвиг всех последующих сообщений
+- **Фикс**: ВСЕ текстовые пути (md paragraphs, ToolResult, User, System, code blocks) → LayoutJob с `break_anywhere: true` + явный max_width = wrap_width. Galley никогда не шире border → union не срабатывает
+- **Урок**: в egui max_rect — это SOFT max («try not to expand, but will if have to»); нельзя полагаться на него как на жёсткий clip
+- **Коммит**: 3cce83a
+
 ## [2026-07-30] fix | long-path shift: ToolResult paths stretch ScrollArea
 - **Симптом**: в конкретной сессии (с TTF font-сканом в ToolResult) сдвиг текста воспроизводится всегда на строке с `/Users/olegkolokolov/...`
 - **Причина**: `ui.label(RichText)` и LayoutJob по умолчанию `break_anywhere: false`; строка длиннее wrap_width без пробелов рендерится целиком → расширяет content_width
