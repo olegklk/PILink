@@ -120,16 +120,15 @@ Relay разбит на примитивы `_spawn_pi` / `_flush_leftover_and_sc
 
 - **`harness_registry.rs`** — discovery-слой (только для fallback/локального spawn). Registry: `~/.pi/agent/harnesses/<sanitized-cwd>.json` (`{cwd, port, pid, pi_pid, started_at, last_ping}`). `is_harness_running(cwd)` жив, только если pid жив **И** порт слушает (защита от pid-reuse и stale-записей → stale-запись удаляется). `free_port()`, `pid_alive` (`kill -0`), `port_listening`. Hand-rolled JSON (без serde).
 - **`PiRpcClient` (session.rs)**:
-  - `connect_by_cwd(cwd)` — точка входа переключения проекта. Спрашивает dispatcher (`harness_request`) → получает порт → подключается к `<dispatcher_host>:<port>` для RPC. **Fallback**: если dispatcher недоступен — локальный spawn `pi_relay.py --persistent` (Mac dev convenience), с reattach к локальному registry если harness уже стоит. `config.host/port` → порт harness → `poll()` реконнектит к harness.
+  - `connect_by_cwd(cwd)` — точка входа переключения проекта. Спрашивает dispatcher (`harness_request`) → получает порт → подключается к `<dispatcher_host>:<port>` для RPC. **Dispatcher обязателен**: если недоступен → `RpcState::Error("PI dispatcher not running …")`, **ничего не spawn-ится локально**. `config.host/port` → порт harness → `poll()` реконнектит к harness.
   - `dispatcher_rpc(cmd)` — one-shot JSONL запрос к dispatcher (`dispatcher_host:dispatcher_port`, snapshot исходного `PI_RPC_HOST:PI_RPC_PORT`). `dispatcher_harness_list()` — все статусы одним запросом.
-  - `stop_harness(cwd)` — `harness_stop` через dispatcher; fallback — локальный kill.
+  - `stop_harness(cwd)` — `harness_stop` через dispatcher.
   - `harness_status(cwd)` — статус через dispatcher.
-  - `spawned_harnesses()` — cwds, заспавленные локально (для stop-on-exit).
   - `poll()` авто-коннект **гейтится** `project_path.is_some()`.
-- **UI (app.rs)**: project selector показывает ● (зелёный, harness работает) / ○ (серый) перед каждой строкой — статусы кэшируются из `dispatcher_harness_list` (throttle ~1.5с). Выбор проекта → `connect_by_cwd`. Хидер показывает `exit:stop`/`exit:keep`.
-- **Lifecycle**: `stop_harness_on_exit: bool` (default true) в `ProjectConfig` (`~/.pi-link/config.json`). Tab в project selector = toggle. B/Esc (выход) → если toggle on, `stop_harness` для каждого spawned. Y в project selector = `stop_harness` для проекта под курсором.
+- **UI (app.rs)**: project selector показывает ● (зелёный, harness работает) / ○ (серый) перед каждой строкой — статусы кэшируются из `dispatcher_harness_list` (throttle ~1.5с). Если dispatcher недоступен — красный баннер «✗ PI dispatcher not running — start it on the host: python3 _stage/relay/pi_dispatcher.py --port N». Выбор проекта → `connect_by_cwd`. Хидер показывает `exit:stop`/`exit:keep`.
+- **Lifecycle**: `stop_harness_on_exit: bool` (default true) в `ProjectConfig` (`~/.pi-link/config.json`). Tab в project selector = toggle. B/Esc (выход) → если toggle on, `dispatcher_harness_list` + `stop_harness` для каждого harness-а (через dispatcher). Y в project selector = `stop_harness` для проекта под курсором.
 - **Hint bar** (`hint_project()`): Navigate / Select / Stop(Y) / ExitTgl(Tab) / Back.
-- **Интеграционный тест** (`connect_by_cwd_spawns_reattaches_and_stops`, `#[ignore]`): spawn stub-relay → registry → reattach (тот же порт) → stop → cleanup.
+- **Тест** (`connect_by_cwd_errors_when_dispatcher_unreachable`): без dispatcher `connect_by_cwd` ставит `Error("dispatcher not running")` и не подключается.
 
 ### git
 

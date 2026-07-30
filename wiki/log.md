@@ -696,3 +696,14 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 **Проверка:** dispatcher видит app-клиенты (harness_list для индикаторов). 49 тестов + ignored integration (fallback reattach) зелёные.
 
 **Запуск:** `python3 _stage/relay/pi_dispatcher.py --port 9900` на Mac, затем `cargo run` (Mac) или app на Anbernic с `PI_RPC_HOST=<mac-ip>`.
+
+## 2026-07-29 — Dispatcher обязателен; убран local-spawn fallback
+
+**Контекст:** Локальный fallback (spawn relay в app при недоступном dispatcher) нарушает логику — app не должен spawn-ить relay. Dispatcher — единая точка управления на обеих платформах.
+
+**Изменения:**
+- `session.rs`: `connect_by_cwd` — dispatcher-only. Если недоступен → `RpcState::Error("PI dispatcher not running at H:P — start it: python3 _stage/relay/pi_dispatcher.py --port P")`, ничего не spawn-ит. Удалён `spawn_local_harness`, `spawned_harnesses` (поле+метод), импорт `Command`. `stop_harness` — dispatcher-only.
+- `app.rs`: project selector показывает красный баннер «✗ PI dispatcher not running — start it on the host: python3 _stage/relay/pi_dispatcher.py --port N» если `dispatcher_harness_list` вернул None. Exit cleanup использует `dispatcher_harness_list` + `stop_harness` (через dispatcher), не локальный registry.
+- Тест: `connect_by_cwd_errors_when_dispatcher_unreachable` (заменил obsolete stub-relay integration test).
+
+**Проверка:** 50 тестов зелёные. App без dispatcher стартует чисто (баннер в project selector).
