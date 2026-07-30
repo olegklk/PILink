@@ -870,8 +870,8 @@ impl App {
                 // inner UI — text inside Frame::show { ... ScrollArea ... } was
                 // overflowing the viewport instead of wrapping.
                 //
-                // Frame fills ALL remaining height; HintBar is drawn as an
-                // overlay at the bottom (inside the frame's visual area).
+                // The frame stops above the hintbar area so the HintBar sits
+                // visually below the border, with HINT_BAR_GAP spacing.
                 let avail_w = ui.available_width().max(0.0);
                 let avail_h = ui.available_height().max(0.0);
 
@@ -882,9 +882,12 @@ impl App {
                     let corner_r = 8.0;
                     let pad = 6.0;
 
+                    // Border stops above the hintbar area so the bar sits
+                    // visually below the frame, not underneath it.
+                    let border_h = (avail_h - HINT_BAR_RESERVED).max(0.0);
                     let border_rect = egui::Rect::from_min_size(
                         egui::pos2(ui.cursor().min.x, ui.cursor().min.y),
-                        egui::vec2(avail_w, avail_h),
+                        egui::vec2(avail_w, border_h),
                     );
 
                     // Paint the rounded frame border.
@@ -895,8 +898,6 @@ impl App {
                     );
 
                     // Content area shrunk by the border padding.
-                    // Reserve extra at the bottom so HintBar (overlay) fits
-                    // inside the frame without covering messages.
                     let content_rect = egui::Rect::from_min_max(
                         egui::pos2(
                             border_rect.min.x + pad,
@@ -904,7 +905,7 @@ impl App {
                         ),
                         egui::pos2(
                             border_rect.max.x - pad,
-                            border_rect.max.y - pad - HINT_BAR_RESERVED,
+                            border_rect.max.y - pad,
                         ),
                     );
 
@@ -937,15 +938,15 @@ impl App {
                     self.session_scroll_offset = scroll_result.inner.state.offset.y;
                     self.session_page_step = page_step;
 
-                    // ── Bottom hint bar — overlay inside frame ───────────
+                    // ── Bottom hint bar — below the frame ───────────────
                     let hint_rect = egui::Rect::from_min_max(
                         egui::pos2(
                             border_rect.min.x + pad,
-                            border_rect.max.y - pad - HINT_BAR_RESERVED,
+                            border_rect.max.y + HINT_BAR_GAP,
                         ),
                         egui::pos2(
                             border_rect.max.x - pad,
-                            border_rect.max.y - pad,
+                            border_rect.max.y + HINT_BAR_GAP + HINT_BAR_HEIGHT,
                         ),
                     );
                     ui.allocate_new_ui(
@@ -955,9 +956,10 @@ impl App {
                         },
                     );
 
-                    // Advance cursor past the frame so the parent panel
-                    // doesn't try to place anything below it.
-                    ui.advance_cursor_after_rect(border_rect);
+                    // Advance cursor past both the frame and the hintbar
+                    // so the parent panel doesn't try to place anything below.
+                    let total_rect = border_rect.union(hint_rect);
+                    ui.advance_cursor_after_rect(total_rect);
                 }
             });
     }
