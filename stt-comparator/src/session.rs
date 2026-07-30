@@ -305,6 +305,14 @@ pub struct PiRpcClient {
 
     /// Instant of client creation (for elapsed time logging).
     created_at: std::time::Instant,
+
+    /// Cwd of a harness the user explicitly stopped via `stop_harness()`.
+    /// When this equals `project_path`, `poll()` suppresses auto-reconnect
+    /// until the user re-initiates a connection (e.g. selects the project
+    /// again, which calls `connect_by_cwd`).  Without this, stopping a
+    /// harness while the client is connected causes an infinite
+    /// "Connection refused" retry loop.
+    harness_stopped_for: Option<String>,
 }
 
 impl PiRpcClient {
@@ -337,6 +345,7 @@ impl PiRpcClient {
             created_at: std::time::Instant::now(),
             dispatcher_host,
             dispatcher_port,
+            harness_stopped_for: None,
         }
     }
 
@@ -613,6 +622,13 @@ impl PiRpcClient {
         // hammer the legacy default relay.
         match self.state {
             RpcState::Disconnected if self.project_path.is_some() => {
+                // If the user explicitly stopped the harness for this
+                // project, don't hammer the relay — stay disconnected until
+                // the user reconnects manually (connect_by_cwd / Enter on
+                // the project selector).
+                if self.harness_stopped_for.as_ref() == self.project_path.as_ref() {
+                    return;
+                }
                 self.try_connect();
                 if self.state == RpcState::Connected {
                     // Send init message to relay with the project path (cwd)
@@ -654,6 +670,12 @@ impl PiRpcClient {
                 // returned to accept() yet, so the first reconnect can be
                 // refused and we must keep retrying until it comes back.
                 if self.current_session.is_some() || self.project_path.is_some() {
+                    // If the user explicitly stopped the harness for this
+                    // project, don't keep retrying — wait for a manual
+                    // reconnect.
+                    if self.harness_stopped_for.as_ref() == self.project_path.as_ref() {
+                        return;
+                    }
                     self.try_connect();
                     if self.state == RpcState::Connected {
                         self.send_init_message();
@@ -750,6 +772,9 @@ impl PiRpcClient {
             // restart the connection-timeout window used by `model_availability`.
             self.models_handshake_done = false;
             self.first_poll_at = None;
+            // Clear the explicit-stop marker: the user is switching projects,
+            // so any prior stop intent is stale.
+            self.harness_stopped_for = None;
             self.project_path = path;
             self.history.clear(); // refilled by the relay's next init_sessions
         }
@@ -848,6 +873,9 @@ impl PiRpcClient {
         self.first_poll_at = None;
         self.history.clear();
         self.project_path = Some(cwd.clone());
+        // Clear the explicit-stop marker: the user is (re)connecting to
+        // this project, so reconnect-after-stop is expected again.
+        self.harness_stopped_for = None;
         self.config.host = host.clone();
         self.config.port = port;
 
@@ -880,11 +908,20 @@ impl PiRpcClient {
     }
 
     /// Stop a harness by asking the dispatcher to stop it.
+    ///
+    /// Also records the normalized cwd in `harness_stopped_for` so that
+    /// `poll()` won't auto-reconnect to this project after the relay kills
+    /// the (now-dead) TCP link — preventing the infinite
+    /// "Connection refused" retry loop.
     pub fn stop_harness(&mut self, cwd: &str) {
         let escaped = json_escape(cwd);
         let req = format!(r#"{{"type":"harness_stop","cwd":"{}"}}"#, escaped);
         if self.dispatcher_rpc(&req).is_some() {
             eprintln!("[harness] dispatcher stopped harness for {}", cwd);
+            // Mark this project as explicitly stopped. Normalize (~ →
+            // $HOME) so it matches the expanded `project_path` that
+            // `connect_by_cwd` stores.
+            self.harness_stopped_for = Some(Self::expand_tilde(cwd));
         }
     }
 

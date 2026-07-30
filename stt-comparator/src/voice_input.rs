@@ -135,9 +135,9 @@ impl VoiceInput {
         ui.horizontal(|ui| {
             let (status_text, status_col) = match &phase {
                 SttPhase::Loading => ("● LOADING MODEL", ACCENT_YELLOW),
-                SttPhase::Ready => ("● READY", ACCENT_GREEN),
+                SttPhase::Ready => ("● READY", ACCENT_PURPLE),
                 SttPhase::Listening => ("● LISTENING", ACCENT_RED),
-                SttPhase::Done => ("✓ DONE", ACCENT_GREEN),
+                SttPhase::Done => ("✓ DONE", ACCENT_PURPLE),
                 SttPhase::Failed(_) => ("✗ ERROR", ACCENT_RED),
             };
             ui.label(
@@ -151,7 +151,7 @@ impl VoiceInput {
                 let m = self.stt.metrics_text();
                 let mcol = match &phase {
                     SttPhase::Listening => ACCENT_YELLOW,
-                    SttPhase::Done => ACCENT_GREEN,
+                    SttPhase::Done => ACCENT_PURPLE,
                     SttPhase::Failed(_) => ACCENT_RED,
                     SttPhase::Loading => ACCENT_YELLOW,
                     _ => MUTED,

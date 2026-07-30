@@ -44,18 +44,14 @@ pub const STATUS_DONE: Color32     = Color32::from_rgb(96, 220, 250);    // gree
 /// per-font base size.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ActiveFont {    
-    Ithaca,
-    HomeVideo,
-    PressStart2P,
+    PiLinkBaseFont,    
 }
 
 impl ActiveFont {
     /// The string used as the egui `font_data` key (see `main.rs`).
     pub const fn name(self) -> &'static str {
         match self {            
-            ActiveFont::Ithaca => "ithaca",
-            ActiveFont::HomeVideo => "home_video",
-            ActiveFont::PressStart2P => "press_start_2p",
+            ActiveFont::PiLinkBaseFont => "PiLinkBaseFont",            
         }
     }
 
@@ -64,9 +60,7 @@ impl ActiveFont {
     /// active font has no registered bold variant.
     pub const fn bold_name(self) -> &'static str {
         match self {
-            ActiveFont::HomeVideo => "home_video_bold",
-            ActiveFont::Ithaca => "ithaca",          // no bold italic variant
-            ActiveFont::PressStart2P => "press_start_2p",
+            ActiveFont::PiLinkBaseFont => "PiLinkBaseFont_bold",            
         }
     }
 }
@@ -75,19 +69,17 @@ impl ActiveFont {
 /// `ACTIVE_FONT`. Use this in `LayoutJob` sections / `RichText::font_id` when
 /// calling `.strong()` so egui picks up the real bold glyphs (instead of
 /// synthesising a bold look from the regular font).
-pub const FONT_FAMILY_BOLD: &str = ActiveFont::HomeVideo.bold_name();
+pub const FONT_FAMILY_BOLD: &str = ActiveFont::PiLinkBaseFont.bold_name();
 
 /// The font that sits first in egui's `Proportional` / `Monospace` families —
 /// i.e. the primary UI font. Switch this to re-skin the app.
-pub const ACTIVE_FONT: ActiveFont = ActiveFont::Ithaca;
+pub const ACTIVE_FONT: ActiveFont = ActiveFont::PiLinkBaseFont;
 
 /// **Dictionary keyed by font**: the comfortable body-text size for each font.
 /// Ithaca renders small, so it needs a larger base than Press Start 2P.
 pub const fn font_base_size(font: ActiveFont) -> f32 {
     match font {
-        ActiveFont::HomeVideo => 14.0,
-        ActiveFont::Ithaca => 24.0,
-        ActiveFont::PressStart2P => 12.0,
+        ActiveFont::PiLinkBaseFont => 16.0,        
     }
 }
 
@@ -95,9 +87,8 @@ pub const fn font_base_size(font: ActiveFont) -> f32 {
 /// the font name used in `main.rs` (e.g. `"ithaca"`).
 pub fn font_base_size_by_name(name: &str) -> f32 {
     match name {
-        "home_video" => font_base_size(ActiveFont::HomeVideo),
-        "ithaca" => font_base_size(ActiveFont::Ithaca),
-        "press_start_2p" => font_base_size(ActiveFont::PressStart2P),
+        "PiLinkBaseFont" => font_base_size(ActiveFont::PiLinkBaseFont),
+        "PiLinkBaseFont_bold" => font_base_size(ActiveFont::PiLinkBaseFont),
         _ => font_base_size(ACTIVE_FONT),
     }
 }

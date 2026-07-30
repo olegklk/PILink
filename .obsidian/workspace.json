@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "wiki/rpc_client_implementation.md",
+                "file": "wiki/device_cheatsheet.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "rpc_client_implementation"
+              "title": "device_cheatsheet"
             }
           }
         ]
@@ -94,7 +94,7 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "wiki/rpc_client_implementation.md",
+                "file": "wiki/device_cheatsheet.md",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -104,7 +104,7 @@
                 "unlinkedCollapsed": true
               },
               "icon": "links-coming-in",
-              "title": "Backlinks for rpc_client_implementation"
+              "title": "Backlinks for device_cheatsheet"
             }
           },
           {
@@ -113,12 +113,12 @@
             "state": {
               "type": "outgoing-link",
               "state": {
-                "file": "wiki/rpc_client_implementation.md",
+                "file": "wiki/device_cheatsheet.md",
                 "linksCollapsed": false,
                 "unlinkedCollapsed": true
               },
               "icon": "links-going-out",
-              "title": "Outgoing links from rpc_client_implementation"
+              "title": "Outgoing links from device_cheatsheet"
             }
           },
           {
@@ -156,13 +156,13 @@
             "state": {
               "type": "outline",
               "state": {
-                "file": "wiki/rpc_client_implementation.md",
+                "file": "wiki/device_cheatsheet.md",
                 "followCursor": false,
                 "showSearch": false,
                 "searchQuery": ""
               },
               "icon": "lucide-list",
-              "title": "Outline of rpc_client_implementation"
+              "title": "Outline of device_cheatsheet"
             }
           }
         ]
@@ -185,17 +185,23 @@
   },
   "active": "3c49f3be8c0a5794",
   "lastOpenFiles": [
-    "Fonts/ithaca-font",
-    "Fonts/ithaca-font.zip",
-    "Fonts",
-    "untitled folder",
-    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/work-products.bin",
-    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/query-cache.bin",
-    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/f0rb1fvtlrqgtvn2ewthqimpl.o",
-    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/ervonr94qxxm3ujyhncw0vj98.o",
-    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/eq0x4c0ksww3hy19688zo2zgf.o",
-    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/enw76ebky9as4vuczwqzugvo3.o",
-    "stt-comparator/target/debug/incremental/pi_link-1q8z5tgkovsxs/s-hkufafxzpk-1cdqk37-70pumqoqpkjm171n7vo5vm8tc/ejs8w2gktpi8st082lqu5an0l.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/work-products.bin",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/query-cache.bin",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/f5i91l839fjuondc2mifvubc8.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/f31pxaofa5y8nmkenksaxh10b.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/f02s3jx29coijumf7v2swppn3.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/epu441dpe8u968gkm0uebyfob.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/ep1z6qtklp3c4x5l5wsi96v54.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/ennsrtxhekql568wq30r2oq1l.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/el65gwat28438ypph4j1m9k7d.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/eh5vfvuqubaa0lqd58b3ttr5f.o",
+    "stt-comparator/target/debug/incremental/pi_link-1xschea92zzz8/s-hkw2td6v5c-0m88loi-60a3colowkunccl1c3a5er7sb/efc2hw7896d4ylzo2i1hkbae7.o",
+    "wiki/markdown_rendering.md",
+    "wiki/session_view_debug.md",
+    "wiki/system_startup.md",
+    "wiki/index.md",
+    "wiki/device_cheatsheet.md",
+    "wiki/rpc_client_implementation.md",
     "wiki/project_selector_ui.md",
     "stt-comparator/target/doc/static.files/rust-logo-9a9549ea.svg",
     "stt-comparator/target/doc/static.files/favicon-32x32-eab170b8.png",
@@ -203,7 +209,6 @@
     "stt-comparator/target/doc/static.files/SourceSerif4-LICENSE-a2cfd9d5.md",
     "wiki/2026-01-10-keyboard-layout-fix.md",
     "wiki/model_selector_ui.md",
-    "wiki/device_cheatsheet.md",
     "wiki/ui_components.md",
     "TASKS/04-persist-draft.md",
     "TASKS/05-real-rpc-client.md",
@@ -211,10 +216,8 @@
     "IMG_3922.jpg",
     "IMG_3913.jpg",
     "IMG_3924.jpg",
-    "wiki/index.md",
     "TASKS/01-gamepad-navigation-test.md",
     "TASKS/02-new-session-test.md",
-    "skill-observations/log.md",
-    "wiki/rpc_client_implementation.md"
+    "skill-observations/log.md"
   ]
 }
