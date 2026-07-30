@@ -212,8 +212,15 @@ def scan_and_send_sessions(sock, cwd):
             continue
 
     msg = json.dumps({"type": "init_sessions", "entries": entries}, ensure_ascii=False) + '\n'
-    sock.sendall(msg.encode())
-    print(f"[relay] Sent {len(entries)} session entries for {session_dir_name}")
+    try:
+        sock.sendall(msg.encode())
+        print(f"[relay] Sent {len(entries)} session entries for {session_dir_name}")
+    except BlockingIOError:
+        # Should not happen when socket is in blocking mode (see persistent
+        # mode caller), but log explicitly so we can diagnose if it does.
+        print(f"[relay] ERROR: sendall(\"init_sessions\") raised BlockingIOError — "
+              f"client send buffer full? {len(entries)} entries for {session_dir_name}")
+        raise
 
 
 def read_session_messages(filepath, req_id=''):
@@ -244,6 +251,15 @@ def read_session_messages(filepath, req_id=''):
                         msg = obj.get('message', {})
                         role = msg.get('role', '')
                         content = msg.get('content', '')
+                        # content can be a string OR an array of content blocks
+                        if isinstance(content, list):
+                            parts = []
+                            for block in content:
+                                if isinstance(block, dict):
+                                    parts.append(block.get('text', block.get('content', '')))
+                                elif isinstance(block, str):
+                                    parts.append(block)
+                            content = '\n'.join(p for p in parts if p)
                         if role and content is not None:
                             messages.append({
                                 'role': role,
@@ -514,9 +530,11 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
         print(f"[relay] Using client PI command: {' '.join(pi_cmd_parts)}")
 
     pid = _spawn_pi(pty_master, pty_slave_fd, pi_cmd_parts, pi_cwd)
-    sock.setblocking(False)
-
+    # scan_and_send_sessions() uses sendall() — must run in blocking mode.
+    # Switch to non-blocking only after the init handshake completes.
+    sock.setblocking(True)
     _flush_leftover_and_scan(pty_master, sock, init_leftover, pi_cwd)
+    sock.setblocking(False)
     child_alive = _bridge_loop(pty_master, sock, pid)
     _reap_pi(pid, child_alive)
 
@@ -661,8 +679,15 @@ def main():
                         print(f"[relay] Warning: client cwd {client_cwd!r} differs "
                               f"from harness cwd {args.cwd!r}; scanning harness cwd")
                     scan_cwd = args.cwd or client_cwd
-                    conn.setblocking(False)
+                    # scan_and_send_sessions() uses sendall() which must not
+                    # run on a non-blocking socket — it would raise
+                    # BlockingIOError (silently swallowed) if the client's TCP
+                    # receive buffer is full, leaving the client stuck on
+                    # "Loading session…".  Use blocking mode for the init
+                    # handshake, then switch to non-blocking for bridge_loop.
+                    conn.setblocking(True)
                     _flush_leftover_and_scan(master_fd, conn, init_leftover, scan_cwd)
+                    conn.setblocking(False)
                     child_alive = _bridge_loop(master_fd, conn, pid)
                     if child_alive:
                         print(f"[relay] Connection #{client_no} closed; PI kept warm")

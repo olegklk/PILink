@@ -164,7 +164,7 @@ pub const PANEL_MARGIN_H: f32 = 12.0;
 /// Panel margin: top.
 pub const PANEL_MARGIN_TOP: f32 = 10.0;
 /// Panel margin: bottom.
-pub const PANEL_MARGIN_BOTTOM: f32 = 4.0;
+pub const PANEL_MARGIN_BOTTOM: f32 = 8.0;
 
 /// Horizontal item spacing between vertical sections.
 pub const SECTION_SPACING_Y: f32 = 6.0;
@@ -350,7 +350,7 @@ pub fn frame_fullscreen() -> egui::Frame {
         .fill(BG)
         .stroke(Stroke::new(2.0, ACCENT))
         .rounding(Rounding::same(8.0))
-        .inner_margin(egui::Margin::same(12.0))
+        .inner_margin(egui::Margin::same(8.0))
 }
 
 /// Hint-bar frame — dark, thin border, squarish corners.

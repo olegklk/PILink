@@ -12,6 +12,18 @@ tags: [log, meta]
 
 ---
 
+## [2026-07-30] fix | relay: sendall(\"init_sessions\") на non-blocking сокете → BlockingIOError
+
+**Симптом:** иногда при подключении к проекту сессия показывает "Loading session…" и никогда не загружается.
+
+**Причина:** в persistent mode relay делал `conn.setblocking(False)` ДО `_flush_leftover_and_scan()`. Внутри `scan_and_send_sessions()` вызывается `sock.sendall(init_sessions_msg)`. На non-blocking сокете, если send buffer заполнен (клиент не успевает читать), `sendall()` бросает `BlockingIOError`. Ошибка ловилась общим `except Exception` outer loop и проглатывалась — клиент никогда не получал `init_sessions`.
+
+**Фикс:** `conn.setblocking(True)` перед `_flush_leftover_and_scan()`, `conn.setblocking(False)` после. Тот же фикс в `relay_with_pty()` (default mode). Добавлен явный лог `BlockingIOError` в `scan_and_send_sessions()`.
+
+**Бонус:** relay `read_session_messages()` теперь обрабатывает `content` как массив content blocks (а не только строку), как это делает app-side `extract_message_text()`.
+
+---
+
 ## [2026-07-30] fix | «Loading session…» зависает, если соединение оборвалось после отправки команды
 
 **Симптом (после предыдущего фикса):** иногда сессия открывается и показывает сообщения, иногда — вечное «Loading session…».

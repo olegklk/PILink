@@ -63,10 +63,26 @@ App (session.rs)              Relay (pi_relay.py)           Файл на дис
 | `session_messages: ERROR reading file '...': ...` | ❌ Файл не найден / нет прав / ошибка чтения |
 | `session_messages: response sent (N bytes)` | ✅ Ответ отправлен клиенту |
 | `TCP client disconnected with N bytes unprocessed` | ⚠️ Клиент упал до получения ответа |
+| `ERROR: sendall("init_sessions") raised BlockingIOError` | ❌ non-blocking send failed — клиент не получил сессии |
 
 ---
 
 ## Типичные failure modes
+
+### 0. BlockingIOError при отправке init_sessions (non-blocking socket)
+
+**Причина (FIXED в commit TBD):** В persistent mode `conn.setblocking(False)` вызывался ДО `_flush_leftover_and_scan()`, который содержит `scan_and_send_sessions()` → `sock.sendall()`. На non-blocking сокете `sendall()` бросает `BlockingIOError` при заполнении send buffer, ошибка ловилась общим `except Exception` и проглатывалась. Клиент никогда не получал `init_sessions` → "Loading session…" навсегда.
+
+**Логи:**
+```
+[relay] Connection #1 from ...
+[relay] Init from client: cwd=...
+[relay] Sent N session entries for ...   ← этой строки НЕТ если ошибка
+```
+
+**Решение:** `conn.setblocking(True)` перед `_flush_leftover_and_scan()`, `conn.setblocking(False)` после. Тот же фикс применён в `relay_with_pty()` (default mode).
+
+---
 
 ### 1. Файл не существует / нет прав
 

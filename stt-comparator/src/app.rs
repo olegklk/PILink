@@ -73,8 +73,6 @@ pub struct App {
     text_input_buffer: Option<String>,
     /// Draft text (saved when exiting NewSession with unsent text).
     draft: Option<String>,
-    /// Scroll position for session view (page offset in messages).
-    session_scroll: usize,
     /// Model selector component.
     model_selector: ModelSelector,
     /// Cursor list for SessionsView.
@@ -96,6 +94,10 @@ pub struct App {
     /// Whether the dispatcher answered the last harness_list ping. When false
     /// the project selector shows a "start the dispatcher" banner.
     dispatcher_alive: bool,
+    /// Vertical scroll offset for the SessionView ScrollArea (set by keyboard ↑/↓/Q/Z).
+    session_scroll_offset: f32,
+    /// Pixel height of one "page" in SessionView (set during layout each frame).
+    session_page_step: f32,
 }
 
 impl App {
@@ -113,7 +115,6 @@ impl App {
             new_session_input: None,
             text_input_buffer: None,
             draft: None,
-            session_scroll: 0,
             model_selector: ModelSelector::new(),
             sessions_list: CursorList::new(),
             dialog: Dialog::None,
@@ -124,6 +125,8 @@ impl App {
             harness_running: HashMap::new(),
             harness_running_at: None,
             dispatcher_alive: true,
+            session_scroll_offset: 0.0,
+            session_page_step: 100.0, // updated each frame in draw_session_view
         }
     }
 
@@ -221,7 +224,7 @@ impl App {
                                 if let Some(entry) = self.rpc.session_history().first() {
                                     let file_path = entry.file.clone();
                                     self.rpc.load_session_messages(&file_path);
-                                    self.session_scroll = 0;
+                                    self.session_scroll_offset = 0.0;
                                     self.mode = Mode::SessionView;
                                 }
                             }
@@ -269,7 +272,7 @@ impl App {
                     if let Some(entry) = self.rpc.session_history().get(self.sessions_list.cursor()) {
                         let file_path = entry.file.clone();
                         self.rpc.load_session_messages(&file_path);
-                        self.session_scroll = 0;
+                        self.session_scroll_offset = 0.0;
                         self.mode = Mode::SessionView;
                     }
                 }
@@ -278,31 +281,14 @@ impl App {
                 }
             }
             Mode::SessionView => {
-                if up {
-                    // Page up in messages (single page step)
-                    if self.session_scroll > 0 {
-                        self.session_scroll -= 1;
-                    }
-                }
-                if down {
-                    // Page down in messages (single page step)
-                    if let Some(session) = self.rpc.current_session() {
-                        let max_page = (session.messages.len() / 4).max(0);
-                        if self.session_scroll < max_page {
-                            self.session_scroll += 1;
-                        }
-                    }
-                }
-                // PageUp/PageDown: larger jump (5 pages) for faster scrolling.
-                if page_up {
-                    self.session_scroll = self.session_scroll.saturating_sub(5);
-                }
-                if page_down {
-                    if let Some(session) = self.rpc.current_session() {
-                        let max_page = (session.messages.len() / 4).max(0);
-                        self.session_scroll = (self.session_scroll + 5).min(max_page);
-                    }
-                }
+                // Scroll by keyboard: ↑/↓ = one row, PageUp/PageDown (Q/Z) = one screen.
+                // LINE_STEP ≈ one row of FONT_BODY text; PAGE_STEP is updated in
+                // draw_session_view to match the messages area height.
+                const LINE_STEP: f32 = 18.0;
+                if up   { self.session_scroll_offset = (self.session_scroll_offset - LINE_STEP).max(0.0); }
+                if down { self.session_scroll_offset += LINE_STEP; }
+                if page_up   { self.session_scroll_offset = (self.session_scroll_offset - self.session_page_step).max(0.0); }
+                if page_down { self.session_scroll_offset += self.session_page_step; }
                 if back {
                     self.mode = Mode::Dashboard;
                 }
@@ -327,7 +313,7 @@ impl App {
                         }
                         self.text_input_buffer = None;
                         self.rpc.start_session(&current_text);
-                        self.session_scroll = 0;
+                        self.session_scroll_offset = 0.0;
                         self.mode = Mode::SessionView;
                     }
                 } else if back {
@@ -849,19 +835,6 @@ impl App {
             }
         };
 
-        let page_size = SESSION_PAGE_SIZE;
-        // Defensive clamp: `session_scroll` may be stale if `current_session`
-        // was asynchronously replaced with a shorter message list (streaming
-        // update, session reload). Without this `start` can exceed `len` and
-        // `&messages[start..end]` panics. `max_first` is the largest page index
-        // that still yields at least one message (or 0 when the list is empty).
-        let n = session.messages.len();
-        let max_first = n.saturating_sub(1) / page_size;
-        self.session_scroll = self.session_scroll.min(max_first);
-        let start = self.session_scroll * page_size;
-        let end = (start + page_size).min(n);
-        let visible = &session.messages[start..end];
-
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::default()
@@ -874,49 +847,118 @@ impl App {
                     }),
             )
             .show(ctx, |ui| {
-                // Reserve space for the bottom hint bar
-                let content_h = ui.available_height() - HINT_BAR_RESERVED;
+                // Header: session title (left) + live status (right, next to connection dot)
+                let (status_text, status_col) = match session.status {
+                    crate::session::SessionStatus::Working =>
+                        ("Working", STATUS_WORKING),
+                    crate::session::SessionStatus::WaitingUserInput =>
+                        ("Waiting Input", STATUS_WAITING),
+                    crate::session::SessionStatus::Done =>
+                        ("Done", STATUS_DONE),
+                };
+                ScreenHeader::new(&session.title)
+                    .title_color(WHITE)
+                    .trailing_text(status_text, status_col)
+                    .draw(ui, &self.rpc);
 
-                ui.allocate_ui(
-                    egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
-                    |ui| {
-                        // Header: session title (left) + live status (right, next to connection dot)
-                        let (status_text, status_col) = match session.status {
-                            crate::session::SessionStatus::Working =>
-                                ("Working", STATUS_WORKING),
-                            crate::session::SessionStatus::WaitingUserInput =>
-                                ("Waiting Input", STATUS_WAITING),
-                            crate::session::SessionStatus::Done =>
-                                ("Done", STATUS_DONE),
-                        };
-                        ScreenHeader::new(&session.title)
-                            .title_color(WHITE)
-                            .trailing_text(status_text, status_col)
-                            .draw(ui, &self.rpc);
+                ui.add_space(SECTION_SPACING_Y);
 
-                        ui.add_space(SECTION_SPACING_Y);
+                // Messages area with frame — full scroll, no pagination.
+                //
+                // We draw the cyan border via painter (NOT egui::Frame) because
+                // Frame does NOT reliably propagate width constraints to its
+                // inner UI — text inside Frame::show { ... ScrollArea ... } was
+                // overflowing the viewport instead of wrapping.
+                //
+                // Frame fills ALL remaining height; HintBar is drawn as an
+                // overlay at the bottom (inside the frame's visual area).
+                let avail_w = ui.available_width().max(0.0);
+                let avail_h = ui.available_height().max(0.0);
 
-                        // Messages area with frame
-                        let avail_h = ui.available_height();
-                        frame_fullscreen().show(ui, |ui| {
-                            ui.set_height(avail_h);
-                            ui.set_max_height(avail_h);
+                if avail_h > 0.0 {
+                    // Allocate the messages area and draw the rounded border.
+                    let border_color = ACCENT;
+                    let border_width = 2.0;
+                    let corner_r = 8.0;
+                    let pad = 6.0;
+
+                    let border_rect = egui::Rect::from_min_size(
+                        egui::pos2(ui.cursor().min.x, ui.cursor().min.y),
+                        egui::vec2(avail_w, avail_h),
+                    );
+
+                    // Paint the rounded frame border.
+                    ui.painter().rect_stroke(
+                        border_rect,
+                        corner_r,
+                        egui::Stroke::new(border_width, border_color),
+                    );
+
+                    // Content area shrunk by the border padding.
+                    // Reserve extra at the bottom so HintBar (overlay) fits
+                    // inside the frame without covering messages.
+                    let content_rect = egui::Rect::from_min_max(
+                        egui::pos2(
+                            border_rect.min.x + pad,
+                            border_rect.min.y + pad,
+                        ),
+                        egui::pos2(
+                            border_rect.max.x - pad,
+                            border_rect.max.y - pad - HINT_BAR_RESERVED,
+                        ),
+                    );
+
+                    // Allocate a child UI inside the content rect and put
+                    // a ScrollArea there.
+                    let scroll_in = self.session_scroll_offset;
+                    let page_step = content_rect.height();
+                    let scroll_result = ui.allocate_new_ui(
+                        egui::UiBuilder::new().max_rect(content_rect),
+                        |ui| {
                             egui::ScrollArea::vertical()
                                 .auto_shrink([false, false])
+                                .vertical_scroll_offset(scroll_in)
                                 .show(ui, |ui| {
-                                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                        ui.spacing_mut().item_spacing.y = MESSAGE_SPACING_Y;
-                                        for msg in visible {
-                                            render_message(ui, msg, ctx);
-                                        }
-                                    });
-                                });
-                        });
-                    },
-                );
+                                    ui.with_layout(
+                                        egui::Layout::top_down(egui::Align::LEFT),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.y =
+                                                MESSAGE_SPACING_Y;
+                                            for msg in &session.messages {
+                                                render_message(ui, msg, ctx);
+                                            }
+                                        },
+                                    );
+                                })
+                        },
+                    );
+                    // Persist current scroll offset so keyboard ↑/↓/Q/Z and
+                    // mouse-wheel updates stick between frames.
+                    self.session_scroll_offset = scroll_result.inner.state.offset.y;
+                    self.session_page_step = page_step;
 
-                // ── Bottom hint bar ─────────────────────────────────────
-                HintBar::show_from_slice(ui, &hint_scroll_back());
+                    // ── Bottom hint bar — overlay inside frame ───────────
+                    let hint_rect = egui::Rect::from_min_max(
+                        egui::pos2(
+                            border_rect.min.x + pad,
+                            border_rect.max.y - pad - HINT_BAR_RESERVED,
+                        ),
+                        egui::pos2(
+                            border_rect.max.x - pad,
+                            border_rect.max.y - pad,
+                        ),
+                    );
+                    ui.allocate_new_ui(
+                        egui::UiBuilder::new().max_rect(hint_rect),
+                        |ui| {
+                            HintBar::show_from_slice(ui, &hint_scroll_back());
+                        },
+                    );
+
+                    // Advance cursor past the frame so the parent panel
+                    // doesn't try to place anything below it.
+                    ui.advance_cursor_after_rect(border_rect);
+                }
             });
     }
 
@@ -1595,9 +1637,11 @@ fn render_message(ui: &mut egui::Ui, msg: &crate::session::Message, _ctx: &egui:
     use crate::session::MessageRole;
     match msg.role {
         MessageRole::User => {
-            ui.horizontal(|ui| {
+            // horizontal_wrapped: text continues on next line instead of
+            // overflowing past the right edge (plain horizontal = Extend).
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
-                    egui::RichText::new("❯ ").color(ACCENT).size(FONT_GLYPH_BODY).strong(),
+                    egui::RichText::new(" ").color(ACCENT).size(FONT_GLYPH_BODY).strong(),
                 );
                 ui.label(
                     egui::RichText::new(&msg.content)
@@ -1616,7 +1660,7 @@ fn render_message(ui: &mut egui::Ui, msg: &crate::session::Message, _ctx: &egui:
             } else {
                 msg.content.clone()
             };
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(
                     egui::RichText::new("⎾ ").color(MUTED).size(FONT_GLYPH_SMALL),
                 );
@@ -1755,21 +1799,26 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
                 list_depth = list_depth.saturating_sub(1);
             }
             Event::Start(Tag::Item) => {
-                // Indent for list items
-                let indent = (list_depth.saturating_sub(1) as f32) * 8.0;
-                ui.horizontal(|ui| {
-                    ui.add_space(indent);
-                    ui.label(
-                        egui::RichText::new(if list_depth > 1 { "– " } else { "• " })
-                            .color(DIM)
-                            .size(FONT_BODY),
-                    );
-                });
+                // Clear the buffer for the new item; render bullet + text
+                // together at TagEnd::Item using horizontal_wrapped so text
+                // wraps instead of overflowing.
                 buf_style = MdStyle::default();
             }
             Event::End(TagEnd::Item) => {
-                // Flush the item text
-                flush_inline(ui, &mut buf, &buf_style, in_italic, in_bold);
+                // Render bullet + item text in one wrapped horizontal so
+                // the bullet and text stay on the same line, but long
+                // lines wrap to the next line instead of overflowing.
+                let indent = (list_depth.saturating_sub(1) as f32) * 8.0;
+                let bullet = if list_depth > 1 { "– " } else { "• " };
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(indent);
+                    ui.label(
+                        egui::RichText::new(bullet)
+                            .color(DIM)
+                            .size(FONT_BODY),
+                    );
+                    flush_inline(ui, &mut buf, &buf_style, in_italic, in_bold);
+                });
             }
 
             // ── Inline ──

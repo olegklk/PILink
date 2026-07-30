@@ -1546,6 +1546,41 @@ fn walk_json_array_bodies<F: FnMut(&str)>(array_str: &str, mut f: F) {
 
 // ── Lightweight JSON helpers (no serde_json dependency) ──────────────
 
+/// Unescape a JSON string value (inverse of json_escape).
+/// Converts \n → newline, \" → quote, \\ → backslash, etc.
+fn json_unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('/') => out.push('/'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('b') => out.push('\u{08}'),
+                Some('f') => out.push('\u{0C}'),
+                Some('u') => {
+                    // Parse 4 hex digits
+                    let hex: String = chars.by_ref().take(4).collect();
+                    if let Ok(cp) = u32::from_str_radix(&hex, 16) {
+                        if let Some(c) = char::from_u32(cp) {
+                            out.push(c);
+                        }
+                    }
+                }
+                Some(other) => { out.push('\\'); out.push(other); }
+                None => {}
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Escape a string for embedding in JSON.
 fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 16);
@@ -1590,7 +1625,7 @@ fn json_str_field(json: &str, key: &str) -> Option<String> {
             if after_colon.starts_with('"') {
                 let inner = &after_colon[1..];
                 let end = find_unescaped_quote(inner)?;
-                return Some(inner[..end].to_string());
+                return Some(json_unescape(&inner[..end]));
             }
             // Not a string value → no match (number, bool, null, object)
             return None;
@@ -1865,12 +1900,20 @@ mod tests {
     #[test]
     fn test_extract_message_text_toolresult() {
         // ToolResult with array content
-        // Note: r#"..."# keeps \n as literal backslash+n (what json_str_field returns)
+        // json_str_field now unescapes \n → actual newline
         let json = r#"{"role":"toolResult","toolCallId":"call1","toolName":"bash","content":[{"type":"text","text":"file1.rs\nfile2.rs"}]}"#;
         assert_eq!(
             extract_message_text(json),
-            r#"file1.rs\nfile2.rs"#,
+            "file1.rs\nfile2.rs",
         );
+    }
+
+    #[test]
+    fn test_json_unescape() {
+        assert_eq!(json_unescape(r#"hello\nworld"#), "hello\nworld");
+        assert_eq!(json_unescape(r#"say \"hi\""#), "say \"hi\"");
+        assert_eq!(json_unescape(r#"back\\slash"#), "back\\slash");
+        assert_eq!(json_unescape(r#"tab\there"#), "tab\there");
     }
 }
 
