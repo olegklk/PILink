@@ -916,17 +916,33 @@ impl App {
                     let scroll_result = ui.allocate_new_ui(
                         egui::UiBuilder::new().max_rect(content_rect),
                         |ui| {
-                            egui::ScrollArea::vertical()
+                            // ─ Wrap width: capture BEFORE running children ──
+                    //
+                    // If a long un-wrapped child (ToolResult traceback, code block,
+                    // monospace inline code) stretches the ScrollArea's internal
+                    // `content_width`, egui remembers it across frames because of
+                    // `auto_shrink(false)`. After that `ui.available_width()`
+                    // returns the stretched value for every following LayoutJob
+                    // — causing paragraphs to wrap at the wrong column and leak
+                    // past the cyan border.
+                    //
+                    // Fix: capture the real border width up-front and pass it
+                    // to every message renderer; also lock the child ui's width
+                    // so `available_width` stays pinned for nested layouts.
+                    let wrap_width = content_rect.width().max(0.0);
+
+                    egui::ScrollArea::vertical()
                                 .auto_shrink([false, false])
                                 .vertical_scroll_offset(scroll_in)
                                 .show(ui, |ui| {
                                     ui.with_layout(
                                         egui::Layout::top_down(egui::Align::LEFT),
                                         |ui| {
+                                            ui.set_width(wrap_width);
                                             ui.spacing_mut().item_spacing.y =
                                                 MESSAGE_SPACING_Y;
                                             for msg in &session.messages {
-                                                render_message(ui, msg, ctx);
+                                                render_message(ui, msg, ctx, wrap_width);
                                             }
                                         },
                                     );
@@ -1007,7 +1023,7 @@ impl App {
             .show(ctx, |ui| {
                 let stop_on_exit = self.project_manager.stop_harness_on_exit();
                 let (stop_lbl, stop_col) = if stop_on_exit {
-                    ("exit:stop", ACCENT_GREEN)
+                    ("exit:stop", ACCENT_PURPLE)
                 } else {
                     ("exit:keep", MUTED)
                 };
@@ -1635,101 +1651,226 @@ fn draw_loading_area(ui: &mut egui::Ui, content_h: f32, title: &str, spinner: ch
 /// - **Assistant**: white color, rendered as markdown
 /// - **ToolResult**: muted color, `[tool:]` prefix (first 200 chars)
 /// - **System**: muted color, small text, italic
-fn render_message(ui: &mut egui::Ui, msg: &crate::session::Message, _ctx: &egui::Context) {
+fn render_message(
+    ui: &mut egui::Ui,
+    msg: &crate::session::Message,
+    _ctx: &egui::Context,
+    wrap_width: f32,
+) {
     use crate::session::MessageRole;
+
+    /// Build a wrap-safe LayoutJob for plain (non-markdown) message text.
+    ///
+    /// CRITICAL: every text path in the session view MUST render through a
+    /// LayoutJob with `break_anywhere: true` and an explicit `max_width`.
+    /// A plain `ui.label(RichText)` uses word-wrap with break_anywhere=false,
+    /// so a single unbreakable "word" (file path, URL, panic location like
+    /// `/Users/…/fonts.rs:631:40:`) produces a galley WIDER than max_rect.
+    /// egui then right-aligns the oversized widget so its right edge touches
+    /// max_rect.right(), pushing its LEFT edge past the cyan border, and —
+    /// worst of all — `Region::expand_to_include_rect` unions max_rect with
+    /// the overflow, permanently shifting max_rect.min.x (and the cursor of
+    /// every FOLLOWING message) to the left.
+    fn plain_job(
+        text: String,
+        font_id: egui::FontId,
+        color: egui::Color32,
+        italics: bool,
+        wrap_width: f32,
+    ) -> egui::text::LayoutJob {
+        let mut job = egui::text::LayoutJob::single_section(
+            text,
+            egui::text::TextFormat {
+                font_id,
+                color,
+                italics,
+                background: egui::Color32::TRANSPARENT,
+                underline: egui::Stroke::NONE,
+                strikethrough: egui::Stroke::NONE,
+                ..Default::default()
+            },
+        );
+        job.wrap.max_width = wrap_width.max(0.0);
+        job.wrap.break_anywhere = true;
+        job.wrap.max_rows = usize::MAX;
+        job.wrap.overflow_character = Some('…');
+        job
+    }
+
     match msg.role {
         MessageRole::User => {
-            // horizontal_wrapped: text continues on next line instead of
-            // overflowing past the right edge (plain horizontal = Extend).
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new(" ").color(ACCENT).size(FONT_GLYPH_BODY).strong(),
-                );
-                ui.label(
-                    egui::RichText::new(&msg.content)
-                        .color(WHITE)
-                        .size(FONT_BODY),
-                );
-            });
+            // Single LayoutJob: "❯ " prefix section + content section.
+            // (Previously horizontal_wrapped + plain labels — see plain_job docs
+            // for why that caused the persistent left-shift bug.)
+            let mut job = egui::text::LayoutJob::default();
+            job.text = format!(" {}", msg.content);
+            job.sections = vec![
+                egui::text::LayoutSection {
+                    leading_space: 0.0,
+                    byte_range: 0..1, // the " " prefix (1 byte, ASCII space)
+                    format: egui::text::TextFormat {
+                        font_id: egui::FontId::new(FONT_GLYPH_BODY, egui::FontFamily::Proportional),
+                        color: ACCENT,
+                        ..Default::default()
+                    },
+                },
+                egui::text::LayoutSection {
+                    leading_space: 0.0,
+                    byte_range: 1..job.text.len(),
+                    format: egui::text::TextFormat {
+                        font_id: egui::FontId::new(FONT_BODY, egui::FontFamily::Proportional),
+                        color: WHITE,
+                        ..Default::default()
+                    },
+                },
+            ];
+            job.wrap.max_width = wrap_width.max(0.0);
+            job.wrap.break_anywhere = true;
+            job.wrap.max_rows = usize::MAX;
+            job.wrap.overflow_character = Some('…');
+            ui.label(job);
         }
         MessageRole::Assistant => {
-            render_markdown(ui, &msg.content);
+            render_markdown(ui, &msg.content, wrap_width);
         }
         MessageRole::ToolResult => {
             // Truncate very long tool outputs
-            let display = if msg.content.len() > 300 {
+            let truncated = if msg.content.len() > 300 {
                 format!("{}… ({}b)", crate::session::truncate_at_char_boundary(&msg.content, 300), msg.content.len())
             } else {
                 msg.content.clone()
             };
-            ui.horizontal_wrapped(|ui| {
-                ui.label(
-                    egui::RichText::new("⎾ ").color(MUTED).size(FONT_GLYPH_SMALL),
-                );
-                ui.label(
-                    egui::RichText::new(&display)
-                        .color(MUTED)
-                        .size(FONT_SMALL),
-                );
-            });
+            // plain_job: LayoutJob with break_anywhere=true so long monospace
+            // paths break inside the border (see plain_job docs above).
+            // Multi-line tool output is preserved — LayoutJob treats `\n`
+            // as explicit row breaks.
+            ui.label(plain_job(
+                format!(" {}", truncated),
+                egui::FontId::new(FONT_SMALL, egui::FontFamily::Proportional),
+                MUTED,
+                false,
+                wrap_width,
+            ));
         }
+
         MessageRole::System => {
-            ui.label(
-                egui::RichText::new(&msg.content)
-                    .color(MUTED)
-                    .size(FONT_SMALL)
-                    .italics(),
-            );
+            ui.label(plain_job(
+                msg.content.clone(),
+                egui::FontId::new(FONT_SMALL, egui::FontFamily::Proportional),
+                MUTED,
+                true, // italics
+                wrap_width,
+            ));
         }
     }
 }
 
 /// Render markdown text as styled egui content using pulldown-cmark.
 ///
+/// Uses `LayoutJob` (not per-fragment `ui.label`) so that a paragraph renders
+/// as a single wrapped text block — egui can then wrap at word boundaries
+/// instead of starting a new line after every inline-style change.
+///
+/// Style differentiation:
+///   - Regular text   → WHITE, HomeVideo (proportional)
+///   - **Bold**       → WHITE, HomeVideo**Bold** (real bold glyphs)
+///   - *Italic*       → lighter shade (font has no italic variant)
+///   - `inline code`  → ACCENT color + monospace
+///   - Headings       → ACCENT color, larger size, bold
+///   - Code blocks    → full monospace block in a dark frame
+///   - Lists          → bullet prefix with horizontal wrap
+///   - Horizontal rules → thin dim line
+///
 /// Supports:
 /// - Headers (# , ##, ...) — rendered larger and bold
 /// - Paragraphs — separated by spacing
-/// - Code blocks (```) — rendered in a dark box with monospace font
-/// - Inline code (`) — rendered with accent color
-/// - Bold / italic — applied via RichText
+/// - Code blocks (``` ) — rendered in a dark box with monospace font
+/// - Inline code (`code`) — rendered with accent color
+/// - Bold / italic — applied through LayoutSection
 /// - Lists (-, *, numbers) — rendered with bullets
 /// - Horizontal rules
-fn render_markdown(ui: &mut egui::Ui, text: &str) {
+fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32) {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, CodeBlockKind};
+    use egui::{FontId, FontFamily, text::{LayoutJob, TextFormat}};
 
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
 
     let parser = Parser::new_ext(text, opts);
 
-    // State for accumulating text
-    let mut buf = String::new();
-    let mut buf_style = MdStyle::default();
+    // ── Per-paragraph accumulator (LayoutJob) ──────────────────────
+    //
+    // `paragraph_text` accumulates the UTF-8 content of one paragraph.
+    // Style changes push an `egui::text::LayoutSection` with the right
+    // font/color/size for the bytes they introduced. When the paragraph
+    // ends we render the whole job as ONE `ui.label` so egui wraps at
+    // word boundaries across style changes (fixing the "line break after
+    // 'Там'" bug).
+    let mut paragraph_text = String::new();
+    let mut sections: Vec<egui::text::LayoutSection> = Vec::new();
     let mut in_code_block = false;
     let mut code_block_text = String::new();
     let mut code_block_lang = String::new();
     let mut in_bold = false;
     let mut in_italic = false;
-    let mut in_inline_code = false;
-    let _ = &mut in_inline_code; // suppress unused warning for now
     let mut list_depth: u32 = 0;
     let mut paragraph_count = 0;
+    // Active heading size (0 when not in a heading).
+    let mut heading_size: f32 = 0.0;
 
-    fn flush_inline(
-        ui: &mut egui::Ui,
-        buf: &mut String,
-        style: &MdStyle,
-        in_italic: bool,
-        in_bold: bool,
+    /// Push styled text into the accumulators. Appends to `paragraph_text`
+    /// and records a `LayoutSection` for the newly-pushed byte range.
+    fn md_push(
+        paragraph_text: &mut String,
+        sections: &mut Vec<egui::text::LayoutSection>,
+        family_override: Option<&FontFamily>,
+        color: egui::Color32,
+        size: f32,
+        text: &str,
     ) {
-        if buf.is_empty() { return; }
-        let text = std::mem::take(buf);
-        let mut rt = egui::RichText::new(text)
-            .color(style.color)
-            .size(style.size);
-        if in_bold { rt = rt.strong(); }
-        if in_italic { rt = rt.italics(); }
-        ui.label(rt);
+        let start = paragraph_text.len();
+        paragraph_text.push_str(text);
+        let end = paragraph_text.len();
+        if start == end { return; }
+        sections.push(egui::text::LayoutSection {
+            leading_space: 0.0,
+            byte_range: start..end,
+            format: {
+                let mut fmt = TextFormat::default();
+                fmt.font_id = match family_override {
+                    Some(family) => FontId::new(size, family.clone()),
+                    None => FontId::new(size, FontFamily::Proportional),
+                };
+                fmt.color = color;
+                fmt
+            },
+        });
+    }
+
+    /// Flush the current paragraph as a single wrapped label.
+    ///
+    /// `wrap_width` is the fixed content width captured before the ScrollArea
+    /// ran its children — using it instead of `ui.available_width()` prevents
+    /// paragraphs from leaking past the cyan border when a wide child
+    /// (ToolResult traceback, code block) stretches the ScrollArea's content
+    /// and `auto_shrink(false)` makes that width persist into later frames.
+    fn md_flush_paragraph(
+        ui: &mut egui::Ui,
+        paragraph_text: &mut String,
+        sections: &mut Vec<egui::text::LayoutSection>,
+        wrap_width: f32,
+    ) {
+        if paragraph_text.is_empty() { return; }
+        let mut job = LayoutJob::default();
+        job.text = std::mem::take(paragraph_text);
+        job.sections = std::mem::take(sections);
+        job.wrap = egui::text::TextWrapping {
+            max_width: wrap_width.max(0.0),
+            break_anywhere: true,
+            overflow_character: Some('…'),
+            max_rows: usize::MAX,
+        };
+        ui.label(job);
     }
 
     for event in parser {
@@ -1740,22 +1881,21 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
                 paragraph_count += 1;
             }
             Event::End(TagEnd::Paragraph) => {
-                flush_inline(ui, &mut buf, &buf_style, in_italic, in_bold);
+                md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
             }
             Event::Start(Tag::Heading { level, .. }) => {
                 if paragraph_count > 0 { ui.add_space(6.0); }
                 paragraph_count += 1;
-                let size = match level {
+                heading_size = match level {
                     pulldown_cmark::HeadingLevel::H1 => FONT_TITLE + 6.0,
                     pulldown_cmark::HeadingLevel::H2 => FONT_TITLE + 3.0,
                     pulldown_cmark::HeadingLevel::H3 => FONT_TITLE + 1.0,
                     _ => FONT_TITLE,
                 };
-                buf_style = MdStyle { size, color: ACCENT };
             }
             Event::End(TagEnd::Heading(_)) => {
-                flush_inline(ui, &mut buf, &buf_style, false, true);
-                buf_style = MdStyle::default();
+                md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
+                heading_size = 0.0;
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 in_code_block = true;
@@ -1776,20 +1916,34 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
                             .strong(),
                     );
                 }
-                // Render code block in a dark box
                 let code_frame = egui::Frame::default()
                     .fill(PANEL_BG)
                     .stroke(egui::Stroke::new(1.0, DIM))
                     .rounding(egui::Rounding::same(4.0))
                     .inner_margin(egui::Margin::same(6.0));
                 code_frame.show(ui, |ui| {
-                    // Use monospace font for code
-                    ui.label(
-                        egui::RichText::new(&code_block_text)
-                            .color(WHITE)
-                            .size(FONT_SMALL)
-                            .monospace(),
+                    // LayoutJob (not plain label): long code tokens (paths,
+                    // URLs) must break inside the border — same overflow /
+                    // max_rect-pollution hazard as message text.
+                    let mut job = egui::text::LayoutJob::single_section(
+                        code_block_text.clone(),
+                        egui::text::TextFormat {
+                            font_id: egui::FontId::new(FONT_SMALL, egui::FontFamily::Monospace),
+                            color: WHITE,
+                            background: egui::Color32::TRANSPARENT,
+                            italics: false,
+                            underline: egui::Stroke::NONE,
+                            strikethrough: egui::Stroke::NONE,
+                            ..Default::default()
+                        },
                     );
+                    // Frame eats inner_margin (6+6) + stroke (~2): shrink wrap
+                    // width so the galley never exceeds the visible box.
+                    job.wrap.max_width = (wrap_width - 14.0).max(0.0);
+                    job.wrap.break_anywhere = true;
+                    job.wrap.max_rows = usize::MAX;
+                    job.wrap.overflow_character = Some('…');
+                    ui.label(job);
                 });
                 ui.add_space(2.0);
             }
@@ -1801,15 +1955,9 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
                 list_depth = list_depth.saturating_sub(1);
             }
             Event::Start(Tag::Item) => {
-                // Clear the buffer for the new item; render bullet + text
-                // together at TagEnd::Item using horizontal_wrapped so text
-                // wraps instead of overflowing.
-                buf_style = MdStyle::default();
-            }
-            Event::End(TagEnd::Item) => {
-                // Render bullet + item text in one wrapped horizontal so
-                // the bullet and text stay on the same line, but long
-                // lines wrap to the next line instead of overflowing.
+                // Flush anything accumulated before the bullet.
+                md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
+                ui.add_space(2.0);
                 let indent = (list_depth.saturating_sub(1) as f32) * 8.0;
                 let bullet = if list_depth > 1 { "– " } else { "• " };
                 ui.horizontal_wrapped(|ui| {
@@ -1817,10 +1965,15 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
                     ui.label(
                         egui::RichText::new(bullet)
                             .color(DIM)
-                            .size(FONT_BODY),
+                            .size(FONT_BODY)
+                            .strong(),
                     );
-                    flush_inline(ui, &mut buf, &buf_style, in_italic, in_bold);
+                    // Item body accumulates into paragraph_text; flushed
+                    // below at TagEnd::Item.
                 });
+            }
+            Event::End(TagEnd::Item) => {
+                md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
             }
 
             // ── Inline ──
@@ -1828,20 +1981,43 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
                 if in_code_block {
                     code_block_text.push_str(&t);
                 } else {
-                    buf.push_str(&t);
+                    let color = if heading_size > 0.0 {
+                        ACCENT
+                    } else if in_italic && !in_bold {
+                        // Font has no italic variant — lighter shade.
+                        egui::Color32::from_rgb(200, 215, 235)
+                    } else {
+                        WHITE
+                    };
+                    let size = if heading_size > 0.0 { heading_size } else { FONT_BODY };
+                    let family: Option<&FontFamily> = if in_bold {
+                        Some(&FontFamily::Name(crate::theme::FONT_FAMILY_BOLD.into()))
+                    } else {
+                        None
+                    };
+                    md_push(
+                        &mut paragraph_text,
+                        &mut sections,
+                        family,
+                        color,
+                        size,
+                        &t,
+                    );
                 }
             }
             Event::Code(code) => {
-                // Inline code: flush what we have, then code, then continue
+                // Inline code: embed into the same LayoutJob paragraph.
                 if in_code_block {
                     code_block_text.push_str(&format!("`{}`", code));
                 } else {
-                    flush_inline(ui, &mut buf, &buf_style, in_italic, in_bold);
-                    ui.label(
-                        egui::RichText::new(format!(" `{}` ", code))
-                            .color(ACCENT)
-                            .size(FONT_BODY)
-                            .monospace(),
+                    let display = format!(" `{}` ", code);
+                    md_push(
+                        &mut paragraph_text,
+                        &mut sections,
+                        Some(&FontFamily::Monospace),
+                        ACCENT,
+                        FONT_BODY,
+                        &display,
                     );
                 }
             }
@@ -1849,7 +2025,21 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
                 if in_code_block {
                     code_block_text.push('\n');
                 } else {
-                    buf.push(' ');
+                    // SoftBreak → space; LayoutJob wraps at word boundaries.
+                    let size = if heading_size > 0.0 { heading_size } else { FONT_BODY };
+                    let family: Option<&FontFamily> = if in_bold {
+                        Some(&FontFamily::Name(crate::theme::FONT_FAMILY_BOLD.into()))
+                    } else {
+                        None
+                    };
+                    md_push(
+                        &mut paragraph_text,
+                        &mut sections,
+                        family,
+                        WHITE,
+                        size,
+                        " ",
+                    );
                 }
             }
             Event::Start(Tag::Strong) => { in_bold = true; }
@@ -1859,6 +2049,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
             Event::Start(Tag::Strikethrough) => {}
             Event::End(TagEnd::Strikethrough) => {}
             Event::Rule => {
+                md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
                 ui.add_space(4.0);
                 let (rect, _) = ui.allocate_exact_size(
                     egui::vec2(ui.available_width(), 1.0),
@@ -1867,11 +2058,11 @@ fn render_markdown(ui: &mut egui::Ui, text: &str) {
                 ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, DIM));
                 ui.add_space(4.0);
             }
-            // Ignore other events for now (links, images, etc.)
             _ => {}
         }
     }
 }
+
 
 /// Style state for markdown rendering.
 #[derive(Clone)]

@@ -12,6 +12,29 @@ tags: [log, meta]
 
 ---
 
+
+## [2026-07-30] feat | markdown rendering: LayoutJob + HomeVideoBold
+- **Проблема**: UPPERCASE текст, нет различия bold/italic, лишние переносы
+- **Фикс 1**: HomeVideoBold шрифт зарегистрирован в main.rs в отдельном семействе `FontFamily::Name("home_video_bold")`
+- **Фикс 2**: render_markdown переписан на egui LayoutJob — параграф = 1 label, word wrap корректный
+- **Фикс 3**: bold → реальные bold глыфы через FontFamily::Name("home_video_bold"), inline code → Monospace+ACCENT, italic → lighter shade (200,215,235)
+- **Важно**: HomeVideoBold НЕ добавлен в Proportional/Monospace — иначе egui брал бы первый подходящий (regular) и жирный синтезировался бы вместо реального bold
+- **Runtime panic fix**: `FontFamily::Name("home_video_bold") is not bound` — добавлен в отдельное кастомное family, не в Proportional
+- **Файлы**: src/main.rs, src/theme.rs (bold_name, FONT_FAMILY_BOLD, glyph scaling), src/app.rs (render_markdown)
+- **Результат**: 50/51 тестов; runtime panic исправлен; приложение стартует и рендерит Markdown с различением стилей
+
+## [2026-07-30] fix | ScrollArea content-width pollution: текст вылезает за cyan border при прокрутке
+- **Симптом**: при прокрутке сессии текст на строчках после длинного ToolResult/code block вылезает за cyan-рамку
+- **Причина**: дочерние виджеты без wrap (long monospace lines) расширяют ScrollArea `content_width`; `auto_shrink(false)` запоминает его, `ui.available_width()` возвращает расширенную ширину LayoutJob'у
+- **Фикс**: `wrap_width = content_rect.width()` захватывается ДО цикла сообщений; передаётся в `render_message` → `render_markdown` → `md_flush_paragraph`; `LayoutJob::wrap.max_width` использует `wrap_width`, а не `ui.available_width()`
+- **Файлы**: `src/app.rs` (draw_session_view, render_message, render_markdown, md_flush_paragraph)
+
+## [2026-07-30] fix | long-path shift: ToolResult paths stretch ScrollArea
+- **Симптом**: в конкретной сессии (с TTF font-сканом в ToolResult) сдвиг текста воспроизводится всегда на строке с `/Users/olegkolokolov/...`
+- **Причина**: `ui.label(RichText)` и LayoutJob по умолчанию `break_anywhere: false`; строка длиннее wrap_width без пробелов рендерится целиком → расширяет content_width
+- **Фикс**: `break_anywhere: true` в `md_flush_paragraph`; ToolResult переписан с `ui.label(RichText)` на LayoutJob с `break_anywhere: true` + ручным `TextFormat`
+- **Файлы**: `src/app.rs` (render_message ToolResult, md_flush_paragraph)
+
 ## [2026-07-30] fix | relay: sendall(\"init_sessions\") на non-blocking сокете → BlockingIOError
 
 **Симптом:** иногда при подключении к проекту сессия показывает "Loading session…" и никогда не загружается.

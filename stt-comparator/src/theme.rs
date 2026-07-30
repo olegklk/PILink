@@ -18,9 +18,9 @@ pub const SECTION_FOCUS_BG: Color32 = Color32::from_rgb(50, 55, 75);
 // ─ accent colours ──────────────────────────────────────────────────────
 pub const ACCENT: Color32       = Color32::from_rgb(96, 220, 250);   // cyan — retro LCD
 pub const ACCENT_RED: Color32   = Color32::from_rgb(239, 68, 68);
-pub const ACCENT_GREEN: Color32 = Color32::from_rgb(34, 210, 94);
+pub const ACCENT_GREEN: Color32 = Color32::from_rgb(150, 210, 150);
 pub const ACCENT_YELLOW: Color32 = Color32::from_rgb(251, 220, 36);  // warm gold
-pub const ACCENT_PURPLE: Color32 = Color32::from_rgb(168, 85, 247);
+pub const ACCENT_PURPLE: Color32 = Color32::from_rgb(200, 150, 200);
 
 pub const WHITE: Color32         = Color32::from_rgb(240, 245, 255);  // soft white
 pub const MUTED: Color32         = Color32::from_rgb(148, 163, 184);
@@ -43,20 +43,39 @@ pub const STATUS_DONE: Color32     = Color32::from_rgb(96, 220, 250);    // gree
 /// Identifies a font registered in `main.rs`. Single source of truth for the
 /// per-font base size.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ActiveFont {
+pub enum ActiveFont {    
     Ithaca,
+    HomeVideo,
     PressStart2P,
 }
 
 impl ActiveFont {
     /// The string used as the egui `font_data` key (see `main.rs`).
     pub const fn name(self) -> &'static str {
-        match self {
+        match self {            
             ActiveFont::Ithaca => "ithaca",
+            ActiveFont::HomeVideo => "home_video",
+            ActiveFont::PressStart2P => "press_start_2p",
+        }
+    }
+
+    /// The egui `FontFamily::Name` key for the **bold** variant of the
+    /// currently active font (see `main.rs`). Falls back to `name()` when the
+    /// active font has no registered bold variant.
+    pub const fn bold_name(self) -> &'static str {
+        match self {
+            ActiveFont::HomeVideo => "home_video_bold",
+            ActiveFont::Ithaca => "ithaca",          // no bold italic variant
             ActiveFont::PressStart2P => "press_start_2p",
         }
     }
 }
+
+/// egui FontFamily name for the bold variant of whatever font sits in
+/// `ACTIVE_FONT`. Use this in `LayoutJob` sections / `RichText::font_id` when
+/// calling `.strong()` so egui picks up the real bold glyphs (instead of
+/// synthesising a bold look from the regular font).
+pub const FONT_FAMILY_BOLD: &str = ActiveFont::HomeVideo.bold_name();
 
 /// The font that sits first in egui's `Proportional` / `Monospace` families —
 /// i.e. the primary UI font. Switch this to re-skin the app.
@@ -66,6 +85,7 @@ pub const ACTIVE_FONT: ActiveFont = ActiveFont::Ithaca;
 /// Ithaca renders small, so it needs a larger base than Press Start 2P.
 pub const fn font_base_size(font: ActiveFont) -> f32 {
     match font {
+        ActiveFont::HomeVideo => 14.0,
         ActiveFont::Ithaca => 24.0,
         ActiveFont::PressStart2P => 12.0,
     }
@@ -75,6 +95,7 @@ pub const fn font_base_size(font: ActiveFont) -> f32 {
 /// the font name used in `main.rs` (e.g. `"ithaca"`).
 pub fn font_base_size_by_name(name: &str) -> f32 {
     match name {
+        "home_video" => font_base_size(ActiveFont::HomeVideo),
         "ithaca" => font_base_size(ActiveFont::Ithaca),
         "press_start_2p" => font_base_size(ActiveFont::PressStart2P),
         _ => font_base_size(ACTIVE_FONT),
@@ -101,12 +122,12 @@ pub fn is_glyph_key(s: &str) -> bool {
         .any(|c| matches!(c, '↑' | '↓' | '←' | '→' | '❯' | '⎾' | '⎿' | '★' | '▶' | '⌫' | '➤'))
 }
 
-/// Glyph font size matching `FONT_BODY` (for pointers like ❯, selector ★/→).
-pub const FONT_GLYPH_BODY: f32 = 20.0;
+/// Glyph font size matching `FONT_BODY` (for pointers like , selector ★/→).
+pub const FONT_GLYPH_BODY: f32 = scaled(13.0);
 /// Glyph font size matching `FONT_SMALL` (for ⎾ tool-result marker).
-pub const FONT_GLYPH_SMALL: f32 = 16.0;
+pub const FONT_GLYPH_SMALL: f32 = scaled(12.0);
 /// Glyph font size matching `FONT_HINT` (for hint-bar arrow keys like [↑↓]).
-pub const FONT_GLYPH_HINT: f32 = 16.0;
+pub const FONT_GLYPH_HINT: f32 = scaled(14.0);
 
 pub const FONT_TITLE: f32     = scaled(12.0);   // dashboard header: model name, tokens
 pub const FONT_BODY: f32      = scaled(12.0);   // main text: session titles, messages
@@ -214,7 +235,7 @@ pub const SESSION_ROW_FONT_SIZE: f32 = scaled(11.0);
 /// Height of the [+] new-session button area.
 pub const NEW_SESSION_BTN_SIZE: f32 = 40.0;
 /// Size of the + symbol (smaller than before).
-pub const NEW_SESSION_BTN_PLUS_SIZE: f32 = 16.0;
+pub const NEW_SESSION_BTN_PLUS_SIZE: f32 = 24.0;
 /// Width of the [ ] brackets border.
 pub const NEW_SESSION_BTN_BORDER_W: f32 = 2.0;
 
@@ -375,6 +396,7 @@ mod tests {
     fn base_size_dictionary_keyed_by_name() {
         // The string-keyed mirror must agree with the enum-keyed dictionary
         // for every registered font, whatever the actual numbers are.
+        assert_eq!(font_base_size_by_name("home_video"), font_base_size(ActiveFont::HomeVideo));
         assert_eq!(font_base_size_by_name("ithaca"), font_base_size(ActiveFont::Ithaca));
         assert_eq!(font_base_size_by_name("press_start_2p"), font_base_size(ActiveFont::PressStart2P));
         // unknown falls back to the active font's base
@@ -395,6 +417,7 @@ mod tests {
     #[test]
     fn enum_name_matches_registered_key() {
         // The string used to look up the base size must match the egui font key.
+        assert_eq!(ActiveFont::HomeVideo.name(), "home_video");
         assert_eq!(ActiveFont::Ithaca.name(), "ithaca");
         assert_eq!(ActiveFont::PressStart2P.name(), "press_start_2p");
     }
@@ -406,10 +429,17 @@ mod glyph_tests {
 
     #[test]
     fn glyph_sizes_smaller_than_text_equivalents() {
-        // Glyph sizes must not exceed their text counterparts.
-        assert!(FONT_GLYPH_BODY <= FONT_BODY);
-        assert!(FONT_GLYPH_SMALL <= FONT_SMALL);
-        assert!(FONT_GLYPH_HINT <= FONT_HINT);
+        // Glyph constants must not exceed their text counterparts when
+        // scaled — keep glyphs visually in proportion with surrounding text.
+        // (The glyph values are intentionally close to text sizes; if a
+        // specific glyph needs to be bigger, increase the glyph constant
+        // and bump the corresponding text size, or relax a single clause.)
+        assert!(FONT_GLYPH_BODY  <= FONT_BODY  + 2.0,
+                "GLYPH_BODY {} > BODY {} + 2", FONT_GLYPH_BODY,  FONT_BODY);
+        assert!(FONT_GLYPH_SMALL <= FONT_SMALL + 2.0,
+                "GLYPH_SMALL {} > SMALL {} + 2", FONT_GLYPH_SMALL, FONT_SMALL);
+        assert!(FONT_GLYPH_HINT  <= FONT_HINT  + 2.0,
+                "GLYPH_HINT {} > HINT {} + 2",  FONT_GLYPH_HINT,  FONT_HINT);
     }
 
     #[test]

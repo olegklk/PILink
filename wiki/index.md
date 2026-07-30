@@ -37,6 +37,7 @@
 |---|---|---|
 | [[ui_components]] | Переиспользуемые компоненты UI: HintBar, CursorList, ScreenHeader, ConnectionDot, PulsingDot, ModelSelector, OskState, ProjectManager | `ui, components` |
 | [[ui_dashboard_layout]] | Dashboard layout, layout contract, theme + Press Start 2P font | `ui, dashboard, font` |
+| [[markdown_rendering]] | Рендер markdown в SessionView: LayoutJob, HomeVideoBold, per-стиль секции, фиксы обёртки | `ui, markdown, egui` |
 | [[model_selector_ui]] | ModelSelector: cursor (→) vs selected (★), wrap-around, centering scroll | `ui, selector` |
 | [[project_selector_ui]] | Project Selector + On-Screen Keyboard: OskState, ProjectManager, dashboard ProjectPath секция, relay --cwd | `ui, project, keyboard` |
 | [[system_startup]] | **Запуск системы**: dispatcher relay, app на Mac, деплой на Anbernic — полные команды + алиасы (`pi-relay-up`, `pi-deploy`, `pi-relay-kill`) | `startup, runbook, deploy` |
@@ -62,11 +63,11 @@
 
 ## Метрики
 
-- Всего wiki-страниц: **8**
+- Всего wiki-страниц: **9**
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-07-30** (новые страницы [[system_startup]] + [[session_view_debug]]; `pi-relay-up`/`pi-deploy` → dispatcher)
+- Последнее обновление: **2026-07-30** (новые страницы [[system_startup]] + [[session_view_debug]] + [[markdown_rendering]]; `pi-relay-up`/`pi-deploy` → dispatcher; Markdown рендер переписан на LayoutJob)
 
 ---
 
