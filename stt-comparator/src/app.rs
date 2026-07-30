@@ -9,6 +9,7 @@
 
 use eframe::egui;
 use std::cmp;
+use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::dashboard::{Dashboard, DashboardSection};
@@ -16,7 +17,6 @@ use crate::hint_bar::{HintBar, HintButton,
     hint_select_back, hint_voice, hint_text, hint_scroll_back, hint_project};
 use crate::model_selector::ModelSelector;
 use crate::cursor_list::CursorList;
-use crate::harness_registry;
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
 use crate::screen_header::ScreenHeader;
@@ -89,6 +89,10 @@ pub struct App {
     project_selector_cursor: usize,
     /// Draft text for the path input field (saved when exiting KeyboardInput without confirming).
     path_draft: Option<String>,
+    /// Cached per-project harness running flags (refreshed from the dispatcher).
+    harness_running: HashMap<String, bool>,
+    /// When the harness-running cache was last refreshed.
+    harness_running_at: Option<Instant>,
 }
 
 impl App {
@@ -114,6 +118,8 @@ impl App {
             osk_state: OskState::new(),
             project_selector_cursor: 0,
             path_draft: None,
+            harness_running: HashMap::new(),
+            harness_running_at: None,
         }
     }
 
@@ -377,10 +383,8 @@ impl App {
                     let c = self.project_selector_cursor;
                     if c < projects.len() {
                         let p = projects[c].clone();
-                        if harness_registry::is_harness_running(&p) {
-                            eprintln!("[PI Link] stop harness for {}", p);
-                            PiRpcClient::stop_harness(&p);
-                        }
+                        eprintln!("[PI Link] stop harness for {}", p);
+                        self.rpc.stop_harness(&p);
                     }
                 }
 
@@ -398,7 +402,7 @@ impl App {
                     eprintln!("[PI Link] exit from project selector");
                     if self.project_manager.stop_harness_on_exit() {
                         for cwd in self.rpc.spawned_harnesses().to_vec() {
-                            PiRpcClient::stop_harness(&cwd);
+                            self.rpc.stop_harness(&cwd);
                         }
                     }
                     std::process::exit(0);
@@ -910,6 +914,28 @@ impl App {
     }
 
     fn draw_project_selector(&mut self, ctx: &egui::Context) {
+        // Refresh the per-project harness-running cache from the dispatcher
+        // (throttled ~1.5s). The dispatcher is the source of truth; the local
+        // filesystem registry only covers the fallback spawn path.
+        let stale = self.harness_running_at
+            .map(|t| t.elapsed().as_secs_f32() > 1.5)
+            .unwrap_or(true);
+        if stale {
+            if let Some(list) = self.rpc.dispatcher_harness_list() {
+                self.harness_running.clear();
+                for (cwd, status) in list {
+                    self.harness_running.insert(cwd, status == "running");
+                }
+                self.harness_running_at = Some(Instant::now());
+            }
+            // Also mark the project we're currently connected to as running.
+            if let Some(p) = self.project_manager.current_project_path() {
+                if matches!(self.rpc.state(), crate::session::RpcState::Connected) {
+                    self.harness_running.insert(p.to_string(), true);
+                }
+            }
+        }
+
         let projects = self.project_manager.recent_projects();
         let total = projects.len() + 1; // last item is always [+]
         let cursor = self.project_selector_cursor.min(total.saturating_sub(1));
@@ -1005,7 +1031,7 @@ impl App {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 0.0;
                                     // Running indicator: ● warm harness, ○ none.
-                                    let running = harness_registry::is_harness_running(proj_path);
+                                    let running = self.harness_running.get(proj_path).copied().unwrap_or(false);
                                     let (dcol, dglyph) = if running {
                                         (STATUS_DONE, "●")
                                     } else {
