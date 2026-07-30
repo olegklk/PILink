@@ -39,6 +39,8 @@
 | [[ui_dashboard_layout]] | Dashboard layout, layout contract, theme + Press Start 2P font | `ui, dashboard, font` |
 | [[model_selector_ui]] | ModelSelector: cursor (→) vs selected (★), wrap-around, centering scroll | `ui, selector` |
 | [[project_selector_ui]] | Project Selector + On-Screen Keyboard: OskState, ProjectManager, dashboard ProjectPath секция, relay --cwd | `ui, project, keyboard` |
+| [[system_startup]] | **Запуск системы**: dispatcher relay, app на Mac, деплой на Anbernic — полные команды + алиасы (`pi-relay-up`, `pi-deploy`, `pi-relay-kill`) | `startup, runbook, deploy` |
+| [[session_view_debug]] | **Диагностика SessionView**: лог-маркеры app + relay, failure modes «Loading session…», быстрая диагностика | `debug, session, loading` |
 
 ## Хронология
 
@@ -50,8 +52,10 @@
 |---|---|
 | "Как подключиться к Anbernic по SSH?" | [[device_cheatsheet]] |
 | "Что такое PI RPC? Как работает streaming?" | [[pi_rpc_protocol]] |
-| "Как запустить PI Link на Mac?" | [[device_cheatsheet#mac-local-test]] |
+| "Как запустить систему (dispatcher, app, деплой)?" | [[system_startup]] |
+| "Как запустить PI Link на Mac?" | [[system_startup]] (или [[device_cheatsheet#mac-local-test]]) |
 | "Почему текст ответа не появляется?" | [[rpc_client_implementation#streaming]] |
+| "Почему SessionView показывает 'Loading session…'?" | [[session_view_debug]] |
 | "Как переключить модель?" | [[model_selector_ui]] |
 | "Как выбрать проект?" | [[project_selector_ui]] |
 | "Почему PI не отвечает на команды через pipe?" | [[pi_rpc_protocol#transport]] → PTY required |
@@ -62,7 +66,7 @@
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-07-25** (Project Selector + On-Screen Keyboard + ProjectManager + relay --cwd)
+- Последнее обновление: **2026-07-30** (новые страницы [[system_startup]] + [[session_view_debug]]; `pi-relay-up`/`pi-deploy` → dispatcher)
 
 ---
 

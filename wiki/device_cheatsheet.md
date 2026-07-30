@@ -144,7 +144,7 @@ cargo build --release
 Время сборки: ~70 сек (с нуля), ~5 сек (инкрементальная).
 
 ```bash
-# Terminal 1: PTY relay
+# Terminal 1: Dispatcher relay (control plane)
 pi-relay-up
 
 # Terminal 2: PI Link (на Mac default PI_RPC_HOST=127.0.0.1 — уже правильный!)
@@ -158,11 +158,15 @@ PI_LINK_PLATFORM=anbernic ./stt-comparator/target/release/pi-link
 
 ### Алиасы в `~/.zshrc`
 
+> ⚠️ **Архитектура сменилась на dispatcher.** Алиас `pi-relay-up` теперь запускает **`pi_dispatcher.py`** (control plane, управляющий per-project harness-ами), а не старый `pi_relay.py`. Полные команды и пояснения: [[system_startup]].
+
 | Алиас | Действие |
 |---|---|
-| `pi-relay-up` | Запустить PTY relay на порту 9900 |
+| `pi-relay-up` | Запустить **dispatcher relay** (`pi_dispatcher.py --port 9900`) на Mac |
 | `pi-relay-kill` | Убить process на порту 9900 и освободить порт |
-| `pi-deploy` | **Одной командой:** cross-compile → kill old relay → scp бинаря → scp PI-Link.sh → распространить во все 6 локаций с обновлением IP → перезапуск relay |
+| `pi-deploy` | **Одной командой:** cross-compile → kill old relay → scp бинаря → scp PI-Link.sh → распространить во все 6 локаций с обновлением IP → перезапуск **dispatcher** |
+
+> Полные команды и пояснения: [[system_startup]].
 
 ### Если "Address already in use"
 

@@ -222,6 +222,14 @@ def read_session_messages(filepath, req_id=''):
     mimicking the format of get_messages RPC response.
     """
     messages = []
+    # Log file info before reading
+    file_size = None
+    try:
+        file_size = os.path.getsize(filepath)
+    except OSError:
+        pass
+    print(f"[relay] session_messages: file='{filepath}' size={file_size} req_id='{req_id}'")
+
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             for line in f:
@@ -244,6 +252,7 @@ def read_session_messages(filepath, req_id=''):
                 except json.JSONDecodeError:
                     continue
     except Exception as e:
+        print(f"[relay] session_messages: ERROR reading file '{filepath}': {e}")
         # Return empty messages with error info
         return json.dumps({
             'type': 'response',
@@ -253,6 +262,7 @@ def read_session_messages(filepath, req_id=''):
             'success': False
         })
 
+    print(f"[relay] session_messages: returning {len(messages)} messages for '{filepath}'")
     return json.dumps({
         'type': 'response',
         'command': 'get_messages',
@@ -428,8 +438,10 @@ def _bridge_loop(pty_master, sock, pid):
                                     # Handle locally — read session file and respond
                                     file_path = cmd.get('file', '')
                                     req_id = cmd.get('id', '')
+                                    print(f"[relay] intercepting session_messages: file='{file_path}' id='{req_id}'")
                                     response = read_session_messages(file_path, req_id)
                                     sock.sendall((response + '\n').encode('utf-8'))
+                                    print(f"[relay] session_messages: response sent ({len(response)} bytes)")
                                     continue  # skip — don't forward to PI
                             except (json.JSONDecodeError, UnicodeDecodeError):
                                 pass
@@ -459,10 +471,13 @@ def _bridge_loop(pty_master, sock, pid):
                         if not child_alive:
                             break
                     else:
-                        print("[relay] TCP client disconnected")
+                        if sock_buf:
+                            print(f"[relay] TCP client disconnected with {len(sock_buf)} bytes unprocessed in sock_buf")
+                        else:
+                            print("[relay] TCP client disconnected")
                         break
                 except (ConnectionResetError, BrokenPipeError):
-                    print("[relay] TCP connection reset")
+                    print(f"[relay] TCP connection reset (sock_buf={len(sock_buf)} bytes)")
                     break
     except Exception as e:
         print(f"[relay] Error: {e}")

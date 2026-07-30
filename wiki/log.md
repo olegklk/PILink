@@ -707,3 +707,41 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 - Тест: `connect_by_cwd_errors_when_dispatcher_unreachable` (заменил obsolete stub-relay integration test).
 
 **Проверка:** 50 тестов зелёные. App без dispatcher стартует чисто (баннер в project selector).
+
+## 2026-07-30 — Новая wiki-страница: [[system_startup]] (runbook запуска системы)
+
+**Контекст:** Информация о запуске системы была разбросана по [[device_cheatsheet]] и устарела — алиас `pi-relay-up` вручную изменён: теперь запускает **dispatcher** (`pi_dispatcher.py --port 9900`), а не старый `pi_relay.py`. Архитектура сменилась на control plane (dispatcher → per-project persistent harness-ы).
+
+**Создано:** `wiki/system_startup.md` — единый runbook:
+- §1 Dispatcher relay: полная команда + алиас `pi-relay-up` (обновлён → dispatcher)
+- §2 Запуск app на Mac: `cargo build --release` + `pi-relay-up` + `./pi-link`
+- §3 Деплой на Anbernic: полный ручной деплой + алиас `pi-deploy` (с предупреждением: запускает старый `pi_relay.py`, а не dispatcher)
+- §4 Вспомогательные алиасы (`pi-relay-kill`)
+- §6 Типовой порядок запуска системы
+- §7 Диагностика запуска
+- §8 Примечания (legacy `pi_relay.py` всё ещё используется dispatcher-ом как harness)
+
+**Обновлено:**
+- `wiki/index.md`: добавлена ссылка на [[system_startup]] в каталог + быстрые ответы + метрики/дата
+- `wiki/device_cheatsheet.md`: секция «Алиасы в ~/.zshrc» помечена предупреждением об устаревании + ссылка на [[system_startup]]; «Terminal 1: PTY relay» → «Dispatcher relay (control plane)»
+
+**⚠️ Замечание:** `pi-deploy` в конце запускает `pi_relay.py`, а не dispatcher — рассинхрон с новой архитектурой. Задокументировано как предупреждение; рекомендуется после `pi-deploy` делать `pi-relay-kill` + `pi-relay-up`, либо обновить алиас `pi-deploy`.
+
+## 2026-07-30 — Диагностика SessionView + логирование session_messages
+
+**Контекст:** SessionView иногда показывает «Loading session…» вместо сообщений. Нужна диагностическая информация для поиска корневой причины.
+
+**Добавлено логирование:**
+- **`session.rs`**: `load_session_messages()` — state, loading_history, pending_load, deferred; `send_session_messages_request()` — req_id; `poll()` disconnect/read error — loading_history; reconnect — file_path resend; `handle_get_messages_response()` — json_len, stale response detection, zero messages warning, current_session None warning; `send_raw()` — stream=None + loading_history alert
+- **`pi_relay.py`**: `read_session_messages()` — file path, file_size, messages count, ERROR; `_bridge_loop()` — intercept + response size; TCP disconnect — unprocessed bytes in sock_buf
+
+**Создано:** `wiki/session_view_debug.md` — справочник:
+- Поток данных App → Relay → Файл
+- Лог-маркеры app side (9 маркеров)
+- Лог-маркеры relay side (6 маркеров)
+- 6 типичных failure modes с логами и решениями
+- Быстрая диагностика (5 команд)
+
+**Обновлено:** `wiki/index.md` — добавлена ссылка на [[session_view_debug]] в каталог + быстрые ответы.
+
+**Коммит:** `feat(session): add session_view debug logging + wiki page`

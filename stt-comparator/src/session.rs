@@ -390,6 +390,12 @@ impl PiRpcClient {
     /// `pending_session_load` and (re)send the request once `poll()` reports a
     /// fresh connection.
     pub fn load_session_messages(&mut self, file_path: &str) {
+        eprintln!(
+            "[pi-rpc @{}ms] load_session_messages: file='{}' state={:?} loading_history={} pending_load={}",
+            self.elapsed_ms(), file_path, self.state, self.loading_history,
+            self.pending_session_load.as_deref().unwrap_or("none")
+        );
+
         self.pending_session_load = Some(file_path.to_string());
 
         // Placeholder session card while we load
@@ -410,6 +416,11 @@ impl PiRpcClient {
         // will send it after the next successful reconnect.
         if self.state == RpcState::Connected && !self.loading_history {
             self.send_session_messages_request(file_path);
+        } else {
+            eprintln!(
+                "[pi-rpc @{}ms] load_session_messages: deferring request — state={:?} loading_history={}",
+                self.elapsed_ms(), self.state, self.loading_history
+            );
         }
     }
 
@@ -418,11 +429,15 @@ impl PiRpcClient {
     /// `load_session_messages` (immediate) and from `poll()` (after reconnect).
     fn send_session_messages_request(&mut self, file_path: &str) {
         let escaped = json_escape(file_path);
+        let req_id = self.next_req_id();
         let cmd = format!(
             r#"{{"id":"req-{}","type":"session_messages","file":"{}"}}"#,
-            self.next_req_id(), escaped
+            req_id, escaped
         );
-        eprintln!("[pi-rpc @{}ms] Loading session from file: {}", self.elapsed_ms(), file_path);
+        eprintln!(
+            "[pi-rpc @{}ms] session_messages request: id=req-{} file='{}' loading_history=true",
+            self.elapsed_ms(), req_id, file_path
+        );
         self.send_raw(&cmd);
         self.loading_history = true;
     }
@@ -625,6 +640,8 @@ impl PiRpcClient {
                     // unconditionally (send_session_messages_request resets
                     // loading_history to true).
                     if let Some(file) = self.pending_session_load.clone() {
+                        eprintln!("[pi-rpc @{}ms] reconnect (Disconnected→Connected): resending pending session load: file='{}'",
+                                  self.elapsed_ms(), file);
                         self.send_session_messages_request(&file);
                     }
                 }
@@ -652,6 +669,8 @@ impl PiRpcClient {
                         self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
                         self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
                         if let Some(file) = self.pending_session_load.clone() {
+                            eprintln!("[pi-rpc @{}ms] reconnect (Error→Connected): resending pending session load: file='{}'",
+                                      self.elapsed_ms(), file);
                             self.send_session_messages_request(&file);
                         }
                     }
@@ -672,7 +691,9 @@ impl PiRpcClient {
             match stream.read(&mut buf) {
                 Ok(0) => {
                     // Connection closed by peer
-                    eprintln!("[pi-rpc @{}ms] Connection closed by relay", self.elapsed_ms());
+                    eprintln!("[pi-rpc @{}ms] Connection closed by relay (loading_history={}, pending_load={})",
+                              self.elapsed_ms(), self.loading_history,
+                              self.pending_session_load.as_deref().unwrap_or("none"));
                     self.state = RpcState::Disconnected;
                     self.stream = None;
                     self.init_sent = false;
@@ -690,7 +711,9 @@ impl PiRpcClient {
                     break; // No more data available
                 }
                 Err(e) => {
-                    eprintln!("[pi-rpc @{}ms] Read error: {}", self.elapsed_ms(), e);
+                    eprintln!("[pi-rpc @{}ms] Read error: {} (loading_history={}, pending_load={})",
+                              self.elapsed_ms(), e, self.loading_history,
+                              self.pending_session_load.as_deref().unwrap_or("none"));
                     self.state = RpcState::Error(format!("Read error: {}", e));
                     self.stream = None;
                     self.loading_history = false;
@@ -1163,9 +1186,14 @@ impl PiRpcClient {
         // Clear the load markers unconditionally (even on malformed responses)
         // so a bad reply can't trigger endless resends on every reconnect.
         if command.as_deref() == Some("get_messages") && self.loading_history {
+            eprintln!("[pi-rpc @{}ms] ← get_messages response received (json_len={}, loading_history→false)",
+                      self.elapsed_ms(), json.len());
             self.handle_get_messages_response(json);
             self.loading_history = false;
             self.pending_session_load = None;
+        } else if command.as_deref() == Some("get_messages") && !self.loading_history {
+            eprintln!("[pi-rpc @{}ms] ← get_messages response received BUT loading_history=false — ignoring (stale response?)",
+                      self.elapsed_ms());
         }
     }
 
@@ -1175,14 +1203,21 @@ impl PiRpcClient {
         let data = match json_extract_object(json, "data") {
             Some(d) => d,
             None => {
-                eprintln!("[pi-rpc @{}ms] get_messages: no data field", self.elapsed_ms());
+                eprintln!("[pi-rpc @{}ms] get_messages: no data field — session will stay on 'Loading session…'",
+                          self.elapsed_ms());
                 return;
             }
         };
+        // Check for error field in data (relay read failure)
+        if let Some(err) = json_str_field(&data, "error") {
+            eprintln!("[pi-rpc @{}ms] get_messages: relay returned error: '{}'",
+                      self.elapsed_ms(), err);
+        }
         let messages_arr = match json_extract_array_raw(&data, "messages") {
             Some(a) => a,
             None => {
-                eprintln!("[pi-rpc @{}ms] get_messages: no messages array", self.elapsed_ms());
+                eprintln!("[pi-rpc @{}ms] get_messages: no messages array — session will stay on 'Loading session…'",
+                          self.elapsed_ms());
                 return;
             }
         };
@@ -1214,14 +1249,23 @@ impl PiRpcClient {
                     .unwrap_or_else(|| "Session".to_string())
             });
 
-        eprintln!("[pi-rpc @{}ms] Loaded {} messages for session: {}",
-                  self.elapsed_ms(), parsed.len(), title);
+        eprintln!("[pi-rpc @{}ms] get_messages: parsed {} messages, title='{}', current_session={}",
+                  self.elapsed_ms(), parsed.len(), title,
+                  if self.current_session.is_some() { "Some" } else { "None" });
+
+        if parsed.is_empty() {
+            eprintln!("[pi-rpc @{}ms] ⚠ get_messages: ZERO messages parsed — session will appear empty",
+                      self.elapsed_ms());
+        }
 
         if let Some(ref mut session) = self.current_session {
             session.messages = parsed;
             session.title = title;
             session.status = SessionStatus::Done;
             session.scroll_position = 0;
+        } else {
+            eprintln!("[pi-rpc @{}ms] ⚠ get_messages: current_session is None — parsed messages discarded!",
+                      self.elapsed_ms());
         }
     }
 
@@ -1373,11 +1417,18 @@ impl PiRpcClient {
             let mut data = json.as_bytes().to_vec();
             data.push(b'\n');
             if let Err(e) = stream.write_all(&data) {
-                eprintln!("[pi-rpc @{}ms] Write error: {}", self.elapsed_ms(), e);
+                eprintln!("[pi-rpc @{}ms] Write error: {} (loading_history={})",
+                          self.elapsed_ms(), e, self.loading_history);
                 self.state = RpcState::Error(format!("Write error: {}", e));
                 // The session_messages request we just tried to send is gone;
                 // let the reconnect path resend the pending load.
                 self.loading_history = false;
+            }
+        } else {
+            // Stream is None — command silently dropped
+            if self.loading_history {
+                eprintln!("[pi-rpc @{}ms] send_raw: stream is None, dropping command while loading_history=true!",
+                          self.elapsed_ms());
             }
         }
     }
