@@ -684,3 +684,15 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 **Проверка:** cargo build + 49 тестов (+1 ignored integration: stub-relay spawn→reattach→stop). App больше не авто-коннектится к 9900 на старте — ждёт выбора проекта.
 
 **Коммиты:** feat(harness) registry / feat(rpc) connect_by_cwd / feat(ui) indicators+lifecycle / feat(rpc) gate auto-connect + integration test.
+
+## 2026-07-29 — Dispatcher: универсальный control plane для multi-harness
+
+**Контекст:** Универсальный дизайн — один dispatcher (на Mac, вручную / позже launchd) управляет всеми per-project persistent harness-ами. App на обеих платформах коннектится к нему на `PI_RPC_HOST:9900` при старте; переключение проекта = запрос к dispatcher → port → connect к harness. Не нужно предварительно запускать relay руками для каждого проекта.
+
+**`_stage/relay/pi_dispatcher.py`:** JSONL control-сервер. `harness_request{cwd}` (spawn `pi_relay.py --persistent` если надо, вернуть `harness_info{port,status,pid}`), `harness_stop`, `harness_status`, `harness_list`, `ping`. Multi-client select-loop. На SIGTERM убивает все harness-ы. Smoke-тест: ping/request/status/list/stop ✓.
+
+**App (session.rs):** `dispatcher_rpc` (one-shot JSONL к `dispatcher_host:dispatcher_port` = snapshot `PI_RPC_HOST:PI_RPC_PORT`). `connect_by_cwd` → `harness_request` → connect к `<dispatcher_host>:<port>`. **Fallback**: dispatcher недоступен → локальный spawn + reattach к registry (Mac dev convenience). `stop_harness`, `harness_status`, `dispatcher_harness_list` через dispatcher; fallback на локальный kill. UI: индикаторы ●/○ кэшируются из `harness_list` (throttle 1.5с).
+
+**Проверка:** dispatcher видит app-клиенты (harness_list для индикаторов). 49 тестов + ignored integration (fallback reattach) зелёные.
+
+**Запуск:** `python3 _stage/relay/pi_dispatcher.py --port 9900` на Mac, затем `cargo run` (Mac) или app на Anbernic с `PI_RPC_HOST=<mac-ip>`.
