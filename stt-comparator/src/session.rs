@@ -741,10 +741,12 @@ impl PiRpcClient {
     //  this client owns so the app can clean them up on exit.
 
     /// Resolve the relay script path: env override `PI_RELAY_PATH`, else the
-    /// default `_stage/relay/pi_relay.py` relative to the project root.
+    /// default `../_stage/relay/pi_relay.py` relative to the app's working
+    /// directory (cargo runs the binary from `stt-comparator/`, so the relay
+    /// lives one level up at the project root).
     fn relay_script_path() -> String {
         std::env::var("PI_RELAY_PATH")
-            .unwrap_or_else(|_| "_stage/relay/pi_relay.py".to_string())
+            .unwrap_or_else(|_| "../_stage/relay/pi_relay.py".to_string())
     }
 
     /// Connect to the harness for `cwd`, spawning a persistent relay first if
@@ -775,12 +777,22 @@ impl PiRpcClient {
                 .arg("--persistent")
                 .arg("--port").arg(port.to_string())
                 .arg("--cwd").arg(&cwd);
-            // Detach: no shared stdin/stdout/stderr (the relay manages its own
-            // PTY + TCP). Keeping our handles would let the child inherit TTY
-            // quirks; piped/null is safer for a background daemon.
+            // Detach stdin; relay's stdout/stderr → a per-harness log file so
+            // spawn failures are diagnosable (a null stderr silently hides
+            // "script not found" etc.). Log path is stable per cwd.
+            let log_path = format!(
+                "/tmp/pi-link-harness-{}.log",
+                crate::harness_registry::sanitize_cwd(&cwd)
+            );
+            let open = || std::fs::OpenOptions::new()
+                .create(true).append(true)
+                .open(&log_path)
+                .map(std::process::Stdio::from)
+                .unwrap_or(std::process::Stdio::null());
             cmd.stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
+                .stdout(open())
+                .stderr(open());
+            eprintln!("[harness] relay log: {}", log_path);
             match cmd.spawn() {
                 Ok(child) => {
                     let pid = child.id() as i32;
