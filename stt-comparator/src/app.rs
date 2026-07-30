@@ -93,6 +93,9 @@ pub struct App {
     harness_running: HashMap<String, bool>,
     /// When the harness-running cache was last refreshed.
     harness_running_at: Option<Instant>,
+    /// Whether the dispatcher answered the last harness_list ping. When false
+    /// the project selector shows a "start the dispatcher" banner.
+    dispatcher_alive: bool,
 }
 
 impl App {
@@ -120,6 +123,7 @@ impl App {
             path_draft: None,
             harness_running: HashMap::new(),
             harness_running_at: None,
+            dispatcher_alive: true,
         }
     }
 
@@ -401,8 +405,11 @@ impl App {
                 if back && self.project_manager.current_project_path().is_some() {
                     eprintln!("[PI Link] exit from project selector");
                     if self.project_manager.stop_harness_on_exit() {
-                        for cwd in self.rpc.spawned_harnesses().to_vec() {
-                            self.rpc.stop_harness(&cwd);
+                        // Ask the dispatcher to stop every harness it manages.
+                        if let Some(list) = self.rpc.dispatcher_harness_list() {
+                            for (cwd, _) in list {
+                                self.rpc.stop_harness(&cwd);
+                            }
                         }
                     }
                     std::process::exit(0);
@@ -915,18 +922,20 @@ impl App {
 
     fn draw_project_selector(&mut self, ctx: &egui::Context) {
         // Refresh the per-project harness-running cache from the dispatcher
-        // (throttled ~1.5s). The dispatcher is the source of truth; the local
-        // filesystem registry only covers the fallback spawn path.
+        // (throttled ~1.5s). The dispatcher is the source of truth.
         let stale = self.harness_running_at
             .map(|t| t.elapsed().as_secs_f32() > 1.5)
             .unwrap_or(true);
         if stale {
             if let Some(list) = self.rpc.dispatcher_harness_list() {
+                self.dispatcher_alive = true;
                 self.harness_running.clear();
                 for (cwd, status) in list {
                     self.harness_running.insert(cwd, status == "running");
                 }
                 self.harness_running_at = Some(Instant::now());
+            } else {
+                self.dispatcher_alive = false;
             }
             // Also mark the project we're currently connected to as running.
             if let Some(p) = self.project_manager.current_project_path() {
@@ -962,6 +971,35 @@ impl App {
                     .trailing_text(stop_lbl, stop_col)
                     .draw(ui, &self.rpc);
                 ui.add_space(SECTION_SPACING_Y);
+
+                // Dispatcher health banner — shown when the control plane is
+                // unreachable (user forgot to start it). Without it, selecting
+                // a project would just fail.
+                if !self.dispatcher_alive {
+                    let banner = egui::Frame::default()
+                        .fill(egui::Color32::from_rgb(60, 30, 30))
+                        .stroke(egui::Stroke::new(1.0, ACCENT_RED))
+                        .rounding(egui::Rounding::same(4.0))
+                        .inner_margin(egui::Margin::same(8.0));
+                    banner.show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("✗ PI dispatcher not running")
+                                .color(ACCENT_RED)
+                                .size(FONT_BODY)
+                                .strong(),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Start it on the host:  python3 _stage/relay/pi_dispatcher.py --port {}",
+                                std::env::var("PI_RPC_PORT").unwrap_or_else(|_| "9900".to_string())
+                            ))
+                            .color(MUTED)
+                            .size(FONT_SMALL),
+                        );
+                    });
+                    ui.add_space(SECTION_SPACING_Y);
+                }
 
                 let _content_h = ui.available_height() - HINT_BAR_RESERVED;
 

@@ -9,7 +9,6 @@
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::process::Command;
 use std::time::Duration;
 
 // ── Models ──────────────────────────────────────────────────────────────
@@ -298,10 +297,6 @@ pub struct PiRpcClient {
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
-    /// Project cwds whose persistent relay+harness THIS client spawned. Used by
-    /// the app's stop-on-exit lifecycle to kill only the harnesses it owns.
-    spawned_harnesses: Vec<String>,
-
     /// Dispatcher endpoint (PI_RPC_HOST:PI_RPC_PORT at startup) — the control
     /// plane that manages per-project harnesses. Snapshotted in new() so the
     /// harness port override in `config` doesn't lose the dispatcher address.
@@ -340,7 +335,6 @@ impl PiRpcClient {
             pending_session_load: None,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
-            spawned_harnesses: Vec::new(),
             dispatcher_host,
             dispatcher_port,
         }
@@ -738,35 +732,14 @@ impl PiRpcClient {
         }
     }
 
-    // ── Multi-harness (persistent relay per project) ─────────────────────
-    //
-    //  `connect_by_cwd(cwd)` is the project-switch entry point. It reattaches
-    //  to a warm harness for `cwd` if one is already running (instant, no PI
-    //  restart), or spawns a new `pi_relay.py --persistent --cwd <cwd>` on a
-    //  free port and connects to it. The relay keeps PI warm across our
-    //  disconnects (verified: `get_state.sessionFile` is stable across reconnect).
-    //
-    //  `stop_harness(cwd)` terminates the relay this app spawned for `cwd`
-    //  and drops its registry entry. `spawned_harnesses()` exposes the cwds
-    //  this client owns so the app can clean them up on exit.
-
     // ── Multi-harness via dispatcher ────────────────────────────────────
     //
     //  The app talks to ONE dispatcher (PI_RPC_HOST:PI_RPC_PORT, snapshotted as
     //  dispatcher_host/port) which manages per-project persistent relays.
     //  connect_by_cwd asks the dispatcher for a harness port, then connects to
-    //  <dispatcher_host>:<port> for RPC. If the dispatcher is unreachable we
-    //  fall back to spawning a local persistent relay (Mac-only convenience so
-    //  `cargo run` works without a dispatcher running).
-
-    /// Resolve the relay script path: env override `PI_RELAY_PATH`, else the
-    /// default `../_stage/relay/pi_relay.py` relative to the app's working
-    /// directory (cargo runs the binary from `stt-comparator/`, so the relay
-    /// lives one level up at the project root).
-    fn relay_script_path() -> String {
-        std::env::var("PI_RELAY_PATH")
-            .unwrap_or_else(|_| "../_stage/relay/pi_relay.py".to_string())
-    }
+    //  <dispatcher_host>:<port> for RPC. The dispatcher is REQUIRED — if it is
+    //  not running the app shows the user an error ("start the dispatcher")
+    //  and does NOT spawn anything itself.
 
     /// One-shot dispatcher query: send a JSON command, read one JSONL response.
     /// Returns the parsed response object, or None if the dispatcher is
@@ -818,12 +791,13 @@ impl PiRpcClient {
 
     /// Connect to the harness for `cwd`. Asks the dispatcher (which spawns the
     /// per-project persistent relay if needed) for a port, then connects to
-    /// `<dispatcher_host>:<port>` for RPC. Falls back to spawning a local relay
-    /// if the dispatcher is unreachable (Mac dev convenience).
+    /// `<dispatcher_host>:<port>` for RPC. If the dispatcher is unreachable the
+    /// client is put into an error state with a message telling the user to
+    /// start the dispatcher — the app never spawns relays itself.
     pub fn connect_by_cwd(&mut self, cwd: &str) {
         let cwd = Self::expand_tilde(cwd);
 
-        // 1. Try the dispatcher for a harness port.
+        // 1. Ask the dispatcher for a harness port (it spawns one if needed).
         let (port, host) = match self.dispatcher_harness_request(&cwd) {
             Some((p, status)) => {
                 eprintln!(
@@ -833,21 +807,12 @@ impl PiRpcClient {
                 (p, self.dispatcher_host.clone())
             }
             None => {
-                eprintln!("[harness] dispatcher unreachable; falling back to local spawn");
-                // Reattach to a locally-registered harness if one is running,
-                // otherwise spawn a new one.
-                if crate::harness_registry::is_harness_running(&cwd) {
-                    if let Some(info) = crate::harness_registry::read_harness(&cwd) {
-                        (info.port, "127.0.0.1".to_string())
-                    } else {
-                        return;
-                    }
-                } else {
-                    match self.spawn_local_harness(&cwd) {
-                        Some(p) => (p, "127.0.0.1".to_string()),
-                        None => return, // error state already set
-                    }
-                }
+                eprintln!("[harness] dispatcher unreachable at {}:{}", self.dispatcher_host, self.dispatcher_port);
+                self.state = RpcState::Error(format!(
+                    "PI dispatcher not running at {}:{} — start it: python3 _stage/relay/pi_dispatcher.py --port {}",
+                    self.dispatcher_host, self.dispatcher_port, self.dispatcher_port
+                ));
+                return;
             }
         };
 
@@ -891,67 +856,13 @@ impl PiRpcClient {
         }
     }
 
-    /// Fallback: spawn a local persistent relay for `cwd` (Mac dev convenience
-    /// when no dispatcher is running). Returns the port on success, or sets an
-    /// error state and returns None.
-    fn spawn_local_harness(&mut self, cwd: &str) -> Option<u16> {
-        let port = crate::harness_registry::free_port()?;
-        let script = Self::relay_script_path();
-        eprintln!("[harness] spawning local relay for {} on port {} ({})", cwd, port, script);
-        let mut cmd = Command::new("python3");
-        cmd.arg(&script)
-            .arg("--persistent").arg("--port").arg(port.to_string()).arg("--cwd").arg(cwd);
-        let log_path = format!("/tmp/pi-link-harness-{}.log", crate::harness_registry::sanitize_cwd(cwd));
-        let open = || std::fs::OpenOptions::new().create(true).append(true)
-            .open(&log_path).map(std::process::Stdio::from).unwrap_or(std::process::Stdio::null());
-        cmd.stdin(std::process::Stdio::null()).stdout(open()).stderr(open());
-        eprintln!("[harness] relay log: {}", log_path);
-        match cmd.spawn() {
-            Ok(child) => {
-                let pid = child.id() as i32;
-                let now = crate::harness_registry::now_secs();
-                let info = crate::harness_registry::HarnessInfo {
-                    cwd: cwd.to_string(), port, pid, pi_pid: 0, started_at: now, last_ping: now,
-                };
-                crate::harness_registry::write_harness(&info);
-                self.spawned_harnesses.push(cwd.to_string());
-                std::mem::forget(child);
-            }
-            Err(e) => {
-                eprintln!("[harness] failed to spawn relay for {}: {}", cwd, e);
-                self.state = RpcState::Error(format!("spawn relay: {}", e));
-                return None;
-            }
-        }
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            if crate::harness_registry::port_listening(port) { return Some(port); }
-            if std::time::Instant::now() > deadline {
-                eprintln!("[harness] relay for {} did not come up on port {}", cwd, port);
-                self.state = RpcState::Error("relay did not start".to_string());
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-
-    /// Stop a harness: ask the dispatcher to stop it; if the dispatcher is
-    /// unreachable, fall back to killing a locally-spawned relay.
+    /// Stop a harness by asking the dispatcher to stop it.
     pub fn stop_harness(&mut self, cwd: &str) {
         let escaped = json_escape(cwd);
         let req = format!(r#"{{"type":"harness_stop","cwd":"{}"}}"#, escaped);
         if self.dispatcher_rpc(&req).is_some() {
             eprintln!("[harness] dispatcher stopped harness for {}", cwd);
-            return;
         }
-        // Fallback: local registry kill.
-        if let Some(info) = crate::harness_registry::read_harness(cwd) {
-            if crate::harness_registry::pid_alive(info.pid) {
-                eprintln!("[harness] stopping local harness for {} (pid {})", cwd, info.pid);
-                let _ = Command::new("kill").arg("-TERM").arg(info.pid.to_string()).status();
-            }
-        }
-        crate::harness_registry::remove_harness(cwd);
     }
 
     /// Query the dispatcher for a harness's status ("running"/"absent"/...).
@@ -986,11 +897,6 @@ impl PiRpcClient {
             }
         }
         Some(out)
-    }
-
-    /// Project cwds whose harness this client spawned locally (fallback path).
-    pub fn spawned_harnesses(&self) -> &[String] {
-        &self.spawned_harnesses
     }
 
     /// Send an init JSON message to the relay with the project cwd.
@@ -1988,63 +1894,20 @@ mod tests {
         assert!(msgs.len() > 1000, "expected 1138 messages, got {}", msgs.len());
     }
 
-    /// Integration test: connect_by_cwd spawns a stub relay, registers it,
-    /// reattaches on a second call (no new spawn), and stop_harness cleans up.
-    /// Ignored by default (spawns a real python process + binds a port).
+    /// With no dispatcher running, connect_by_cwd must NOT spawn anything —
+    /// it puts the client into an error state whose message tells the user to
+    /// start the dispatcher. (The dispatcher path is exercised manually via
+    /// `pi_dispatcher.py`.)
     #[test]
-    #[ignore]
-    fn connect_by_cwd_spawns_reattaches_and_stops() {
-        // Stub "relay": bind the given port, accept one connection, hold it.
-        let stub = std::env::temp_dir().join("pi_link_stub_relay.py");
-        std::fs::write(
-            &stub,
-            r#"import socket, sys, time
-port = None
-for i, a in enumerate(sys.argv):
-    if a == '--port' and i + 1 < len(sys.argv):
-        port = int(sys.argv[i + 1])
-log = open('/tmp/pi_link_stub.log', 'a')
-try:
-    s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(('127.0.0.1', port)); s.listen(8); s.settimeout(0.5)
-    log.write('bound ' + str(port) + '\n'); log.flush()
-    end = time.time() + 15
-    while time.time() < end:
-        try:
-            c, _ = s.accept(); c.close()
-        except socket.timeout:
-            pass
-except Exception as e:
-    log.write('ERR ' + repr(e) + '\n'); log.flush()
-"#,
-        ).unwrap();
-        std::env::set_var("PI_RELAY_PATH", stub.to_str().unwrap());
-
-        let cwd = "/tmp/pi-link-test-harness-project";
-        // clean slate
-        crate::harness_registry::remove_harness(cwd);
-
-        let mut rpc = PiRpcClient::new();
-        rpc.connect_by_cwd(cwd);
-        assert!(
-            crate::harness_registry::is_harness_running(cwd),
-            "harness should be running after connect_by_cwd"
-        );
-        let port1 = crate::harness_registry::read_harness(cwd).unwrap().port;
-
-        // Second call must REATTACH (same port), not spawn a new relay.
-        let mut rpc2 = PiRpcClient::new();
-        rpc2.connect_by_cwd(cwd);
-        let port2 = crate::harness_registry::read_harness(cwd).unwrap().port;
-        assert_eq!(port1, port2, "reattach should reuse the same harness port");
-
-        // Stop and verify cleanup.
-        let mut rpc3 = PiRpcClient::new();
-        rpc3.stop_harness(cwd);
-        assert!(
-            !crate::harness_registry::is_harness_running(cwd),
-            "harness should be gone after stop_harness"
-        );
-        let _ = std::fs::remove_file(&stub);
-        std::env::remove_var("PI_RELAY_PATH");
+    fn connect_by_cwd_errors_when_dispatcher_unreachable() {
+        // Point the client at a port where nothing listens.
+        let mut rpc = PiRpcClient::with_config(RpcConfig {
+            host: "127.0.0.1".to_string(),
+            port: 1, // nothing listens on port 1
+            pi_cmd: String::new(),
+        });
+        rpc.connect_by_cwd("/tmp/some-project");
+        assert!(matches!(&rpc.state, RpcState::Error(e) if e.contains("dispatcher not running")),
+            "expected dispatcher-not-running error, got {:?}", rpc.state);
+        assert!(rpc.stream.is_none(), "must not have connected without a dispatcher");
     }
