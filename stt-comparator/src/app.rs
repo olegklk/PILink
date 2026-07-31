@@ -102,6 +102,13 @@ pub struct App {
     session_scroll_offset: f32,
     /// Pixel height of one "page" in SessionView (set during layout each frame).
     session_page_step: f32,
+    /// When true, SessionView auto-scrolls to the bottom every frame.
+    /// Set when a session is opened; cleared when the user scrolls up manually.
+    session_auto_scroll_bottom: bool,
+    /// When true, waiting for historical session messages to finish loading
+    /// before enabling auto-scroll.  Set on load_session_messages; cleared
+    /// once is_loading_history() returns false.
+    session_pending_auto_scroll: bool,
     /// Cached project path for the ProjectManage dialog (captured at open time
     /// so the dialog stays valid even if the project list changes underneath).
     project_manage_path: Option<String>,
@@ -134,6 +141,8 @@ impl App {
             dispatcher_alive: true,
             session_scroll_offset: 0.0,
             session_page_step: 100.0, // updated each frame in draw_session_view
+            session_auto_scroll_bottom: false,
+            session_pending_auto_scroll: false,
             project_manage_path: None,
         }
     }
@@ -233,6 +242,7 @@ impl App {
                                     let file_path = entry.file.clone();
                                     self.rpc.load_session_messages(&file_path);
                                     self.session_scroll_offset = 0.0;
+                                    self.session_pending_auto_scroll = true;
                                     self.mode = Mode::SessionView;
                                 }
                             }
@@ -281,6 +291,7 @@ impl App {
                         let file_path = entry.file.clone();
                         self.rpc.load_session_messages(&file_path);
                         self.session_scroll_offset = 0.0;
+                        self.session_pending_auto_scroll = true;
                         self.mode = Mode::SessionView;
                     }
                 }
@@ -293,9 +304,15 @@ impl App {
                 // LINE_STEP ≈ one row of FONT_BODY text; PAGE_STEP is updated in
                 // draw_session_view to match the messages area height.
                 const LINE_STEP: f32 = 18.0;
-                if up   { self.session_scroll_offset = (self.session_scroll_offset - LINE_STEP).max(0.0); }
+                if up {
+                    self.session_scroll_offset = (self.session_scroll_offset - LINE_STEP).max(0.0);
+                    self.session_auto_scroll_bottom = false;
+                }
                 if down { self.session_scroll_offset += LINE_STEP; }
-                if page_up   { self.session_scroll_offset = (self.session_scroll_offset - self.session_page_step).max(0.0); }
+                if page_up {
+                    self.session_scroll_offset = (self.session_scroll_offset - self.session_page_step).max(0.0);
+                    self.session_auto_scroll_bottom = false;
+                }
                 if page_down { self.session_scroll_offset += self.session_page_step; }
                 if back {
                     self.mode = Mode::Dashboard;
@@ -322,6 +339,7 @@ impl App {
                         self.text_input_buffer = None;
                         self.rpc.start_session(&current_text);
                         self.session_scroll_offset = 0.0;
+                        self.session_auto_scroll_bottom = true;
                         self.mode = Mode::SessionView;
                     }
                 } else if back {
@@ -984,6 +1002,12 @@ impl App {
     }
 
     fn draw_session_view(&mut self, ctx: &egui::Context) {
+        // If we were waiting for historical messages to load and they're
+        // now available, enable auto-scroll to bottom.
+        if self.session_pending_auto_scroll && !self.rpc.is_loading_history() {
+            self.session_auto_scroll_bottom = true;
+            self.session_pending_auto_scroll = false;
+        }
         let session = match self.rpc.current_session() {
             Some(s) => s.clone(),
             None => {
@@ -1108,7 +1132,23 @@ impl App {
                     );
                     // Persist current scroll offset so keyboard ↑/↓/Q/Z and
                     // mouse-wheel updates stick between frames.
-                    self.session_scroll_offset = scroll_result.inner.state.offset.y;
+                    let new_offset = scroll_result.inner.state.offset.y;
+                    // Auto-scroll to bottom: after the first render we know the
+                    // real content size.  Jump to the bottom so the latest
+                    // message is visible.  On subsequent frames the offset is
+                    // already at the bottom and this is a no-op.
+                    if self.session_auto_scroll_bottom {
+                        // Every frame: compute max offset from real content
+                        // size and pin to the bottom.  This handles the async
+                        // load case — when messages arrive and content grows,
+                        // the next frame automatically follows.
+                        let content_h = scroll_result.inner.content_size.y;
+                        let viewport_h = content_rect.height();
+                        let max_offset = (content_h - viewport_h).max(0.0);
+                        self.session_scroll_offset = max_offset;
+                    } else {
+                        self.session_scroll_offset = new_offset;
+                    }
                     self.session_page_step = page_step;
 
                     // ── Bottom hint bar — below the frame ───────────────

@@ -388,6 +388,8 @@ impl PiRpcClient {
     /// Session history from the relay's init scan (newest first).
     pub fn session_history(&self) -> &[SessionEntry] { &self.history }
     pub fn has_history(&self) -> bool { !self.history.is_empty() }
+    /// True while historical session messages are being loaded from relay.
+    pub fn is_loading_history(&self) -> bool { self.loading_history }
 
     /// Load session messages from file via relay (relay reads .jsonl directly).
     ///
