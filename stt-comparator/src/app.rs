@@ -1887,13 +1887,8 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
         ui.label(job);
     }
 
-    /// Render a single wrapped cell inside a table, matching paragraph styling.
-    fn render_table_cell(
-        ui: &mut egui::Ui,
-        text: &str,
-        wrap_width: f32,
-        bold: bool,
-    ) {
+    /// Build the wrapped LayoutJob for a table cell, matching paragraph styling.
+    fn build_cell_job(text: &str, wrap_width: f32, bold: bool) -> LayoutJob {
         let color = WHITE;
         let size = FONT_BODY;
         let family = if bold {
@@ -1919,7 +1914,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
             overflow_character: Some('…'),
             max_rows: usize::MAX,
         };
-        ui.label(job);
+        job
     }
 
     for event in parser {
@@ -1967,15 +1962,51 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                         .max_col_width(col_w.max(60.0))
                         .show(ui, |ui| {
                             for (ri, row) in table_rows.iter().enumerate() {
-                                for cell in row.iter() {
-                                    // Constrain each cell's width explicitly.
-                                    let cell_w = (col_w - 16.0).max(40.0);
-                                    let bold = ri < table_header_rows;
-                                    // NO ui.separator() here — inside Grid every
-                                    // widget occupies its own cell slot, so a
-                                    // separator shifts all following cells into
-                                    // wrong columns and explodes the grid width.
-                                    render_table_cell(ui, cell, cell_w, bold);
+                                let bold = ri < table_header_rows;
+                                // Zebra striping: header — cyan-tinted dark,
+                                // data rows alternate PANEL_BG / slightly darker.
+                                let fill = if bold {
+                                    egui::Color32::from_rgb(24, 44, 56)
+                                } else if ri % 2 == 0 {
+                                    PANEL_BG
+                                } else {
+                                    egui::Color32::from_rgb(20, 23, 32)
+                                };
+                                // Constrain each cell's width explicitly.
+                                let cell_w = (col_w - 16.0).max(40.0);
+                                // First pass: lay out every cell in the row to
+                                // find the tallest galley — frames must stretch
+                                // to ROW height, not to their own content.
+                                let galleys: Vec<_> = row
+                                    .iter()
+                                    .map(|cell| {
+                                        let job = build_cell_job(cell, (cell_w - 10.0).max(30.0), bold);
+                                        // Galley (not Label): egui 0.29 Label
+                                        // overwrites job.wrap.max_width with the
+                                        // cell's huge available width.
+                                        ui.fonts(|fonts| fonts.layout_job(job))
+                                    })
+                                    .collect();
+                                let row_h = galleys
+                                    .iter()
+                                    .map(|g| g.size().y)
+                                    .fold(0.0_f32, f32::max);
+                                for galley in &galleys {
+                                    // Frame per cell (not a widget inside Grid,
+                                    // so it can't shift columns): thin border +
+                                    // zebra fill + inner padding.
+                                    egui::Frame::default()
+                                        .fill(fill)
+                                        .stroke(egui::Stroke::new(1.0, DIM))
+                                        .rounding(egui::Rounding::same(2.0))
+                                        .inner_margin(egui::Margin::same(4.0))
+                                        .show(ui, |ui| {
+                                            // Fill the whole cell so the frame
+                                            // box wraps the CELL, not the text.
+                                            ui.set_width(cell_w - 10.0);
+                                            ui.set_min_height(row_h);
+                                            ui.add(egui::Label::new(galley.clone()));
+                                        });
                                 }
                                 ui.end_row();
                             }
