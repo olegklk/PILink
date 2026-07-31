@@ -792,3 +792,9 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 **Обновлено:** `wiki/index.md` — добавлена ссылка на [[session_view_debug]] в каталог + быстрые ответы.
 
 **Коммит:** `feat(session): add session_view debug logging + wiki page`
+
+## 2026-07-30 — feat(markdown): GFM tables (0911668)
+
+- **Event**: Markdown-таблицы теперь рендерятся как egui::Grid (ENABLE_TABLES, table_rows accumulator, render_table_cell с break_anywhere)
+- **Root-cause находки**: (1) ui.separator() внутри Grid занимает ячейку сетки → сдвиг колонок; (2) egui Grid хранит ширины колонок по Id с предыдущего кадра → общий Id = пинг-понг ширин, overflow за край. Фикс: уникальный Id (msg_idx, table_count)
+- **Files**: stt-comparator/src/app.rs, src/bin/md_dump.rs (debug-утилита дампа событий pulldown-cmark), wiki/markdown_rendering.md
