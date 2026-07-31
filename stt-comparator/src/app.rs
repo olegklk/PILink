@@ -941,8 +941,8 @@ impl App {
                                             ui.set_width(wrap_width);
                                             ui.spacing_mut().item_spacing.y =
                                                 MESSAGE_SPACING_Y;
-                                            for msg in &session.messages {
-                                                render_message(ui, msg, ctx, wrap_width);
+                                            for (msg_idx, msg) in session.messages.iter().enumerate() {
+                                                render_message(ui, msg, ctx, wrap_width, msg_idx);
                                             }
                                         },
                                     );
@@ -1656,6 +1656,7 @@ fn render_message(
     msg: &crate::session::Message,
     _ctx: &egui::Context,
     wrap_width: f32,
+    msg_idx: usize,
 ) {
     use crate::session::MessageRole;
 
@@ -1731,7 +1732,7 @@ fn render_message(
             ui.label(job);
         }
         MessageRole::Assistant => {
-            render_markdown(ui, &msg.content, wrap_width);
+            render_markdown(ui, &msg.content, wrap_width, msg_idx);
         }
         MessageRole::ToolResult => {
             // Truncate very long tool outputs
@@ -1788,13 +1789,15 @@ fn render_message(
 /// - Inline code (`code`) — rendered with accent color
 /// - Bold / italic — applied through LayoutSection
 /// - Lists (-, *, numbers) — rendered with bullets
+/// - Tables — rendered as egui Grid with bold header row
 /// - Horizontal rules
-fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32) {
+fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usize) {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, CodeBlockKind};
     use egui::{FontId, FontFamily, text::{LayoutJob, TextFormat}};
 
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
+    opts.insert(Options::ENABLE_TABLES);
 
     let parser = Parser::new_ext(text, opts);
 
@@ -1817,6 +1820,17 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32) {
     let mut paragraph_count = 0;
     // Active heading size (0 when not in a heading).
     let mut heading_size: f32 = 0.0;
+    // ─ Table accumulator ──────────────────────────────────────────
+    let mut in_table = false;
+    let mut table_rows: Vec<Vec<String>> = Vec::new();
+    let mut table_row_idx: usize = 0;
+    let mut table_header_rows: usize = 0;
+    // Per-table counter: every Grid MUST have a unique Id — egui Grid
+    // stores column widths by Id from the previous frame, so tables
+    // sharing one Id keep overwriting each other's widths forever.
+    // Id includes msg_idx because render_markdown is called once per
+    // message inside the same parent ui (ui.id() is identical for all).
+    let mut table_count: u32 = 0;
 
     /// Push styled text into the accumulators. Appends to `paragraph_text`
     /// and records a `LayoutSection` for the newly-pushed byte range.
@@ -1873,9 +1887,44 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32) {
         ui.label(job);
     }
 
+    /// Render a single wrapped cell inside a table, matching paragraph styling.
+    fn render_table_cell(
+        ui: &mut egui::Ui,
+        text: &str,
+        wrap_width: f32,
+        bold: bool,
+    ) {
+        let color = WHITE;
+        let size = FONT_BODY;
+        let family = if bold {
+            FontFamily::Name(crate::theme::FONT_FAMILY_BOLD.into())
+        } else {
+            FontFamily::Proportional
+        };
+        let mut job = LayoutJob::default();
+        job.text = text.to_string();
+        job.sections = vec![egui::text::LayoutSection {
+            leading_space: 0.0,
+            byte_range: 0..text.len(),
+            format: {
+                let mut fmt = TextFormat::default();
+                fmt.font_id = FontId::new(size, family);
+                fmt.color = color;
+                fmt
+            },
+        }];
+        job.wrap = egui::text::TextWrapping {
+            max_width: wrap_width.max(0.0),
+            break_anywhere: true,
+            overflow_character: Some('…'),
+            max_rows: usize::MAX,
+        };
+        ui.label(job);
+    }
+
     for event in parser {
         match event {
-            // ── Block-level ──
+            // ── Block-level ─
             Event::Start(Tag::Paragraph) => {
                 if paragraph_count > 0 { ui.add_space(2.0); }
                 paragraph_count += 1;
@@ -1883,6 +1932,78 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32) {
             Event::End(TagEnd::Paragraph) => {
                 md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
             }
+            // ── Table events ────────────────────────────────
+            Event::Start(Tag::Table(_)) => {
+                // Flush any pending paragraph before table starts.
+                md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
+                in_table = true;
+                table_rows.clear();
+                table_row_idx = 0;
+                table_header_rows = 0;
+                table_count += 1;
+            }
+            Event::End(TagEnd::Table) => {
+                in_table = false;
+                // Render accumulated rows as a wrapped Grid.
+                if table_header_rows == 0 && !table_rows.is_empty() {
+                    table_header_rows = 1;
+                }
+                ui.add_space(4.0);
+                let n_cols = table_rows.iter().map(|r| r.len()).max().unwrap_or(0);
+                let col_gap = 12.0;
+                let col_w = if n_cols > 0 {
+                    (wrap_width - col_gap * (n_cols as f32 - 1.0)) / n_cols as f32
+                } else {
+                    wrap_width
+                };
+                // Wrap in a constrained-width layout to prevent Grid from
+                // expanding content_width and polluting subsequent renders.
+                let grid_id = ui.id().with(("md_table", msg_idx, table_count));
+                ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    ui.set_max_width(wrap_width);
+                    egui::Grid::new(grid_id)
+                        .num_columns(n_cols.max(1))
+                        .spacing(egui::vec2(col_gap, 4.0))
+                        .max_col_width(col_w.max(60.0))
+                        .show(ui, |ui| {
+                            for (ri, row) in table_rows.iter().enumerate() {
+                                for cell in row.iter() {
+                                    // Constrain each cell's width explicitly.
+                                    let cell_w = (col_w - 16.0).max(40.0);
+                                    let bold = ri < table_header_rows;
+                                    // NO ui.separator() here — inside Grid every
+                                    // widget occupies its own cell slot, so a
+                                    // separator shifts all following cells into
+                                    // wrong columns and explodes the grid width.
+                                    render_table_cell(ui, cell, cell_w, bold);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+                ui.add_space(4.0);
+            }
+            Event::Start(Tag::TableHead) => {
+                // TableHead wraps header TableRow(s); rows are pushed by TableRows.
+            }
+            Event::End(TagEnd::TableHead) => {
+                table_header_rows = table_rows.len();
+            }
+            Event::Start(Tag::TableRow) => {
+                table_rows.push(Vec::new());
+                table_row_idx = table_rows.len() - 1;
+            }
+            Event::End(TagEnd::TableRow) => {}
+            Event::Start(Tag::TableCell) => {
+                // pulldown-cmark 0.12: TableHead emits TableCell directly
+                // (no TableRow wrapper), so ensure a row exists.
+                if table_rows.is_empty() || table_row_idx >= table_rows.len() {
+                    table_rows.push(Vec::new());
+                    table_row_idx = table_rows.len() - 1;
+                }
+                table_rows[table_row_idx].push(String::new());
+            }
+            Event::End(TagEnd::TableCell) => {}
             Event::Start(Tag::Heading { level, .. }) => {
                 if paragraph_count > 0 { ui.add_space(6.0); }
                 paragraph_count += 1;
@@ -1980,6 +2101,12 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32) {
             Event::Text(t) => {
                 if in_code_block {
                     code_block_text.push_str(&t);
+                } else if in_table {
+                    if table_row_idx < table_rows.len() {
+                        if let Some(cell) = table_rows[table_row_idx].last_mut() {
+                            cell.push_str(&t);
+                        }
+                    }
                 } else {
                     let color = if heading_size > 0.0 {
                         ACCENT
@@ -2009,6 +2136,12 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32) {
                 // Inline code: embed into the same LayoutJob paragraph.
                 if in_code_block {
                     code_block_text.push_str(&format!("`{}`", code));
+                } else if in_table {
+                    if table_row_idx < table_rows.len() {
+                        if let Some(cell) = table_rows[table_row_idx].last_mut() {
+                            cell.push_str(&format!(" `{}` ", code));
+                        }
+                    }
                 } else {
                     let display = format!(" `{}` ", code);
                     md_push(
@@ -2024,6 +2157,13 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32) {
             Event::SoftBreak | Event::HardBreak => {
                 if in_code_block {
                     code_block_text.push('\n');
+                } else if in_table {
+                    // Newline inside table cell — preserve as space.
+                    if table_row_idx < table_rows.len() {
+                        if let Some(cell) = table_rows[table_row_idx].last_mut() {
+                            cell.push(' ');
+                        }
+                    }
                 } else {
                     // SoftBreak → space; LayoutJob wraps at word boundaries.
                     let size = if heading_size > 0.0 { heading_size } else { FONT_BODY };

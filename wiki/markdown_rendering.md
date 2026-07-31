@@ -60,3 +60,17 @@ PI TUI рендерит markdown с корректным форматирова�
 ## Связанные правки
 - `theme.rs`: добавлен `ActiveFont::bold_name()`, `FONT_FAMILY_BOLD`, glyph-константы перешли на `scaled()`
 - `app.rs`: переписан `render_markdown` (раньше = per-fragment `ui.label`, теперь = LayoutJob); ToolResult теперь через LayoutJob с `break_anywhere: true`
+
+## Поддержка таблиц (добавлено)
+- `ENABLE_TABLES` включён в pulldown_cmark Options
+- `Tag::Table/TableHead/TableRow/TableCell` события собираются в `table_rows: Vec<Vec<String>>`
+- При `TagEnd::Table` рендерится `egui::Grid` с frame + separator между колонками
+- Header row рендерится `.strong()`, data cells — через `render_table_cell()` (перенос, `break_anywhere`)
+- `Event::Text`/`Code`/`SoftBreak` внутри `in_table` собираются в текущую ячейку, а не в paragraph
+- Ширина колонок: `(wrap_width - margins) / n_cols`, min 60pt
+
+### Грабли egui::Grid для таблиц (важно!)
+- **`ui.separator()` внутри Grid** — занимает отдельную ячейку сетки! Сдвигает все последующие ячейки в чужие колонки и взрывает ширину. НЕ использовать; разделение — через `.spacing()`.
+- **Grid Id**: egui Grid хранит ширины колонок по Id с предыдущего кадра (однокадровый лаг измерения). Все таблицы с одним Id («md_table») перезаписывают ширины друг друга каждый кадр → пинг-понг, таблица с 3 колонками раскладывается по ширинам от 2-колоночной → уходит за край и расширяет content_width ScrollArea (pollution 2b). Фикс: `ui.id().with(("md_table", msg_idx, table_count))` — `msg_idx` пробрасывается из цикла сообщений, т.к. `ui.id()` одинаков для всех сообщений.
+- **`ui.label(RichText)` в ячейке Grid не переносится** (Grid даёт ячейке бесконечную ширину) — все ячейки только через LayoutJob с `max_width` + `break_anywhere`, плюс `.max_col_width(col_w)` в Grid.
+- pulldown-cmark 0.12: `TableHead` эмитит `TableCell` БЕЗ `TableRow` — при первом `TableCell` создавать строку, если её нет.
