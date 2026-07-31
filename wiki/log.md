@@ -13,6 +13,17 @@ tags: [log, meta]
 ---
 
 
+## [2026-07-30] feat | project selector: контекстное меню Manage (Y)
+- **Проблема**: HintBar переполнен, Y сразу выполняет Stop — нет места для новых действий
+- **Решение**: Y открывает контекстное меню `Dialog::ProjectManage` с тремя действиями:
+  - **Stop** — останавливает harness (enabled только если running ●)
+  - **Open** — подключается к проекту → Dashboard (дублер A)
+  - **Remove** — удаляет путь из списка проектов
+- **HintBar**: `[Y] Stop` → `[Y] Manage`
+- **Реализация**: курсорное меню в egui::Window, навигация ↑/↓, выбор A, отмена B
+- **Файлы**: src/app.rs (Dialog::ProjectManage, handle_dialog_keys, draw_dialog), src/hint_bar.rs (hint_project)
+
+
 ## [2026-07-30] feat | markdown rendering: LayoutJob + HomeVideoBold
 - **Проблема**: UPPERCASE текст, нет различия bold/italic, лишние переносы
 - **Фикс 1**: HomeVideoBold шрифт зарегистрирован в main.rs в отдельном семействе `FontFamily::Name("home_video_bold")`

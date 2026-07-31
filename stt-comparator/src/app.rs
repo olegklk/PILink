@@ -54,6 +54,10 @@ enum Dialog {
     None,
     ClearConfirm { target: ClearTarget },
     ExitSaveDraft,
+    /// Context menu for a project in the ProjectSelector list.
+    /// `project_index` — index into `recent_projects()`.
+    /// `cursor` — selected menu item (0=Stop, 1=Open, 2=Remove).
+    ProjectManage { project_index: usize, cursor: usize },
 }
 
 enum ClearTarget {
@@ -98,6 +102,9 @@ pub struct App {
     session_scroll_offset: f32,
     /// Pixel height of one "page" in SessionView (set during layout each frame).
     session_page_step: f32,
+    /// Cached project path for the ProjectManage dialog (captured at open time
+    /// so the dialog stays valid even if the project list changes underneath).
+    project_manage_path: Option<String>,
 }
 
 impl App {
@@ -127,6 +134,7 @@ impl App {
             dispatcher_alive: true,
             session_scroll_offset: 0.0,
             session_page_step: 100.0, // updated each frame in draw_session_view
+            project_manage_path: None,
         }
     }
 
@@ -368,13 +376,19 @@ impl App {
                     }
                 }
 
-                // Y = stop the harness for the focused project (if running).
+                // Y = open context menu for the focused project (if not [+]).
                 if clear {
                     let c = self.project_selector_cursor;
                     if c < projects.len() {
-                        let p = projects[c].clone();
-                        eprintln!("[PI Link] stop harness for {}", p);
-                        self.rpc.stop_harness(&p);
+                        let path = projects[c].clone();
+                        let running = self.harness_running.get(path.as_str()).copied().unwrap_or(false);
+                        // Start cursor on first enabled item (skip Stop if harness not running)
+                        let initial_cursor = if running { 0 } else { 1 };
+                        self.project_manage_path = Some(path);
+                        self.dialog = Dialog::ProjectManage {
+                            project_index: c,
+                            cursor: initial_cursor,
+                        };
                     }
                 }
 
@@ -558,6 +572,8 @@ impl App {
 
         let mut yes = false;  // A = confirm
         let mut no = false;   // B = cancel
+        let mut up = false;
+        let mut down = false;
 
         ctx.input(|i| {
             for ev in i.events.iter() {
@@ -565,6 +581,8 @@ impl App {
                     match key {
                         egui::Key::Enter | egui::Key::Space => yes = true,
                         egui::Key::Escape => no = true,
+                        egui::Key::ArrowUp => up = true,
+                        egui::Key::ArrowDown => down = true,
                         _ => {}
                     }
                 }
@@ -608,6 +626,65 @@ impl App {
                     }
                     self.text_input_buffer = None;
                     self.mode = Mode::Dashboard;
+                }
+            }
+            Dialog::ProjectManage { project_index, cursor } => {
+                const MENU_ITEMS: usize = 3; // Stop, Open, Remove
+                let running = self.project_manage_path.as_deref()
+                    .map(|p| self.harness_running.get(p).copied().unwrap_or(false))
+                    .unwrap_or(false);
+                // Enabled items: if Stop (0) is disabled, only [1, 2] are navigable.
+                let enabled: &[usize] = if running { &[0, 1, 2] } else { &[1, 2] };
+                let pos = enabled.iter().position(|&i| i == cursor).unwrap_or(0);
+                let mut new_cursor = cursor;
+                if up {
+                    let prev = if pos == 0 { enabled.len() - 1 } else { pos - 1 };
+                    new_cursor = enabled[prev];
+                }
+                if down {
+                    let next = (pos + 1) % enabled.len();
+                    new_cursor = enabled[next];
+                }
+                if no {
+                    // Close menu, no action
+                    self.project_manage_path = None;
+                } else if yes {
+                    // Execute the selected action
+                    if let Some(ref path) = self.project_manage_path.clone() {
+                        match new_cursor {
+                            0 => {
+                                // Stop — stop the harness for this project
+                                eprintln!("[PI Link] stop harness for {}", path);
+                                self.rpc.stop_harness(path);
+                            }
+                            1 => {
+                                // Open — connect to this project and go to Dashboard
+                                self.rpc.connect_by_cwd(path);
+                                self.project_manager.select_project(path);
+                                self.mode = Mode::Dashboard;
+                            }
+                            2 => {
+                                // Remove — remove this path from the project list
+                                eprintln!("[PI Link] remove project {}", path);
+                                self.project_manager.remove_project(path);
+                                // Adjust cursor if needed
+                                let remaining = self.project_manager.recent_projects().len();
+                                if remaining == 0 {
+                                    self.project_selector_cursor = 0;
+                                } else if project_index >= remaining {
+                                    self.project_selector_cursor = remaining - 1;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    self.project_manage_path = None;
+                } else {
+                    // Just cursor movement — re-open dialog with updated cursor
+                    self.dialog = Dialog::ProjectManage {
+                        project_index,
+                        cursor: new_cursor,
+                    };
                 }
             }
             Dialog::None => {}
@@ -699,6 +776,86 @@ impl App {
                             ui.add_space(DIALOG_TITLE_HINT_GAP);
                             ui.label(
                                 egui::RichText::new("A: Да (сохранить)  B: Нет (отменить)")
+                                    .color(MUTED)
+                                    .size(FONT_SMALL),
+                            );
+                        });
+                    });
+            }
+            Dialog::ProjectManage { cursor, .. } => {
+                let path = self.project_manage_path.as_deref().unwrap_or("");
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(path);
+                let running = self.harness_running.get(path).copied().unwrap_or(false);
+
+                // Menu items: (label, enabled)
+                let items: [(&str, bool); 3] = [
+                    ("Stop", running),       // only enabled if harness is running
+                    ("Open", true),          // always enabled
+                    ("Remove", true),        // always enabled
+                ];
+
+                egui::Window::new("project_manage")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .frame(
+                        egui::Frame::default()
+                            .fill(PANEL_BG)
+                            .stroke(egui::Stroke::new(DIALOG_BORDER_W, ACCENT))
+                            .rounding(egui::Rounding::same(DIALOG_ROUNDING))
+                            .inner_margin(egui::Margin::same(DIALOG_PADDING)),
+                    )
+                    .title_bar(false)
+                    .show(ctx, |ui| {
+                        ui.set_width(280.0);
+                        ui.vertical_centered(|ui| {
+                            // Title: project name
+                            ui.label(
+                                egui::RichText::new(name)
+                                    .color(ACCENT)
+                                    .size(FONT_BODY)
+                                    .strong(),
+                            );
+                            ui.add_space(8.0);
+
+                            // Menu items
+                            for (i, (label, enabled)) in items.iter().enumerate() {
+                                let is_cursor = i == *cursor;
+                                let prefix = if is_cursor { "→ " } else { "  " };
+                                let col = if !enabled {
+                                    DIM
+                                } else if is_cursor {
+                                    ACCENT
+                                } else {
+                                    WHITE
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    ui.label(
+                                        egui::RichText::new(prefix)
+                                            .color(if is_cursor { ACCENT } else { DIM })
+                                            .size(FONT_GLYPH_BODY)
+                                            .strong(),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(*label)
+                                            .color(col)
+                                            .size(FONT_BODY)
+                                            .strong(),
+                                    );
+                                });
+                                if i < items.len() - 1 {
+                                    ui.add_space(2.0);
+                                }
+                            }
+
+                            ui.add_space(8.0);
+                            // Hint: A=select, B=cancel
+                            ui.label(
+                                egui::RichText::new("A: Select  B: Cancel")
                                     .color(MUTED)
                                     .size(FONT_SMALL),
                             );

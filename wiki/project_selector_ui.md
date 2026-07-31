@@ -31,7 +31,21 @@ related: [[ui_components]], [[ui_dashboard_layout]], [[model_selector_ui]]
 |---|---|
 | ↑ / ↓ | Навигация по проектам + [+] (wrap-around) |
 | A | Выбрать проект → Dashboard / [+] → KeyboardInput |
+| Y | Открыть контекстное меню управления проектом (Manage) |
+| Tab | Переключить stop-on-exit lifecycle |
 | B | Выход из приложения (если дефолтный проект уже установлен) |
+
+### Контекстное меню (Y → Manage)
+
+Открывается по Y на выбранном проекте (не на [+]). Навигация ↑/↓, выбор A, отмена B.
+
+| Действие | Условие | Описание |
+|---|---|---|
+| Stop | enabled только если harness running (●) | Останавливает harness по этому пути |
+| Open | всегда | Подключается к проекту (connect_by_cwd + select_project) → Dashboard |
+| Remove | всегда | Удаляет путь из списка проектов (remove_project) |
+
+Компонент: `Dialog::ProjectManage { project_index, cursor }` — центрированное окно egui::Window с курсорной навигацией.
 
 ### Логика
 

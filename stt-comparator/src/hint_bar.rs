@@ -278,7 +278,7 @@ pub fn hint_project() -> Vec<HintButton> {
     vec![
         HintButton::new(key_navigate(), "Navigate"),
         HintButton::new(key_select(), "Select"),
-        HintButton::new(key_clear(), "Stop"),
+        HintButton::new(key_clear(), "Manage"),
         HintButton::new(key_edit(), "ExitTgl"),
         HintButton::new(key_back(), "Back"),
     ]
