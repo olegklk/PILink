@@ -90,10 +90,6 @@ fn key_switch() -> &'static str {
     }
 }
 
-/// The Navigate key (d-pad / arrows) is the same on both platforms.
-fn key_navigate() -> &'static str {
-    "↑↓"
-}
 
 // ── button descriptor ───────────────────────────────────────────────────
 
@@ -207,20 +203,18 @@ impl HintBar {
 //
 // Every scrollable screen also advertises pageUp / pageDown.
 
-/// Navigate / Switch / Select / Exit — used by Dashboard.
+/// Switch / Select / Exit — used by Dashboard.
 pub fn hint_navigate() -> Vec<HintButton> {
     vec![
-        HintButton::new(key_navigate(), "Scroll"),
         HintButton::new(key_switch(), "Switch"),
         HintButton::new(key_select(), "Select"),
         HintButton::new(key_back(), "Exit")
     ]
 }
 
-/// Navigate / Select / Back — used by SessionsView.
+/// Select / Back — used by SessionsView.
 pub fn hint_sessions() -> Vec<HintButton> {
     vec![
-        HintButton::new(key_navigate(), "Navigate"),
         HintButton::new(key_select(), "Open"),
         HintButton::new(key_back(), "Back")
     ]
@@ -236,11 +230,10 @@ pub fn hint_select_back() -> Vec<HintButton> {
     ]
 }
 
-/// Scroll / Back / pageUp / pageDown — used by SessionView (paged).
+/// Back / pageUp / pageDown — used by SessionView (paged).
 /// Callers can render a page label separately if desired.
 pub fn hint_scroll_back() -> Vec<HintButton> {
     vec![
-        HintButton::new(key_navigate(), "Scroll"),
         HintButton::new(key_back(), "Back"),
         HintButton::new(key_page_up(), "pgUp"),
         HintButton::new(key_page_down(), "pgDown"),
@@ -270,13 +263,12 @@ pub fn hint_text() -> Vec<HintButton> {
     ]
 }
 
-/// Navigate / Select / Stop / Toggle-exit / Back — used by ProjectSelector.
-///   Y      = stop the harness for the focused project (if running)
+/// Select / Manage / Toggle-exit / Exit — used by ProjectSelector.
+///   Y      = open context menu (Stop / Open / Remove)
 ///   Tab    = toggle stop-harness-on-exit lifecycle (persisted)
 ///   B/Esc  = exit (stopping spawned harnesses if the toggle is on)
 pub fn hint_project() -> Vec<HintButton> {
     vec![
-        HintButton::new(key_navigate(), "Navigate"),
         HintButton::new(key_select(), "Select"),
         HintButton::new(key_clear(), "Manage"),
         HintButton::new(key_edit(), "ExitTgl"),
