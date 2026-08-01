@@ -1445,9 +1445,17 @@ impl PiRpcClient {
                 "toolResult" => {
                     let text = extract_message_text(&msg_json);
                     if !text.is_empty() {
+                        // Prefix with tool name so the user can see which tool produced this output.
+                        let tool_name = json_str_field(&msg_json, "toolName")
+                            .unwrap_or_default();
+                        let content = if tool_name.is_empty() {
+                            text
+                        } else {
+                            format!("[{}] {}", tool_name, text)
+                        };
                         parsed.push(Message {
                             role: MessageRole::ToolResult,
-                            content: text,
+                            content,
                         });
                     }
                 }
@@ -1794,10 +1802,18 @@ fn extract_content_blocks(msg_json: &str) -> Vec<Message> {
             "toolCall" => {
                 let tool_name = json_str_field(block, "name")
                     .unwrap_or_else(|| "tool".into());
-                let args_preview = json_str_field(block, "arguments")
-                    .map(|a| {
-                        let snippet = truncate_at_char_boundary(&a, 80);
-                        format!(" ({})", snippet)
+                // arguments is a JSON object, not a string — extract raw and
+                // try to pull a human-readable preview (e.g. "command" for bash).
+                let args_preview = json_extract_object(block, "arguments")
+                    .map(|obj| {
+                        let preview = json_str_field(&obj, "command")
+                            .or_else(|| json_str_field(&obj, "content"))
+                            .unwrap_or_else(|| {
+                                let snippet = truncate_at_char_boundary(&obj, 60);
+                                snippet.to_string()
+                            });
+                        let truncated = truncate_at_char_boundary(&preview, 80);
+                        format!(" ({})", truncated)
                     })
                     .unwrap_or_default();
                 result.push(Message {
