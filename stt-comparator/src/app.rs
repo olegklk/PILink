@@ -2149,44 +2149,59 @@ fn render_message(
             render_markdown(ui, &msg.content, wrap_width, msg_idx);
         }
         MessageRole::ToolResult => {
-            // Tool output: full text, no truncation. Frame with background.
-            // Monospace font — tool output is typically paths, logs, diffs.
+            // Tool output: full text, no truncation. Monospace in a frame.
+            // Diff-like output gets a green-tinted border for visibility.
             let pad = 6.0;
+            let inner_w = (wrap_width - 2.0 * pad).max(0.0);
+            let is_diff = msg.content.contains("@@ ")
+                || msg.content.contains("--- a/")
+                || msg.content.contains("+++ b/")
+                || msg.content.starts_with("diff --git");
+            let (fill, stroke_col, text_col) = if is_diff {
+                (
+                    egui::Color32::from_rgb(20, 35, 28),  // dark green tint
+                    ACCENT_GREEN,
+                    ACCENT_GREEN,
+                )
+            } else {
+                (PANEL_BG, DIM, MUTED)
+            };
             let frame = egui::Frame::default()
-                .fill(SECTION_BG)
-                .stroke(egui::Stroke::new(1.0, DIM))
+                .fill(fill)
+                .stroke(egui::Stroke::new(1.0, stroke_col))
                 .rounding(egui::Rounding::same(4.0))
                 .inner_margin(egui::Margin::same(pad));
             frame.show(ui, |ui| {
-                ui.set_width((wrap_width - 2.0 * pad).max(0.0));
+                ui.set_width(inner_w);
                 ui.label(plain_job(
                     msg.content.clone(),
                     egui::FontId::new(FONT_SMALL, egui::FontFamily::Monospace),
-                    MUTED,
+                    text_col,
                     false,
-                    (wrap_width - 4.0 * pad).max(0.0),
+                    inner_w,
                 ));
             });
         }
 
         MessageRole::System => {
-            // Tool call markers get a highlighted frame; other system
-            // messages (connected, compacting, etc.) stay as subtle italic.
+            // Tool call markers (⚙) get a highlighted cyan frame;
+            // other system messages (connected, compacting) stay subtle.
             if msg.content.starts_with("\u{2699}") {
                 let pad = 6.0;
+                let inner_w = (wrap_width - 2.0 * pad).max(0.0);
                 let frame = egui::Frame::default()
-                    .fill(SECTION_BG)
+                    .fill(PANEL_BG)
                     .stroke(egui::Stroke::new(1.0, ACCENT))
                     .rounding(egui::Rounding::same(4.0))
                     .inner_margin(egui::Margin::same(pad));
                 frame.show(ui, |ui| {
-                    ui.set_width((wrap_width - 2.0 * pad).max(0.0));
+                    ui.set_width(inner_w);
                     ui.label(plain_job(
                         msg.content.clone(),
                         egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
                         ACCENT,
                         false,
-                        (wrap_width - 4.0 * pad).max(0.0),
+                        inner_w,
                     ));
                 });
             } else {
@@ -2200,22 +2215,22 @@ fn render_message(
             }
         }
         MessageRole::Thinking => {
-            // Thinking blocks: full text, no truncation. Monospace in a
-            // purple-bordered frame so they stand out from assistant text.
+            // Thinking blocks: full text, no truncation. Purple-bordered frame.
             let pad = 6.0;
+            let inner_w = (wrap_width - 2.0 * pad).max(0.0);
             let frame = egui::Frame::default()
-                .fill(SECTION_BG)
+                .fill(PANEL_BG)
                 .stroke(egui::Stroke::new(1.0, ACCENT_PURPLE))
                 .rounding(egui::Rounding::same(4.0))
                 .inner_margin(egui::Margin::same(pad));
             frame.show(ui, |ui| {
-                ui.set_width((wrap_width - 2.0 * pad).max(0.0));
+                ui.set_width(inner_w);
                 ui.label(plain_job(
                     msg.content.clone(),
                     egui::FontId::new(FONT_SMALL, egui::FontFamily::Monospace),
                     ACCENT_PURPLE,
                     false,
-                    (wrap_width - 4.0 * pad).max(0.0),
+                    inner_w,
                 ));
             });
         }
