@@ -172,7 +172,7 @@ def scan_and_send_sessions(sock, cwd):
                         if isinstance(msg, dict) and msg.get('role') == 'user':
                             content = msg.get('content', '')
                             if isinstance(content, str) and content:
-                                preview = content[:60]
+                                preview = content[:200]
                                 break
                             elif isinstance(content, list):
                                 # Concatenate text blocks
@@ -180,21 +180,21 @@ def scan_and_send_sessions(sock, cwd):
                                          if isinstance(b, dict) and b.get('type') == 'text']
                                 joined = ''.join(texts)
                                 if joined:
-                                    preview = joined[:60]
+                                    preview = joined[:200]
                                     break
                     # Also handle legacy {"type":"prompt","message":"..."}
                     elif event.get('type') == 'prompt':
                         msg = event.get('message', '')
                         if msg:
-                            preview = msg[:60]
+                            preview = msg[:200]
                             break
                 except:
                     continue
 
-            # Fallback name: use preview if no sessionName
+            # Fallback name: use preview if no sessionName (truncate to 40 for label only)
             if not name:
                 if preview:
-                    name = preview[:40] + ('…' if len(preview) > 40 else '')
+                    name = preview
                 else:
                     # Use session ID suffix (short) as last fallback
                     session_id = meta.get('id', '')

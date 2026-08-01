@@ -240,6 +240,16 @@ pub fn hint_scroll_back() -> Vec<HintButton> {
     ]
 }
 
+/// Text / Back / pageUp / pageDown — used by SessionView with text input.
+pub fn hint_session_text() -> Vec<HintButton> {
+    vec![
+        HintButton::new("A", "Text"),
+        HintButton::new(key_back(), "Back"),
+        HintButton::new(key_page_up(), "pgUp"),
+        HintButton::new(key_page_down(), "pgDn"),
+    ]
+}
+
 /// Record / Send / Clear / Back / pageUp / pageDown — used by NewSession (voice).
 pub fn hint_voice() -> Vec<HintButton> {
     vec![

@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 
 mod app;
+mod context_menu;
 mod cursor_list;
 mod dashboard;
 mod harness_registry;

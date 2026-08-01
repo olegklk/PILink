@@ -531,6 +531,32 @@ impl PiRpcClient {
         self.send_raw(&cmd);
     }
 
+    /// Send a steer message to the currently running agent.
+    ///
+    /// Steer delivers the message after the current turn's tool calls but
+    /// before the next LLM call — effectively redirecting the agent mid-task.
+    /// Only meaningful when the agent is in Working state.
+    pub fn send_steer(&mut self, content: &str) {
+        if self.current_session.is_none() || self.state != RpcState::Connected {
+            return;
+        }
+
+        // Add user message locally (shown as a steer in the UI)
+        if let Some(ref mut session) = self.current_session {
+            session.messages.push(Message {
+                role: MessageRole::User,
+                content: format!("[steer] {}", content),
+            });
+        }
+
+        let escaped = json_escape(content);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"steer","message":"{}"}}"#,
+            self.next_req_id(), escaped
+        );
+        self.send_raw(&cmd);
+    }
+
     /// Send a follow-up message in the current session.
     pub fn send_message(&mut self, content: &str) {
         if self.current_session.is_none() || self.state != RpcState::Connected {
@@ -561,6 +587,33 @@ impl PiRpcClient {
             self.next_req_id(), escaped
         );
         self.send_raw(&cmd);
+    }
+
+    /// Send a message intelligently based on current session status.
+    ///
+    /// - If the agent is idle (Done / WaitingUserInput) → sends as `prompt`
+    ///   (starts a new request immediately).
+    /// - If the agent is working → sends as `follow_up` (queued, delivered
+    ///   after the current task completes).
+    pub fn send_message_smart(&mut self, content: &str) {
+        let status = self.current_session.as_ref().map(|s| s.status.clone());
+        match status {
+            Some(SessionStatus::Done) | Some(SessionStatus::WaitingUserInput) | None => {
+                // Agent is idle — send as a new prompt.
+                if self.current_session.is_some() {
+                    // We already have a session, send as follow_up (which PI
+                    // treats as a new turn since the agent is settled).
+                    self.send_message(content);
+                } else {
+                    // No session at all — start a fresh one.
+                    self.start_session(content);
+                }
+            }
+            Some(SessionStatus::Working) => {
+                // Agent is busy — queue as follow_up.
+                self.send_message(content);
+            }
+        }
     }
 
     /// Abort the current operation.

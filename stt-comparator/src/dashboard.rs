@@ -248,7 +248,7 @@ impl Dashboard {
                         let last_name = if has_history {
                             rpc.session_history()
                                 .first()
-                                .map(|e| truncate_str(e.display_name(), 35))
+                                .map(|e| e.display_name().to_string())
                                 .unwrap_or_else(|| "Last session".to_string())
                         } else {
                             "(none)".to_string()
@@ -314,6 +314,7 @@ impl Dashboard {
 
 /// Render a single row with [ ] brackets styling.
 /// If muted=true, the text is displayed in DIM gray (for empty states like "No sessions").
+/// Uses painter.galley() with 2-line wrapping and ellipsis overflow.
 fn render_bracket_row(
     ui: &mut egui::Ui,
     row_h: f32,
@@ -357,25 +358,27 @@ fn render_bracket_row(
     painter.line_segment([egui::pos2(rx, y_top), egui::pos2(rx - w, y_top)], stroke);
     painter.line_segment([egui::pos2(rx, y_bot), egui::pos2(rx - w, y_bot)], stroke);
 
-    // Text inside
-    let inner_rect = rect.shrink(18.0);
-    ui.allocate_new_ui(
-        egui::UiBuilder::new().max_rect(inner_rect),
-        |ui| {
-            ui.label(
-                egui::RichText::new(text)
-                    .color(text_color)
-                    .size(FONT_BODY),
-            );
-        },
+    // Text via painter.galley() — wrapping into available space
+    let pad = 18.0;
+    let text_max_w = (rect.width() - 2.0 * pad).max(40.0);
+    let text_font = egui::FontId::proportional(FONT_BODY);
+    let job = egui::text::LayoutJob::simple(
+        text.to_string(),
+        text_font,
+        text_color,
+        text_max_w,
     );
-}
+    let job = egui::text::LayoutJob {
+        wrap: egui::text::TextWrapping {
+            max_width: text_max_w,
+            max_rows: 2,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        },
+        ..job
+    };
+    let text_galley = ui.fonts(|f| f.layout_job(job));
 
-fn truncate_str(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        text.to_string()
-    } else {
-        let s: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-        format!("{}…", s)
-    }
+    let text_pos = egui::pos2(rect.min.x + pad, rect.min.y + 4.0);
+    painter.galley(text_pos, text_galley, egui::Color32::WHITE);
 }

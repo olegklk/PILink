@@ -22,6 +22,7 @@ related: [[ui_dashboard_layout]], [[model_selector_ui]]
 | `screen_header.rs` | `ScreenHeader`, `ConnectionDot`, `PulsingDot` | Общий header для всех экранов. Слева — title, справа — connection dot + optional trailing (tokens, status). |
 | `on_screen_keyboard.rs` | `OskState` | Экранная клавиатура для D-pad/analog stick. 5×10 grid. A=select char, Y=⌫, B=back. [[on_screen_keyboard\|Details]]. |
 | `project_manager.rs` | `ProjectManager` | Управление проектами: recent list (max 10), default project, персистентность в `~/.pi-link/config.json`. |
+| `context_menu.rs` | `ContextMenu`, `MenuItem`, `MenuAction` | Переиспользуемый stateful widget контекстного меню. Хранит cursor, читает клавиатуру из ctx, возвращает Action (None/Selected/Cancelled). Используется ProjectManage (Stop/Open/Remove) и SendAsSteerOrFollowUp (Steer/Follow-up/Draft). |
 
 ## CursorList — алгоритм скролла
 
@@ -90,6 +91,24 @@ egui::CentralPanel::default().show(ctx, |ui| {
 
 ## Метрики
 
-- Компоненты: 5 файлов (cursor_list, model_selector, screen_header, on_screen_keyboard, project_manager)
+- Компоненты: 6 файлов (cursor_list, model_selector, screen_header, on_screen_keyboard, project_manager, context_menu)
 - Упрощение: убран `Frame`+padding у курсора, убраны `HIGHLIGHT_PADDING_*` для ModelSelector
 - Scroll accuracy: нулевой drift (абсолютная формула + измеренный pitch)
+
+## ContextMenu — stateful widget паттерн
+
+```rust
+// Создание с начальным курсором
+let mut menu = ContextMenu::with_cursor(1);
+
+// show() сам читает клавиатуру из ctx и хранит cursor
+let action = menu.show(ctx, "Title", &items, ACCENT, 280.0);
+
+match action {
+    MenuAction::Selected(idx) => { /* ... */ }
+    MenuAction::Cancelled => { /* ... */ }
+    MenuAction::None => {} // ничего не произошло
+}
+```
+
+Ключевой паттерн: self-owning виджет, который не требует передачи `cursor` или `MenuInputs` снаружи. Вызывающий код только создаёт виджет, вызывает `show()` каждый кадр, и обрабатывает результат.

@@ -94,32 +94,49 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     // Draw [ ] brackets
     draw_brackets(painter, rect, bracket_color);
 
-    // Text layout inside brackets
-    let inner_rect = rect.shrink(SESSION_ROW_PADDING + 18.0); // 18 for bracket width approximation
-    let preview = truncate_str(entry.display_name(), 30);
+    // Padding: left/right bracket insets + inner gap
+    let pad = SESSION_ROW_PADDING + 18.0; // 18 for bracket width
+    let top_pad = 2.0;
 
-    // Use vertical layout for two-line content
-    // But simpler: horizontal with date on right
-    ui.allocate_new_ui(
-        egui::UiBuilder::new().max_rect(inner_rect),
-        |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(&preview)
-                        .color(text_color)
-                        .size(SESSION_ROW_FONT_SIZE)
-                        .strong(),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(entry.short_date())
-                            .color(date_color)
-                            .size(FONT_MICRO),
-                    );
-                });
-            });
-        },
+    // --- Date label (right side) ---
+    let date_str = entry.short_date();
+    let date_font = egui::FontId::proportional(FONT_MICRO);
+    let date_galley = ui.fonts(|f| f.layout_no_wrap(date_str, date_font, date_color));
+    let date_w = date_galley.size().x;
+    let date_gap = 8.0;
+
+    // --- Text preview (left side, wrapping into remaining space) ---
+    let text_max_w = (rect.width() - 2.0 * pad - date_w - date_gap).max(60.0);
+    let text_font = egui::FontId::proportional(SESSION_ROW_FONT_SIZE);
+    let raw = entry.display_name();
+    let job = egui::text::LayoutJob::simple(
+        raw.to_string(),
+        text_font,
+        text_color,
+        text_max_w,
     );
+    let job = egui::text::LayoutJob {
+        wrap: egui::text::TextWrapping {
+            max_width: text_max_w,
+            max_rows: 2,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        },
+        first_row_min_height: 0.0,
+        ..job
+    };
+    let text_galley = ui.fonts(|f| f.layout_job(job));
+
+    // Draw text galley — top-left aligned inside the cell
+    let text_pos = egui::pos2(rect.min.x + pad, rect.min.y + top_pad);
+    painter.galley(text_pos, text_galley, egui::Color32::WHITE);
+
+    // Draw date galley — centered vertically in the cell, right side
+    let date_pos = egui::pos2(
+        rect.max.x - pad - date_w,
+        rect.center().y - date_galley.size().y / 2.0,
+    );
+    painter.galley(date_pos, date_galley, egui::Color32::WHITE);
 }
 
 /// Draw [ ] brackets around a rect without full frame border.
@@ -142,13 +159,4 @@ fn draw_brackets(painter: &egui::Painter, rect: egui::Rect, color: egui::Color32
     painter.line_segment([egui::pos2(rx, y_top), egui::pos2(rx, y_bot)], stroke);
     painter.line_segment([egui::pos2(rx, y_top), egui::pos2(rx - w, y_top)], stroke);
     painter.line_segment([egui::pos2(rx, y_bot), egui::pos2(rx - w, y_bot)], stroke);
-}
-
-fn truncate_str(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        text.to_string()
-    } else {
-        let s: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-        format!("{}…", s)
-    }
 }

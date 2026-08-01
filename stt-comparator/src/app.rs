@@ -14,8 +14,9 @@ use std::time::Instant;
 
 use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
-    hint_select_back, hint_voice, hint_text, hint_scroll_back, hint_project};
+    hint_select_back, hint_voice, hint_text, hint_session_text, hint_project};
 use crate::model_selector::ModelSelector;
+use crate::context_menu;
 use crate::cursor_list::CursorList;
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
@@ -46,6 +47,8 @@ pub enum Mode {
     SessionsView,
     ProjectSelector,
     KeyboardInput,
+    /// Text/voice input for sending a follow-up or new prompt from SessionView.
+    TextInput,
 }
 
 // ── Dialogs ─────────────────────────────────────────────────────────────
@@ -56,8 +59,12 @@ enum Dialog {
     ExitSaveDraft,
     /// Context menu for a project in the ProjectSelector list.
     /// `project_index` — index into `recent_projects()`.
-    /// `cursor` — selected menu item (0=Stop, 1=Open, 2=Remove).
-    ProjectManage { project_index: usize, cursor: usize },
+    /// `menu` — stateful widget that owns cursor and reads keyboard input.
+    ProjectManage { project_index: usize, menu: context_menu::ContextMenu },
+    /// Dialog asking how to send a message while agent is working.
+    /// `menu` — stateful widget that owns cursor and reads keyboard input.
+    /// `pending_text` — the text to send after the user chooses.
+    SendAsSteerOrFollowUp { menu: context_menu::ContextMenu, pending_text: String },
 }
 
 enum ClearTarget {
@@ -77,6 +84,8 @@ pub struct App {
     text_input_buffer: Option<String>,
     /// Draft text (saved when exiting NewSession with unsent text).
     draft: Option<String>,
+    /// Draft text for follow-up input (saved when exiting TextInput without sending).
+    followup_draft: Option<String>,
     /// Model selector component.
     model_selector: ModelSelector,
     /// Cursor list for SessionsView.
@@ -98,6 +107,10 @@ pub struct App {
     /// Whether the dispatcher answered the last harness_list ping. When false
     /// the project selector shows a "start the dispatcher" banner.
     dispatcher_alive: bool,
+    /// Voice input component for TextInput mode (follow-up from SessionView).
+    text_input: Option<VoiceInput>,
+    /// Fallback text buffer for TextInput mode (Mac keyboard input).
+    text_followup_buffer: Option<String>,
     /// Vertical scroll offset for the SessionView ScrollArea (set by keyboard ↑/↓/Q/Z).
     session_scroll_offset: f32,
     /// Pixel height of one "page" in SessionView (set during layout each frame).
@@ -128,7 +141,10 @@ impl App {
             rpc,
             new_session_input: None,
             text_input_buffer: None,
+            text_input: None,
+            text_followup_buffer: None,
             draft: None,
+            followup_draft: None,
             model_selector: ModelSelector::new(),
             sessions_list: CursorList::new(),
             dialog: Dialog::None,
@@ -314,6 +330,14 @@ impl App {
                     self.session_auto_scroll_bottom = false;
                 }
                 if page_down { self.session_scroll_offset += self.session_page_step; }
+                if toggle {
+                    // A = open text/voice input for follow-up or new prompt
+                    // Restore draft if exists
+                    let draft_text = self.followup_draft.take().unwrap_or_default();
+                    self.text_input = Some(VoiceInput::new_with_text(&draft_text));
+                    self.text_followup_buffer = Some(draft_text);
+                    self.mode = Mode::TextInput;
+                }
                 if back {
                     self.mode = Mode::Dashboard;
                 }
@@ -405,7 +429,7 @@ impl App {
                         self.project_manage_path = Some(path);
                         self.dialog = Dialog::ProjectManage {
                             project_index: c,
-                            cursor: initial_cursor,
+                            menu: context_menu::ContextMenu::with_cursor(initial_cursor),
                         };
                     }
                 }
@@ -582,11 +606,80 @@ impl App {
                     }
                 }
             }
+            Mode::TextInput => {
+                // Voice usability check
+                let voice_ok = self.voice_is_usable_text_input();
+
+                // Update STT engine
+                if let Some(ref mut vi) = self.text_input {
+                    vi.update_engine();
+                    if toggle && voice_ok { vi.toggle(); }
+                }
+
+                // X = submit (confirm input)
+                if submit {
+                    let current_text = self.current_text_input_text();
+                    if !current_text.is_empty() {
+                        // Check if agent is currently working
+                        let agent_working = self.rpc.current_session()
+                            .map(|s| s.status == crate::session::SessionStatus::Working)
+                            .unwrap_or(false);
+
+                        if agent_working {
+                            // Agent is busy — show dialog to choose Steer vs Follow-up
+                            self.dialog = Dialog::SendAsSteerOrFollowUp {
+                                menu: context_menu::ContextMenu::new(),
+                                pending_text: current_text,
+                            };
+                        } else {
+                            // Agent is idle — send immediately as follow_up/prompt
+                            if let Some(mut vi) = self.text_input.take() {
+                                vi.kill_server();
+                            }
+                            self.text_followup_buffer = None;
+                            self.rpc.send_message_smart(&current_text);
+                            self.session_scroll_offset = 0.0;
+                            self.session_auto_scroll_bottom = true;
+                            self.mode = Mode::SessionView;
+                        }
+                    }
+                }
+
+                // Y = clear
+                if clear {
+                    if let Some(ref mut vi) = self.text_input {
+                        vi.clear_all();
+                    }
+                    if let Some(ref mut tb) = self.text_followup_buffer {
+                        tb.clear();
+                    }
+                }
+
+                // B = back to SessionView (auto-save draft if text exists)
+                if back {
+                    let current_text = self.current_text_input_text();
+                    if !current_text.is_empty() {
+                        // Auto-save as draft silently
+                        self.followup_draft = Some(current_text);
+                    }
+                    if let Some(mut vi) = self.text_input.take() {
+                        vi.kill_server();
+                    }
+                    self.text_followup_buffer = None;
+                    self.mode = Mode::SessionView;
+                }
+            }
         }
     }
 
     fn handle_dialog_keys(&mut self, ctx: &egui::Context) {
         if !self.is_in_dialog() { return; }
+
+        // Context menus own their cursor state and read keys via ctx.input() inside show().
+        // Don't consume the dialog state here — let draw_dialog do it.
+        if matches!(self.dialog, Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. }) {
+            return;
+        }
 
         let mut yes = false;  // A = confirm
         let mut no = false;   // B = cancel
@@ -646,64 +739,8 @@ impl App {
                     self.mode = Mode::Dashboard;
                 }
             }
-            Dialog::ProjectManage { project_index, cursor } => {
-                const MENU_ITEMS: usize = 3; // Stop, Open, Remove
-                let running = self.project_manage_path.as_deref()
-                    .map(|p| self.harness_running.get(p).copied().unwrap_or(false))
-                    .unwrap_or(false);
-                // Enabled items: if Stop (0) is disabled, only [1, 2] are navigable.
-                let enabled: &[usize] = if running { &[0, 1, 2] } else { &[1, 2] };
-                let pos = enabled.iter().position(|&i| i == cursor).unwrap_or(0);
-                let mut new_cursor = cursor;
-                if up {
-                    let prev = if pos == 0 { enabled.len() - 1 } else { pos - 1 };
-                    new_cursor = enabled[prev];
-                }
-                if down {
-                    let next = (pos + 1) % enabled.len();
-                    new_cursor = enabled[next];
-                }
-                if no {
-                    // Close menu, no action
-                    self.project_manage_path = None;
-                } else if yes {
-                    // Execute the selected action
-                    if let Some(ref path) = self.project_manage_path.clone() {
-                        match new_cursor {
-                            0 => {
-                                // Stop — stop the harness for this project
-                                eprintln!("[PI Link] stop harness for {}", path);
-                                self.rpc.stop_harness(path);
-                            }
-                            1 => {
-                                // Open — connect to this project and go to Dashboard
-                                self.rpc.connect_by_cwd(path);
-                                self.project_manager.select_project(path);
-                                self.mode = Mode::Dashboard;
-                            }
-                            2 => {
-                                // Remove — remove this path from the project list
-                                eprintln!("[PI Link] remove project {}", path);
-                                self.project_manager.remove_project(path);
-                                // Adjust cursor if needed
-                                let remaining = self.project_manager.recent_projects().len();
-                                if remaining == 0 {
-                                    self.project_selector_cursor = 0;
-                                } else if project_index >= remaining {
-                                    self.project_selector_cursor = remaining - 1;
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                    self.project_manage_path = None;
-                } else {
-                    // Just cursor movement — re-open dialog with updated cursor
-                    self.dialog = Dialog::ProjectManage {
-                        project_index,
-                        cursor: new_cursor,
-                    };
-                }
+            Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } => {
+                // Unreachable — early return above prevents context menus from entering mem::replace.
             }
             Dialog::None => {}
         }
@@ -723,6 +760,20 @@ impl App {
         }
     }
 
+    /// Returns true if STT is ready/usable for TextInput mode.
+    fn voice_is_usable_text_input(&self) -> bool {
+        if let Some(ref vi) = self.text_input {
+            let elapsed = vi.born.elapsed().as_secs();
+            match vi.phase() {
+                SttPhase::Failed(_) => false,
+                SttPhase::Loading if elapsed as u64 >= STT_LOADING_TIMEOUT_SECS => false,
+                _ => true,
+            }
+        } else {
+            true
+        }
+    }
+
     /// Get current input text — from VoiceInput buffer or fallback text buffer.
     fn current_input_text(&self) -> String {
         if let Some(ref vi) = self.new_session_input {
@@ -733,10 +784,20 @@ impl App {
         self.text_input_buffer.clone().unwrap_or_default()
     }
 
+    /// Get current text input text for TextInput mode.
+    fn current_text_input_text(&self) -> String {
+        if let Some(ref vi) = self.text_input {
+            if !vi.text_buffer.is_empty() {
+                return vi.text_buffer.clone();
+            }
+        }
+        self.text_followup_buffer.clone().unwrap_or_default()
+    }
+
     // ── rendering ───────────────────────────────────────────────────────
 
     fn draw_dialog(&mut self, ctx: &egui::Context) {
-        match &self.dialog {
+        match &mut self.dialog {
             Dialog::None => {}
             Dialog::ClearConfirm { .. } => {
                 egui::Window::new("confirm")
@@ -800,7 +861,7 @@ impl App {
                         });
                     });
             }
-            Dialog::ProjectManage { cursor, .. } => {
+            Dialog::ProjectManage { .. } => {
                 let path = self.project_manage_path.as_deref().unwrap_or("");
                 let name = std::path::Path::new(path)
                     .file_name()
@@ -808,77 +869,117 @@ impl App {
                     .unwrap_or(path);
                 let running = self.harness_running.get(path).copied().unwrap_or(false);
 
-                // Menu items: (label, enabled)
-                let items: [(&str, bool); 3] = [
-                    ("Stop", running),       // only enabled if harness is running
-                    ("Open", true),          // always enabled
-                    ("Remove", true),        // always enabled
+                let items = vec![
+                    context_menu::MenuItem::new("Stop", running),
+                    context_menu::MenuItem::new("Open", true),
+                    context_menu::MenuItem::new("Remove", true),
                 ];
 
-                egui::Window::new("project_manage")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                    .frame(
-                        egui::Frame::default()
-                            .fill(PANEL_BG)
-                            .stroke(egui::Stroke::new(DIALOG_BORDER_W, ACCENT))
-                            .rounding(egui::Rounding::same(DIALOG_ROUNDING))
-                            .inner_margin(egui::Margin::same(DIALOG_PADDING)),
-                    )
-                    .title_bar(false)
-                    .show(ctx, |ui| {
-                        ui.set_width(280.0);
-                        ui.vertical_centered(|ui| {
-                            // Title: project name
-                            ui.label(
-                                egui::RichText::new(name)
-                                    .color(ACCENT)
-                                    .size(FONT_BODY)
-                                    .strong(),
-                            );
-                            ui.add_space(8.0);
+                if let Dialog::ProjectManage { ref mut menu, .. } = self.dialog {
+                    let action = menu.show(ctx, name, &items, ACCENT, 280.0);
 
-                            // Menu items
-                            for (i, (label, enabled)) in items.iter().enumerate() {
-                                let is_cursor = i == *cursor;
-                                let prefix = if is_cursor { "→ " } else { "  " };
-                                let col = if !enabled {
-                                    DIM
-                                } else if is_cursor {
-                                    ACCENT
-                                } else {
-                                    WHITE
-                                };
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 0.0;
-                                    ui.label(
-                                        egui::RichText::new(prefix)
-                                            .color(if is_cursor { ACCENT } else { DIM })
-                                            .size(FONT_GLYPH_BODY)
-                                            .strong(),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(*label)
-                                            .color(col)
-                                            .size(FONT_BODY)
-                                            .strong(),
-                                    );
-                                });
-                                if i < items.len() - 1 {
-                                    ui.add_space(2.0);
+                    match action {
+                        context_menu::MenuAction::Cancelled => {
+                            self.project_manage_path = None;
+                            self.dialog = Dialog::None;
+                        }
+                        context_menu::MenuAction::Selected(idx) => {
+                            let path = self.project_manage_path.clone().unwrap_or_default();
+                            match idx {
+                                0 => {
+                                    eprintln!("[PI Link] stop harness for {}", path);
+                                    self.rpc.stop_harness(&path);
                                 }
+                                1 => {
+                                    self.rpc.connect_by_cwd(&path);
+                                    self.project_manager.select_project(&path);
+                                    self.mode = Mode::Dashboard;
+                                }
+                                2 => {
+                                    eprintln!("[PI Link] remove project {}", path);
+                                    self.project_manager.remove_project(&path);
+                                    let remaining = self.project_manager.recent_projects().len();
+                                    if remaining == 0 {
+                                        self.project_selector_cursor = 0;
+                                    } else {
+                                        self.project_selector_cursor = self.project_selector_cursor.min(remaining.saturating_sub(1));
+                                    }
+                                }
+                                _ => {}
                             }
+                            self.project_manage_path = None;
+                            self.dialog = Dialog::None;
+                        }
+                        context_menu::MenuAction::None => {}
+                    }
+                }
+            }
+            Dialog::SendAsSteerOrFollowUp { ref mut menu, pending_text } => {
+                let items = vec![
+                    context_menu::MenuItem::new("Send as Steering", true),
+                    context_menu::MenuItem::new("Send as Follow-up", true),
+                    context_menu::MenuItem::new("Save As Draft", true),
+                ];
 
-                            ui.add_space(8.0);
-                            // Hint: A=select, B=cancel
-                            ui.label(
-                                egui::RichText::new("A: Select  B: Cancel")
-                                    .color(MUTED)
-                                    .size(FONT_SMALL),
-                            );
-                        });
-                    });
+                // Menu owns cursor + reads keys from ctx — just call show()
+                // Clone pending_text now so we can move it into match arms later.
+                let pending_text = pending_text.clone();
+
+                let action = menu.show(ctx, "Agent is working", &items, ACCENT_YELLOW, 320.0);
+
+                match action {
+                    context_menu::MenuAction::Cancelled => {
+                        // Return to TextInput so user can edit or discard
+                        self.text_input = Some(VoiceInput::new_with_text(&pending_text));
+                        self.text_followup_buffer = Some(pending_text);
+                        self.mode = Mode::TextInput;
+                        self.dialog = Dialog::None;
+                    }
+                    context_menu::MenuAction::Selected(idx) => {
+                        // Drop the input
+                        if let Some(mut vi) = self.text_input.take() {
+                            vi.kill_server();
+                        }
+                        self.text_followup_buffer = None;
+
+                        match idx {
+                            0 => {
+                                // Steer — redirect agent mid-task
+                                let preview = if pending_text.len() > 60 {
+                                    format!("{}…", &pending_text[..60])
+                                } else {
+                                    pending_text.clone()
+                                };
+                                eprintln!("[PI Link] sending steer: {}", preview);
+                                self.rpc.send_steer(&pending_text);
+                                self.session_scroll_offset = 0.0;
+                                self.session_auto_scroll_bottom = true;
+                                self.mode = Mode::SessionView;
+                            }
+                            1 => {
+                                // Follow-up — queue for after agent finishes
+                                let preview = if pending_text.len() > 60 {
+                                    format!("{}…", &pending_text[..60])
+                                } else {
+                                    pending_text.clone()
+                                };
+                                eprintln!("[PI Link] sending follow_up: {}", preview);
+                                self.rpc.send_message(&pending_text);
+                                self.session_scroll_offset = 0.0;
+                                self.session_auto_scroll_bottom = true;
+                                self.mode = Mode::SessionView;
+                            }
+                            2 => {
+                                // Save As Draft — save text and return to SessionView
+                                self.followup_draft = Some(pending_text);
+                                self.mode = Mode::SessionView;
+                            }
+                            _ => {}
+                        }
+                        self.dialog = Dialog::None;
+                    }
+                    context_menu::MenuAction::None => {}
+                }
             }
         }
     }
@@ -1165,7 +1266,7 @@ impl App {
                     ui.allocate_new_ui(
                         egui::UiBuilder::new().max_rect(hint_rect),
                         |ui| {
-                            HintBar::show_from_slice(ui, &hint_scroll_back());
+                            HintBar::show_from_slice(ui, &hint_session_text());
                         },
                     );
 
@@ -1682,8 +1783,121 @@ impl App {
                 HintBar::show_from_slice(ui, &hint);
             });
     }
+
+    /// Draw the text/voice input screen (opened from SessionView via [A] Text).
+    ///
+    /// This is a modernised version of the old VoiceInput screen, matching
+    /// the current app style (ScreenHeader, frame_panel, HintBar).
+    ///
+    /// - On Anbernic: voice input via STT engine (press A to record).
+    /// - On Mac: keyboard text input (TextEdit multiline).
+    /// - Submit (X) sends the text via PI RPC (smart: prompt or follow_up).
+    fn draw_text_input(&mut self, ctx: &egui::Context) {
+        let use_voice = self.voice_is_usable_text_input();
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::default()
+                    .fill(BG)
+                    .inner_margin(egui::Margin {
+                        left: PANEL_MARGIN_H,
+                        right: PANEL_MARGIN_H,
+                        top: PANEL_MARGIN_TOP,
+                        bottom: PANEL_MARGIN_BOTTOM,
+                    }),
+            )
+            .show(ctx, |ui| {
+                let content_h = ui.available_height() - HINT_BAR_RESERVED;
+
+                ui.allocate_ui(
+                    egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                    |ui| {
+                        if use_voice {
+                            // ── Voice input (Anbernic) ──
+                            ScreenHeader::new("✎ Voice Input")
+                                .trailing_text("Follow-up", ACCENT_PURPLE)
+                                .draw(ui, &self.rpc);
+                            ui.add_space(VOICE_TEXT_PADDING);
+                            let avail = ui.available_size();
+                            if let Some(ref mut vi) = self.text_input {
+                                vi.draw(ui, avail);
+                            }
+                        } else {
+                            // ── Text input fallback (Mac) ──
+                            ScreenHeader::new("✎ Text Input")
+                                .trailing_text("Follow-up", ACCENT_PURPLE)
+                                .draw(ui, &self.rpc);
+                            ui.add_space(VOICE_TEXT_PADDING);
+                            let text_h = (ui.available_height() - VOICE_METRICS_H).max(VOICE_TEXT_MIN_H);
+
+                            frame_panel().show(ui, |ui| {
+                                ui.set_height(text_h);
+                                ui.set_max_height(text_h);
+                                if let Some(ref mut text) = self.text_followup_buffer {
+                                    egui::TextEdit::multiline(text)
+                                        .hint_text("Type your message…")
+                                        .desired_width(f32::INFINITY)
+                                        .desired_rows(TEXT_EDIT_DESIRED_ROWS)
+                                        .show(ui);
+                                }
+                            });
+                        }
+                    },
+                );
+
+                // ── Bottom hint bar ─────────────────────────────────
+                let buttons: Vec<HintButton> = if use_voice {
+                    vec![
+                        HintButton::new("A", "Rec."),
+                        HintButton::new("X", "Send"),
+                        HintButton::new("Y", "Clear"),
+                        HintButton::new(key_back_str(), "Back"),
+                    ]
+                } else {
+                    vec![
+                        HintButton::new("X", "Send"),
+                        HintButton::new("Y", "Clear"),
+                        HintButton::new(key_back_str(), "Back"),
+                    ]
+                };
+                HintBar::show_from_slice(ui, &buttons);
+            });
+    }
 }
 
+
+fn key_back_str() -> &'static str {
+    match crate::platform::current() {
+        crate::platform::Platform::Mac => "Esc",
+        crate::platform::Platform::Anbernic => "B",
+    }
+}
+
+/// Read menu navigation keys (up/down/yes/no) directly from egui context.
+/// Used by context menus in draw_dialog which handle their own input.
+/// Read menu navigation keys directly from egui context (ArrowUp/Down, Enter/Space, Escape).
+/// Used by handle_dialog_keys for non-context-menu dialogs that also need menu-style input.
+#[allow(dead_code)]
+fn read_menu_keys(ctx: &egui::Context) -> (bool, bool, bool, bool) {
+    let mut up = false;
+    let mut down = false;
+    let mut yes = false;
+    let mut no = false;
+    ctx.input(|i| {
+        for ev in i.events.iter() {
+            if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
+                match key {
+                    egui::Key::ArrowUp => up = true,
+                    egui::Key::ArrowDown => down = true,
+                    egui::Key::Enter | egui::Key::Space => yes = true,
+                    egui::Key::Escape => no = true,
+                    _ => {}
+                }
+            }
+        }
+    });
+    (up, down, yes, no)
+}
 
 
 
@@ -1723,6 +1937,9 @@ impl eframe::App for App {
             }
             Mode::KeyboardInput => {
                 self.draw_keyboard_input(ctx);
+            }
+            Mode::TextInput => {
+                self.draw_text_input(ctx);
             }
             Mode::NewSession => {
                 egui::CentralPanel::default()

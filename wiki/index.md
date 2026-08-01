@@ -67,7 +67,7 @@
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-07-30** (новые страницы [[system_startup]] + [[session_view_debug]] + [[markdown_rendering]]; `pi-relay-up`/`pi-deploy` → dispatcher; Markdown рендер переписан на LayoutJob)
+- Последнее обновление: **2026-07-30** (добавлен ContextMenu компонент, TextInput mode, send_steer/send_message_smart)
 
 ---
 
