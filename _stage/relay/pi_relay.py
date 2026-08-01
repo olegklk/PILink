@@ -251,20 +251,16 @@ def read_session_messages(filepath, req_id=''):
                         msg = obj.get('message', {})
                         role = msg.get('role', '')
                         content = msg.get('content', '')
-                        # content can be a string OR an array of content blocks
-                        if isinstance(content, list):
-                            parts = []
-                            for block in content:
-                                if isinstance(block, dict):
-                                    parts.append(block.get('text', block.get('content', '')))
-                                elif isinstance(block, str):
-                                    parts.append(block)
-                            content = '\n'.join(p for p in parts if p)
+                        toolName = msg.get('toolName', '')
+                        # Keep content as-is: string or array of content blocks.
+                        # The Rust client now splits array blocks by type
+                        # (text, thinking, toolCall) into separate rendered
+                        # messages — flattening here would drop thinking blocks.
                         if role and content is not None:
-                            messages.append({
-                                'role': role,
-                                'content': content
-                            })
+                            entry = {'role': role, 'content': content}
+                            if toolName:
+                                entry['toolName'] = toolName
+                            messages.append(entry)
                 except json.JSONDecodeError:
                     continue
     except Exception as e:

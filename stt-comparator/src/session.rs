@@ -1251,7 +1251,7 @@ impl PiRpcClient {
                     if let Some(ref mut s) = self.current_session {
                         s.messages.push(Message {
                             role: MessageRole::System,
-                            content: format!("⚙ Using tool: {}", name),
+                            content: format!("⚙ {}", name),
                         });
                     }
                 }
@@ -1261,7 +1261,7 @@ impl PiRpcClient {
                 if let Some(ref mut s) = self.current_session {
                     if let Some(last) = s.messages.last_mut() {
                         if last.role == MessageRole::System
-                            && last.content.starts_with("⚙ Using tool:")
+                            && last.content.starts_with("⚙")
                             && last.content.contains('(')
                             && !last.content.ends_with(')')
                         {
@@ -1279,7 +1279,7 @@ impl PiRpcClient {
                     if let Some(ref mut s) = self.current_session {
                         if let Some(last) = s.messages.last_mut() {
                             if last.role == MessageRole::System
-                                && last.content.starts_with("⚙ Using tool:")
+                                && last.content.starts_with("⚙")
                             {
                                 let snippet = truncate_at_char_boundary(&d, 80);
                                 if !last.content.contains("(") {
@@ -1802,23 +1802,14 @@ fn extract_content_blocks(msg_json: &str) -> Vec<Message> {
             "toolCall" => {
                 let tool_name = json_str_field(block, "name")
                     .unwrap_or_else(|| "tool".into());
-                // arguments is a JSON object, not a string — extract raw and
-                // try to pull a human-readable preview (e.g. "command" for bash).
-                let args_preview = json_extract_object(block, "arguments")
-                    .map(|obj| {
-                        let preview = json_str_field(&obj, "command")
-                            .or_else(|| json_str_field(&obj, "content"))
-                            .unwrap_or_else(|| {
-                                let snippet = truncate_at_char_boundary(&obj, 60);
-                                snippet.to_string()
-                            });
-                        let truncated = truncate_at_char_boundary(&preview, 80);
-                        format!(" ({})", truncated)
-                    })
+                // arguments is a JSON object — produce a compact one-line
+                // summary based on tool-specific key fields.
+                let args_summary = json_extract_object(block, "arguments")
+                    .map(|obj| tool_args_summary(&tool_name, &obj))
                     .unwrap_or_default();
                 result.push(Message {
                     role: MessageRole::System,
-                    content: format!("\u{2699} Using tool: {}{}", tool_name, args_preview),
+                    content: format!("\u{2699} {}{}", tool_name, args_summary),
                 });
             }
             _ => {
@@ -1837,6 +1828,90 @@ fn extract_content_blocks(msg_json: &str) -> Vec<Message> {
 
     result.retain(|m| !m.content.is_empty());
     result
+}
+
+/// Compact one-line summary of tool arguments, tailored per tool name.
+///
+/// Produces output like:
+///   read ~/src/session.rs:1430-1444
+///   bash git status
+///   write ~/src/app.rs
+///   edit ~/src/app.rs
+///   web_search "rust egui tutorial"
+fn tool_args_summary(tool_name: &str, args: &str) -> String {
+    match tool_name {
+        "read" => {
+            let path = json_str_field(args, "path").unwrap_or_default();
+            let offset = json_num_field(args, "offset");
+            let limit = json_num_field(args, "limit");
+            match (offset, limit) {
+                (Some(o), Some(l)) => format!(" {}:{}-{}", path, o, o + l),
+                (Some(o), None) => format!(" {}:{}", path, o),
+                _ => format!(" {}", path),
+            }
+        }
+        "bash" => {
+            let cmd = json_str_field(args, "command").unwrap_or_default();
+            let preview = truncate_at_char_boundary(&cmd, 60);
+            format!(" {}", preview)
+        }
+        "write" | "edit" | "ctx_execute_file" => {
+            let path = json_str_field(args, "path").unwrap_or_default();
+            format!(" {}", path)
+        }
+        "web_search" | "tavily-search" => {
+            let query = json_str_field(args, "query").unwrap_or_default();
+            let preview = truncate_at_char_boundary(&query, 50);
+            format!(" \"{}\"", preview)
+        }
+        "fetch_content" => {
+            let url = json_str_field(args, "url").unwrap_or_default();
+            let prompt = json_str_field(args, "prompt");
+            match prompt {
+                Some(p) if !p.is_empty() => {
+                    let preview = truncate_at_char_boundary(&p, 40);
+                    format!(" {} \"{}\"", url, preview)
+                }
+                _ => format!(" {}", url),
+            }
+        }
+        "ctx_execute" => {
+            let lang = json_str_field(args, "language").unwrap_or_default();
+            let code = json_str_field(args, "code").unwrap_or_default();
+            let preview = truncate_at_char_boundary(&code, 50);
+            format!(" [{}] {}", lang, preview)
+        }
+        "ctx_search" => {
+            let queries = json_extract_array_raw(args, "queries");
+            let q_str = queries
+                .as_deref()
+                .and_then(|a| {
+                    let items = split_json_array(a);
+                    items.first().map(|q| {
+                        let s = json_str_field(q, "").unwrap_or_else(|| q.clone());
+                        truncate_at_char_boundary(&s, 40).to_string()
+                    })
+                })
+                .unwrap_or_default();
+            format!(" {}", q_str)
+        }
+        _ => {
+            // Generic fallback: first string field value
+            let preview = json_str_field(args, "query")
+                .or_else(|| json_str_field(args, "command"))
+                .or_else(|| json_str_field(args, "content"))
+                .or_else(|| json_str_field(args, "path"))
+                .or_else(|| json_str_field(args, "url"))
+                .or_else(|| json_str_field(args, "message"))
+                .unwrap_or_default();
+            if preview.is_empty() {
+                String::new()
+            } else {
+                let t = truncate_at_char_boundary(&preview, 60);
+                format!(" {}", t)
+            }
+        }
+    }
 }
 
 /// Find the start of a field's value in a JSON object (the character right after "key":).

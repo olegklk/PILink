@@ -23,3 +23,18 @@ DECLINED = user decided not to pursue
 **Suggested improvement:** Create a clean module structure: `app.rs` (state machine), `stt.rs` (STT engine), `voice_input.rs` (reusable widget), `dashboard.rs` (navigation/focus), `session.rs` (types + RPC stub), `theme.rs` (colors). Use an enum `Mode` to drive rendering. Keep voice input as an extracted component that owns its STT lifecycle.
 
 **Principle:** When growing an immediate-mode UI app from single-screen to multi-screen, extract shared stateful components (stt engine, voice input) early into their own types that can be embedded in any mode. This prevents combinatorial state explosion.
+
+### Observation 001: Reduce inline code noise in responses
+
+**Date:** 2026-08-01
+**Session context:** Adding message type rendering to SessionView
+**Skill:** agent communication style (not yet a skill — behavioral pattern)
+**Type:** internal
+**Phase/Area:** Response formatting
+
+**Issue:** User flagged that wrapping identifiers like paragraph_text in backticks when they're already visually highlighted (color, monospace, or contextually clear) adds visual noise without improving readability.
+
+**Suggested improvement:** Drop backtick wrapping around code identifiers when they already appear visually distinct (e.g., inline in a sentence about code, or where the reader knows it's a code term). Use bare formatting — the context makes the meaning clear.
+
+**Principle:** When a token is already visually differentiated by surrounding context or formatting, adding another layer of delimiters (backticks, quotes) is noise, not clarity. Reserve explicit markup for when it actually disambiguates.
+

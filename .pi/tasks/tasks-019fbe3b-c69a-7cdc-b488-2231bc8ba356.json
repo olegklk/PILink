@@ -1,0 +1,41 @@
+{
+  "nextId": 4,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "Add MessageRole::Thinking + streaming thinking support in session.rs",
+      "description": "Add Thinking message role, handle thinking_start/delta/end in streaming, handle toolcall_delta, add thinking fields to PiRpcClient",
+      "status": "completed",
+      "activeForm": "Adding Thinking role + streaming support",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1785611513061,
+      "updatedAt": 1785611680357
+    },
+    {
+      "id": "2",
+      "subject": "Split assistant content blocks into separate messages for historical sessions",
+      "description": "Change extract_message_text() to return Vec<Message> splitting text/thinking/toolCall blocks into separate messages. Update handle_get_messages_response.",
+      "status": "completed",
+      "activeForm": "Splitting assistant content blocks",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1785611513063,
+      "updatedAt": 1785611814005
+    },
+    {
+      "id": "3",
+      "subject": "Render Thinking messages in app.rs",
+      "description": "Add rendering for MessageRole::Thinking in app.rs render_message() — purple/muted color, italic, \"💭\" prefix, truncated at 200 chars",
+      "status": "in_progress",
+      "activeForm": "Adding Thinking rendering",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1785611513064,
+      "updatedAt": 1785611814006
+    }
+  ]
+}
