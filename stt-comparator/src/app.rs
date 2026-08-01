@@ -2124,7 +2124,7 @@ fn render_message(
                     leading_space: 0.0,
                     byte_range: 0..1, // the " " prefix (1 byte, ASCII space)
                     format: egui::text::TextFormat {
-                        font_id: egui::FontId::new(FONT_GLYPH_BODY, egui::FontFamily::Proportional),
+                        font_id: msg_font_id_symbols(FontSizeRole::KeycapGlyph),
                         color: ACCENT,
                         ..Default::default()
                     },
@@ -2133,7 +2133,7 @@ fn render_message(
                     leading_space: 0.0,
                     byte_range: 1..job.text.len(),
                     format: egui::text::TextFormat {
-                        font_id: egui::FontId::new(FONT_BODY, egui::FontFamily::Proportional),
+                        font_id: msg_font_id(FontSizeRole::Body),
                         color: WHITE,
                         ..Default::default()
                     },
@@ -2161,7 +2161,7 @@ fn render_message(
             // as explicit row breaks.
             ui.label(plain_job(
                 format!(" {}", truncated),
-                egui::FontId::new(FONT_SMALL, egui::FontFamily::Proportional),
+                egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
                 MUTED,
                 false,
                 wrap_width,
@@ -2171,7 +2171,7 @@ fn render_message(
         MessageRole::System => {
             ui.label(plain_job(
                 msg.content.clone(),
-                egui::FontId::new(FONT_SMALL, egui::FontFamily::Proportional),
+                egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
                 MUTED,
                 true, // italics
                 wrap_width,
@@ -2189,7 +2189,7 @@ fn render_message(
 /// Style differentiation:
 ///   - Regular text   → WHITE, HomeVideo (proportional)
 ///   - **Bold**       → WHITE, HomeVideo**Bold** (real bold glyphs)
-///   - *Italic*       → lighter shade (font has no italic variant)
+///   - *Italic*       → lighter shade (font synthesised via egui)
 ///   - `inline code`  → ACCENT color + monospace
 ///   - Headings       → ACCENT color, larger size, bold
 ///   - Code blocks    → full monospace block in a dark frame
@@ -2267,7 +2267,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                 let mut fmt = TextFormat::default();
                 fmt.font_id = match family_override {
                     Some(family) => FontId::new(size, family.clone()),
-                    None => FontId::new(size, FontFamily::Proportional),
+                    None => FontId::new(size, FontFamily::Name(crate::theme::MSG_FONT_FAMILY.into())),
                 };
                 fmt.color = color;
                 fmt
@@ -2306,9 +2306,9 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
         let color = WHITE;
         let size = FONT_BODY;
         let family = if bold {
-            FontFamily::Name(crate::theme::FONT_FAMILY_BOLD.into())
+            FontFamily::Name(crate::theme::MSG_FONT_FAMILY_BOLD.into())
         } else {
-            FontFamily::Proportional
+            FontFamily::Name(crate::theme::MSG_FONT_FAMILY.into())
         };
         let mut job = LayoutJob::default();
         job.text = text.to_string();
@@ -2563,7 +2563,9 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     };
                     let size = if heading_size > 0.0 { heading_size } else { FONT_BODY };
                     let family: Option<&FontFamily> = if in_bold {
-                        Some(&FontFamily::Name(crate::theme::FONT_FAMILY_BOLD.into()))
+                        Some(&FontFamily::Name(crate::theme::MSG_FONT_FAMILY_BOLD.into()))
+                    } else if in_italic && !in_bold {
+                        Some(&FontFamily::Name(crate::theme::MSG_FONT_FAMILY_ITALIC.into()))
                     } else {
                         None
                     };
@@ -2613,7 +2615,9 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     // SoftBreak → space; LayoutJob wraps at word boundaries.
                     let size = if heading_size > 0.0 { heading_size } else { FONT_BODY };
                     let family: Option<&FontFamily> = if in_bold {
-                        Some(&FontFamily::Name(crate::theme::FONT_FAMILY_BOLD.into()))
+                        Some(&FontFamily::Name(crate::theme::MSG_FONT_FAMILY_BOLD.into()))
+                    } else if in_italic && !in_bold {
+                        Some(&FontFamily::Name(crate::theme::MSG_FONT_FAMILY_ITALIC.into()))
                     } else {
                         None
                     };

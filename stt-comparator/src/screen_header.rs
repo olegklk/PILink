@@ -115,8 +115,7 @@ impl ScreenHeader {
             ui.label(
                 egui::RichText::new(&self.title)
                     .color(self.title_color)
-                    .size(FONT_TITLE)
-                    .strong(),
+                    .font(heading_font_id(FontSizeRole::Heading)),
             );
 
             // 2. Right-aligned trailing + dot
@@ -127,8 +126,7 @@ impl ScreenHeader {
                     ui.label(
                         egui::RichText::new(text)
                             .color(self.trailing_color)
-                            .size(FONT_TITLE)
-                            .strong(),
+                            .font(heading_font_id(FontSizeRole::Heading)),
                     );
                 }
             });
@@ -164,8 +162,7 @@ impl ScreenHeader {
             ui.label(
                 egui::RichText::new(&self.title)
                     .color(self.title_color)
-                    .size(FONT_TITLE)
-                    .strong(),
+                    .font(heading_font_id(FontSizeRole::Heading)),
             );
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -173,8 +170,7 @@ impl ScreenHeader {
                 ui.label(
                     egui::RichText::new(&av_text)
                         .color(av_color)
-                        .size(FONT_SMALL)
-                        .strong(),
+                        .font(heading_font_id(FontSizeRole::Heading)),
                 );
             });
         });

@@ -25,12 +25,11 @@ PI TUI рендерит markdown с корректным форматирова�
 ## Решение
 
 ### 1. Bold шрифт (real glyphs)
-- Копирование `HomeVideoBold-R90Dv.ttf` в `assets/fonts/`
 - Регистрация в `main.rs`:
-  - `font_data["home_video_bold"] = FontData::from_static(...)`
-  - **Отдельное семейство** `FontFamily::Name(FONT_FAMILY_BOLD)` → `["home_video_bold"]`
-- ⚠️ НЕ добавлять в Proportional/Monospace — иначе egui берёт первый подходящий шрифт (regular) и синтезирует bold
-- В `render_markdown` bold-текст рендерится через `FontFamily::Name("home_video_bold")` — реальные bold глыфы
+  - `font_data["msg_bold"] = FontData::from_static(HomeVideoBold)`
+  - **Отдельное семейство** `FontFamily::Name("msg_bold")` → `["msg_bold"]`
+- В `render_markdown` bold-текст рендерится через `theme::MSG.bold` — реальные bold глыфы
+- Константа `MSG_FONT_FAMILY_BOLD` = `MSG.bold` (алиас для LayoutJob)
 
 ### 2. Wrap fix (LayoutJob)
 - Каждый параграф накапливается в `String` + `Vec<LayoutSection>`
@@ -52,7 +51,7 @@ PI TUI рендерит markdown с корректным форматирова�
 ### 3. Стилевое различие
 | Markdown | Фикс | Визуальный дифференциатор |
 |---|---|---|
-| `**bold**` | `FontFamily::Name("home_video_bold")` | Реальные bold глыфы (белый) |
+| `**bold**` | `theme::MSG.bold` ("msg_bold") | Реальные bold глыфы (белый) |
 | `*italic*` | color (200,215,235) | Светлее shade |
 | `` `inline code` `` | `FontFamily::Monospace` + ACCENT | Цветной cyan |
 | `# H1..H3` | `ACCENT` + bigger size + bold | Размер + цвет |

@@ -809,3 +809,40 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 - **Event**: Markdown-таблицы теперь рендерятся как egui::Grid (ENABLE_TABLES, table_rows accumulator, render_table_cell с break_anywhere)
 - **Root-cause находки**: (1) ui.separator() внутри Grid занимает ячейку сетки → сдвиг колонок; (2) egui Grid хранит ширины колонок по Id с предыдущего кадра → общий Id = пинг-понг ширин, overflow за край. Фикс: уникальный Id (msg_idx, table_count)
 - **Files**: stt-comparator/src/app.rs, src/bin/md_dump.rs (debug-утилита дампа событий pulldown-cmark), wiki/markdown_rendering.md
+
+## [2026-08-01] refactor | FontFamilyDef + FontSizeRole: per-font base_size + per-context multipliers
+
+**Проблема:** Старая система (`ActiveFont` enum, `scaled()`, `FONT_BASE`, `REFERENCE_BASE`) использовала один `FONT_BASE = 16.0` для всех шрифтов. Заголовки (screen-header, dialog) использовали `.strong()` на Proportional (синтетический bold из F77Minecraft), `PiLinkBaseFont_bold` (PixeloidSansBold) загружался но **нигде не рендерился**. Сессионные сообщения использовали тот же шрифт что и UI chrome.
+
+**Решение:**
+
+### 1. FontFamilyDef + FontSizeRole (theme.rs)
+- `FontFamilyDef { base, family, bold }` — каждый TTF со своим `base_size`
+- `FontSizeRole` enum (Body/Small/Micro/Title/Heading/Hint/Huge/Keycap/KeycapGlyph/InputText/Code) — коэффициенты `ref/12.0` сохраняющие старые пропорции
+- `size(role) = base * role.mult()`, `font_id_at(role)`, `bold_font_id_at(role)`
+- Все `FONT_*` константы пересчитаны: `FONT_BODY = UI.size(Body)`, `FONT_HEADLINE = HEADING.size(Heading)`, и т.д.
+- Старый код удалён: `ActiveFont`, `font_base_size()`, `font_base_size_by_name()`, `FONT_BASE`, `REFERENCE_BASE`, `SCALE`, `scaled()`, `FONT_FAMILY_BOLD`
+
+### 2. Три семейства шрифтов (main.rs)
+| Семейство | Шрифт | base | egui Name | Назначение |
+|---|---|---|---|---|
+| UI | F77 Minecraft | 16.0 | UiFont | UI chrome (hint bar, dashboard, keyboard) |
+| HEADING | Ithaca | 16.0 | UiHeadingFont | Заголовки (screen-header, dialog) |
+| MSG | HomeVideo | 16.0 | msg_regular | Тело сообщений |
+| MSG_BOLD | HomeVideoBold | 16.0 | msg_bold | Bold в markdown |
+
+### 3. screen_header → Ithaca (screen_header.rs)
+- `.strong()` + `FONT_TITLE` → `heading_font_id(FontSizeRole::Heading)` — реальные Ithaca глыфы
+- Heading mult = 18/12 = 1.5 → headline = 24px
+
+### 4. Message font group (app.rs)
+- `render_message` User/Tool/System → `theme::MSG.family` / `msg_font_id()`
+- `render_markdown` regular → `theme::MSG.family`, bold → `theme::MSG.bold`, italic → `theme::MSG.family` (synth)
+- Heading H1/H2/H3 → `theme::MSG_HEADING.size(FontSizeRole::Title)` × коэффициенты
+
+### 5. Бэкап TTF в assets/fonts/
+- Добавлены: HomeVideo, HomeVideoBold, Ithaca, ShylockNbpRegular
+
+**Файлы:** src/theme.rs, src/main.rs, src/app.rs, src/screen_header.rs
+**Тесты:** 46 passed ✅
+**Wiki:** ui_dashboard_layout.md, markdown_rendering.md обновлены

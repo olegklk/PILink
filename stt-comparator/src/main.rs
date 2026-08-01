@@ -41,48 +41,79 @@ fn main() -> eframe::Result {
     };
     eframe::run_native("PI Link", opts, Box::new(move |cc| {
         // ── Load fonts ────────────────────────────────────────────
-        //    The primary font is `theme::ACTIVE_FONT` (see theme.rs); its base
-        //    body size drives every `FONT_*` constant. Press Start 2P is the
-        //    fallback, used for any glyph the primary font lacks.
-        let regular_font_bytes = include_bytes!("../assets/fonts/PixeloidSans-lxa3y.ttf");
-        let bold_font_bytes = include_bytes!("../assets/fonts/PixeloidSansBold-1jpBg.ttf");
-        let primary = theme::ACTIVE_FONT.name();
-        let bold_primary = theme::ACTIVE_FONT.bold_name();
-        
-        eprintln!("[PI Link] primary font:  {} ({} bytes, base={})",
-            primary, regular_font_bytes.len(), theme::font_base_size(theme::ACTIVE_FONT));
-        eprintln!("[PI Link] bold variant:  {} ({} bytes)",
-            bold_primary, bold_font_bytes.len());
-        
-        let mut fonts = egui::FontDefinitions::default();
-        fonts
-            .font_data
-            .insert(primary.into(), egui::FontData::from_static(regular_font_bytes));
-        fonts
-            .font_data
-            .insert(bold_primary.into(), egui::FontData::from_static(bold_font_bytes));
-                
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().clear();
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().push(primary.into());
-               
-        fonts.families.entry(egui::FontFamily::Monospace).or_default().clear();
-        fonts.families.entry(egui::FontFamily::Monospace).or_default().push(primary.into());
-        
+        //
+        //  Three font families, each with its own base_size (see theme.rs):
+        //
+        //  1. UI     — F77 Minecraft  (base 14.0) — hint bar, menus, etc.
+        //  2. HEADING — Ithaca        (base 18.0) — screen-header titles,
+        //                                          dialog titles, model selector.
+        //  3. MSG    — F77Minecraft      (base 12.0) — session message body
+        //                                          (assistant, user, tool, system).
+        //
+        //  To swap any font:
+        //    a) Replace the TTF in `assets/fonts/`
+        //    b) Update the `include_bytes!` path below
+        //    c) Update `base_size` in the corresponding FontFamilyDef in theme.rs
+        //       — all FONT_* constants rescale automatically.
 
-        // ── Custom bold-only family
-        //    Render Markdown bold segments with real bold glyphs (not
-        //    synthesised from the regular font).  We register
-        //    `home_video_bold` as a **separate** family (NOT inside
-        //    Proportional) so that `FontFamily::Name("home_video_bold")` in
-        //    LayoutJob::sections resolves to it directly.  Putting it inside
-        //    Proportional would be wrong — egui iterates family members in
-        //    order and picks the FIRST one that has the missing glyphs,
-        //    which would be the regular HomeVideo, silently skipping bold.
-        fonts
-            .families
-            .entry(egui::FontFamily::Name(theme::FONT_FAMILY_BOLD.into()))
-            .or_default()
-            .push(bold_primary.into());
+        // ── 1. UI font: F77 Minecraft ────────────────────────────────
+        let ui_regular_bytes = include_bytes!("../assets/fonts/F77MinecraftRegular-0VYv.ttf");
+
+        // ── 2. Heading font: Ithaca (replaces the old "bold" slot) ───
+        let heading_font_bytes = include_bytes!("../assets/fonts/Ithaca-LVB75.ttf");
+
+        // ── 3. Message fonts ─────────────────────────────────────────
+        let msg_regular_bytes = include_bytes!("../assets/fonts/F77MinecraftRegular-0VYv.ttf");
+        let msg_bold_bytes    = include_bytes!("../assets/fonts/HomeVideoBold-R90Dv.ttf");
+
+        eprintln!("[PI Link] fonts:");
+        eprintln!("  ui:      {} ({} bytes, base={})", theme::UI.family, ui_regular_bytes.len(), theme::UI.base);
+        eprintln!("  heading: {} ({} bytes, base={})", theme::HEADING.family, heading_font_bytes.len(), theme::HEADING.base);
+        eprintln!("  msg:     {} ({} bytes, base={})", theme::MSG.family, msg_regular_bytes.len(), theme::MSG.base);
+        eprintln!("  msg_bold: {} ({} bytes, base={})", theme::MSG.bold, msg_bold_bytes.len(), theme::MSG.base);
+
+        let mut fonts = egui::FontDefinitions::default();
+
+        // ── Register font data ───────────────────────────────────────
+        fonts.font_data.insert(theme::UI.family.into(), egui::FontData::from_static(ui_regular_bytes));
+        fonts.font_data.insert(theme::HEADING.family.into(), egui::FontData::from_static(heading_font_bytes));
+        fonts.font_data.insert(theme::MSG.family.into(), egui::FontData::from_static(msg_regular_bytes));
+        fonts.font_data.insert(theme::MSG.bold.into(), egui::FontData::from_static(msg_bold_bytes));
+
+        // ── Proportional + Monospace = UI font ───────────────────────
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().clear();
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().push(theme::UI.family.into());
+
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().clear();
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().push(theme::UI.family.into());
+
+        // ── Named families ───────────────────────────────────────────
+        //  Each FontFamily::Name holds one primary font.  No fallback chain.
+
+        // UI
+        fonts.families.entry(egui::FontFamily::Name(theme::UI.family.into())).or_default()
+            .push(theme::UI.family.into());
+
+        // UI bold (same font — egui will synthesise)
+        fonts.families.entry(egui::FontFamily::Name(theme::UI.bold.into())).or_default()
+            .push(theme::UI.family.into());
+
+        // Heading (Ithaca — used for screen-header, dialog, model-selector header)
+        fonts.families.entry(egui::FontFamily::Name(theme::HEADING.family.into())).or_default()
+            .push(theme::HEADING.family.into());
+
+        // Message F77Minecraft
+        fonts.families.entry(egui::FontFamily::Name(theme::MSG.family.into())).or_default()
+            .push(theme::MSG.family.into());
+
+        // Message bold (HomeVideoBold)
+        fonts.families.entry(egui::FontFamily::Name(theme::MSG.bold.into())).or_default()
+            .push(theme::MSG.bold.into());
+
+        // Message heading (same as MSG_HEADING.family)
+        fonts.families.entry(egui::FontFamily::Name(theme::MSG_HEADING.family.into())).or_default()
+            .push(theme::MSG_HEADING.family.into());
+
         eprintln!("[PI Link] font families: {:?}", fonts.families);
         cc.egui_ctx.set_fonts(fonts);
 

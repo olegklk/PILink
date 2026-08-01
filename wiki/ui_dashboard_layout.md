@@ -1,107 +1,79 @@
 ---
 title: UI Dashboard Layout
-tags: [ui, dashboard, layout, hint-bar, font]
+tags: [ui, dashboard, layout, hint-bar, font, FontFamilyDef, FontSizeRole]
 related: [[model_selector_ui]], [[pi_link_architecture]]
 ---
 
 # UI Dashboard Layout
 
-> Коммиты `83760bc`, `06e1d62` (2026-07-23–24) + HintBar refactor (2026-07-24).
+> Обновлено: 2026-08-01 — FontFamilyDef + FontSizeRole система.
 
-## Шрифт
+## Архитектура шрифтов
 
-**Ithaca** (`Ithaca-LVB75.ttf`, OFL) — основной Proportional + Monospace шрифт (с 2026-07-29).
-**Press Start 2P** (Google Fonts) — fallback (retro pixel font).
+Три семейства шрифтов, каждое со своим `base_size`:
 
-- Пути: `assets/fonts/Ithaca-LVB75.ttf`, `assets/fonts/PressStart2P-Regular.ttf`
-- Загружаются в `main.rs`; оба шрифта регистрируются в `egui::FontDefinitions`, Ithaca первым в `Proportional`/`Monospace`, Press Start 2P — вторым fallback.
-- Исходник шрифта Ithaca лежит в `Fonts/ithaca-font/` (вне проекта `stt-comparator/`).
+| Семейство | Шрифт | `base` | egui Name | Назначение |
+|---|---|---|---|---|
+| **UI** | F77 Minecraft | 16.0 | `UiFont` | UI chrome: hint bar, dashboard, selector, keyboard |
+| **HEADING** | Ithaca | 16.0 | `UiHeadingFont` | Заголовки: screen-header, dialog title |
+| **MSG** | HomeVideo | 16.0 | `msg_regular` | Тело сообщений: assistant/user/tool/system |
+| **MSG_BOLD** | HomeVideoBold | 16.0 | `msg_bold` | Bold в сообщениях (`**strong**`) |
+| **MSG_HEADING** | HomeVideoBold | 16.0 | `msg_heading` | Заголовки в markdown (`# H1`) |
 
-### Базовый размер шрифта (font scaling)
+### FontSizeRole — коэффициенты
 
-- `theme::ActiveFont` enum (Ithaca, PressStart2P) + `ACTIVE_FONT` const — активный шрифт.
-- `font_base_size(ActiveFont)` — **словарь базовых размеров** (const fn, источник истины).
-- `font_base_size_by_name(&str)` — runtime словарь по имени строки (ключ=имя шрифта).
-- `FONT_BASE` — базовый размер активного шрифта; `SCALE = FONT_BASE / 12.0` (12.0 = ссылочный базис, для которого были настроены Press Start 2P размеры).
-- Все `FONT_*` константы (`FONT_TITLE`, `FONT_BODY`, …, `FONT_KEYBOARD_SPECIAL`) вычисляются как `scaled(ref_val) = ref_val * SCALE` — остаются `pub const`, места использования **не меняются**.
-- Чтобы сменить шрифт: `theme::ACTIVE_FONT = ActiveFont::…`; чтобы изменить базовый размер шрифта — `font_base_size`. `main.rs` берёт имя шрифта из `ACTIVE_FONT.name()`, так что регистрация шрифта и базовый размер синхронизированы.
+Каждая роль — это множитель `ref / 12.0`, где 12.0 = базис Press Start 2P.
+Конечный размер = `FontFamilyDef.base * role.mult()`.
 
-### Glyph scaling (служебные символы)
+| Роль | mult | Значение (base=16) | Где используется |
+|---|---|---|---|
+| **Body** | 1.0 | 16.0 | `font_body`, `font_glyph_small`, тело сообщений, selector labels |
+| **Small** | 11/12 ≈ 0.917 | 14.67 | `font_small`, `session_row_font_size`, `font_keyboard_special`, hint-bar keys |
+| **Micro** | 10/12 ≈ 0.833 | 13.33 | `font_micro` — muted text |
+| **Title** | 1.0 | 16.0 | `font_title` — UI section title (backward compat) |
+| **Heading** | 18/12 = **1.5** | **27.0** | `font_headline` — **screen-header, dialog title, model-selector header** |
+| **Hint** | 14/12 ≈ 1.167 | 18.67 | `font_hint`, `font_keyboard`, `font_text_input`, `font_glyph_hint` |
+| **Huge** | 24/12 = 2.0 | 32.0 | `font_huge` — [+] button |
+| **Keycap** | 11/12 ≈ 0.917 | 14.67 | `font_keyboard_special` — отдельный от Small для будущей расцепки |
+| **KeycapGlyph** | 13/12 ≈ 1.083 | 17.33 | `font_glyph_body` — стрелки ❯ ↑↓ в UI |
+| **InputText** | 14/12 ≈ 1.167 | 18.67 | `font_text_input` — поле ввода |
+| **Code** | 1.0 | 16.0 | Code blocks в сообщениях (Monospace) |
 
-Глифы (↑↓←→, ❯, ⎾, ★, ▶) рендерятся визуально крупнее букв и растут диспропорционально при смене базового размера, поэтому масштабируются с **половиной роста**: `GLYPH_SCALE = 1.0 + (SCALE - 1.0) * 0.5`.
+### Как заменить шрифт
 
-- `glyph_scaled(ref) = ref * GLYPH_SCALE` (const fn).
-- `FONT_GLYPH_BODY`, `FONT_GLYPH_SMALL`, `FONT_GLYPH_HINT` — glyph-эквиваленты текстовых размеров.
-- `is_glyph_key(&str) -> bool` — детектит стрелки/утилитарные глифы в строке ключа.
-- Места применения: `hint_bar.rs` (`[↑↓]` ключ — glyph-размер если `is_glyph_key`), `app.rs` (`❯` user, `⎾` tool, а также селектор проектов: `→`/`★`), `model_selector.rs` (префикс `★`/`→`/`▶` отделён от текста модели в две метки).
-- Размеры адаптированы под pixel-сетку:
+1. Положить TTF в `assets/fonts/`
+2. Обновить `include_bytes!` в `main.rs`
+3. Обновить `base_size` в `FontFamilyDef` (theme.rs) если шрифт рендерится крупнее/меньше
+4. Все `FONT_*` константы пересчитываются автоматически
 
-| Константа | Размер | Применение |
-|---|---|---|
-| `FONT_TITLE` | 16px | Заголовки, модель, токены |
-| `FONT_BODY` | 12px | Основной текст |
-| `FONT_SMALL` | 10px | Статусы |
-| `FONT_HINT` | 10px | Hint bar |
-| `FONT_HUGE` | 32px | Кнопка [+] (new session) |
+### FontId хелперы (theme.rs)
+
+```rust
+ui_font_id(Role)           // UI font (F77Minecraft)
+heading_font_id(Role)      // Heading font (Ithaca) — для screen_header, dialogs
+msg_font_id(Role)          // Message regular (HomeVideo)
+msg_font_id_bold(Role)     // Message bold (HomeVideoBold)
+```
 
 ## Подсказки — HintBar
 
 Единый переиспользуемый компонент `HintBar` (`src/hint_bar.rs`).
-Все четыре режима (Dashboard, ModelSelector, SessionView, NewSession)
+Все четыре режима (Dashboard, NewSession, SessionView)
 используют один и тот же виджет с одинаковым стилем.
-
-```rust
-// 1. Зарезервировать место под контент
-let content_h = ui.available_height() - HINT_BAR_RESERVED;
-ui.allocate_ui(vec2(w, content_h), |ui| { /* main content */ });
-
-// 2. Отрендерить bar в оставшемся пространстве
-HintBar::show_from_slice(ui, &HINT_SELECT_BACK);
-```
-
-### Константы
-
-| Constant | Value | Purpose |
-|---|---|---|
-| `HINT_BAR_HEIGHT` | 48px | Высота бара |
-| `HINT_BAR_GAP` | 6px | Отступ от контента |
-| `HINT_BAR_RESERVED` | 54px | `HEIGHT + GAP` |
 
 ### Built-in button sets
 
 | Set | Кнопки | Режим |
 |---|---|---|
 | `HINT_NAVIGATE` | ↑↓ · A · B | Dashboard |
-| `HINT_SELECT_BACK` | A · B | ModelSelector |
 | `hint_scroll_back(n,m)` | ↑↓ · B | SessionView |
-| `HINT_VOICE` | A · X · Y · B | NewSession (голос) |
-| `HINT_TEXT` | X · Y · B | NewSession (текст) |
-
-### Рендер на экране
-
-```
-┌─────────────────────────────────────────────────────┐
-│  ● anthropic/claude-sonnet-4    42k/200k 0.12$    │ ← Header
-─────────────────────────────────────────────────────┤
-│  Last Session                                        │
-│  "What is the capital of France?"                   │
-│  ● Done                                              │
-├─────────────────────────────────────────────────────┤
-│  [+]                                                 │
-└──────────────────────────────────────────────────────┘
-   [↑↓] Navigate  [A] Select  [B] Exit               ← HintBar
-```
+| `HINT_TEXT` | X · Y · B | NewSessionText input |
 
 ## Файлы
 
 - `src/hint_bar.rs` — `HintBar`, `HintButton`, built-in sets
 - `src/dashboard.rs` — Dashboard layout (uses HintBar)
-- `src/app.rs` — ModelSelector / SessionView / NewSession (uses HintBar)
-- `src/theme.rs` — цвета, размеры шрифтов под pixel-font
-- `src/main.rs` — загрузка шрифта в `eframe::run_native` closure
-- `src/voice_input.rs` — убраны дублирующие подсказки (теперь в HintBar)
-
-## Text fallback на Mac
-
-Если STT (sherpa-onnx) недоступен → VoiceInput показывает `TextEdit` поле
-вместо голосового ввода. Hint bar переключается на `HINT_TEXT` набор.
+- `src/app.rs` — SessionView / NewSession; `render_message`, `render_markdown` — session message rendering
+- `src/theme.rs` — `FontFamilyDef`, `FontSizeRole`, `UI`, `HEADING`, `MSG` + все FONT_* константы
+- `src/main.rs` — загрузка TTF в `egui::FontDefinitions` для трёх семейств
+- `src/screen_header.rs` — заголовки экранов (uses `heading_font_id(FontSizeRole::Heading)`)
