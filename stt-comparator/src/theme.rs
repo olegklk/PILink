@@ -21,6 +21,7 @@ pub const ACCENT_RED: Color32   = Color32::from_rgb(239, 68, 68);
 pub const ACCENT_GREEN: Color32 = Color32::from_rgb(150, 210, 150);
 pub const ACCENT_YELLOW: Color32 = Color32::from_rgb(251, 220, 36);  // warm gold
 pub const ACCENT_PURPLE: Color32 = Color32::from_rgb(200, 150, 200);
+pub const USER_MSG_BG: Color32  = Color32::from_rgb(50, 62, 104);   // bluish tint for user messages
 
 pub const WHITE: Color32         = Color32::from_rgb(240, 245, 255);  // soft white
 pub const MUTED: Color32         = Color32::from_rgb(148, 163, 184);

@@ -2117,6 +2117,11 @@ fn render_message(
             // Single LayoutJob: "❯ " prefix section + content section.
             // (Previously horizontal_wrapped + plain labels — see plain_job docs
             // for why that caused the persistent left-shift bug.)
+            //
+            // Wrapped in a bluish frame so user messages stand out from
+            // assistant/system output.
+            let pad = 6.0;
+            let inner_w = (wrap_width - 2.0 * pad).max(0.0);
             let mut job = egui::text::LayoutJob::default();
             job.text = format!(" {}", msg.content);
             job.sections = vec![
@@ -2139,11 +2144,19 @@ fn render_message(
                     },
                 },
             ];
-            job.wrap.max_width = wrap_width.max(0.0);
+            job.wrap.max_width = inner_w.max(0.0);
             job.wrap.break_anywhere = true;
             job.wrap.max_rows = usize::MAX;
             job.wrap.overflow_character = Some('…');
-            ui.label(job);
+            let frame = egui::Frame::default()
+                .fill(USER_MSG_BG)
+                .stroke(egui::Stroke::new(1.0, ACCENT))
+                .rounding(egui::Rounding::same(4.0))
+                .inner_margin(egui::Margin::same(pad));
+            frame.show(ui, |ui| {
+                ui.set_width(inner_w);
+                ui.label(job);
+            });
         }
         MessageRole::Assistant => {
             render_markdown(ui, &msg.content, wrap_width, msg_idx);
@@ -2184,11 +2197,57 @@ fn render_message(
         }
 
         MessageRole::System => {
-            // Tool call markers (⚙) get a highlighted cyan frame;
-            // other system messages (connected, compacting) stay subtle.
+            // Tool call markers (⚙) get a highlighted frame; the tool-name
+            // prefix is yellow, the arguments stay cyan. Other system
+            // messages (connected, compacting) stay subtle.
             if msg.content.starts_with("\u{2699}") {
                 let pad = 6.0;
                 let inner_w = (wrap_width - 2.0 * pad).max(0.0);
+                // Split into prefix ("⚙ toolname") and the rest (args summary).
+                // The content is built as `format!("⚙ {}{}", tool_name, args_summary)`
+                // so the args part begins right after the tool name.
+                let prefix_end = msg.content
+                    .char_indices()
+                    .nth(2) // skip ⚙ and the space
+                    .and_then(|(i, _)| {
+                        // find end of the tool name (first whitespace after it)
+                        msg.content[i..]
+                            .find(char::is_whitespace)
+                            .map(|off| i + off)
+                    })
+                    .unwrap_or(msg.content.len());
+                let mut job = egui::text::LayoutJob::default();
+                job.text = msg.content.clone();
+                job.sections = vec![
+                    egui::text::LayoutSection {
+                        leading_space: 0.0,
+                        byte_range: 0..prefix_end,
+                        format: egui::text::TextFormat {
+                            font_id: egui::FontId::new(
+                                FONT_SMALL,
+                                egui::FontFamily::Name(MSG_FONT_FAMILY.into()),
+                            ),
+                            color: ACCENT_YELLOW,
+                            ..Default::default()
+                        },
+                    },
+                    egui::text::LayoutSection {
+                        leading_space: 0.0,
+                        byte_range: prefix_end..job.text.len(),
+                        format: egui::text::TextFormat {
+                            font_id: egui::FontId::new(
+                                FONT_SMALL,
+                                egui::FontFamily::Name(MSG_FONT_FAMILY.into()),
+                            ),
+                            color: ACCENT,
+                            ..Default::default()
+                        },
+                    },
+                ];
+                job.wrap.max_width = inner_w.max(0.0);
+                job.wrap.break_anywhere = true;
+                job.wrap.max_rows = usize::MAX;
+                job.wrap.overflow_character = Some('…');
                 let frame = egui::Frame::default()
                     .fill(PANEL_BG)
                     .stroke(egui::Stroke::new(1.0, ACCENT))
@@ -2196,13 +2255,7 @@ fn render_message(
                     .inner_margin(egui::Margin::same(pad));
                 frame.show(ui, |ui| {
                     ui.set_width(inner_w);
-                    ui.label(plain_job(
-                        msg.content.clone(),
-                        egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
-                        ACCENT,
-                        false,
-                        inner_w,
-                    ));
+                    ui.label(job);
                 });
             } else {
                 ui.label(plain_job(

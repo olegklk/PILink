@@ -1443,11 +1443,16 @@ impl PiRpcClient {
                     }
                 }
                 "toolResult" => {
+                    let tool_name = json_str_field(&msg_json, "toolName")
+                        .unwrap_or_default();
+                    // Skip the output of `read` calls — the call header (⚙ read path)
+                    // already shows what was read, the file body is just noise.
+                    if tool_name == "read" {
+                        continue;
+                    }
                     let text = extract_message_text(&msg_json);
                     if !text.is_empty() {
                         // Prefix with tool name so the user can see which tool produced this output.
-                        let tool_name = json_str_field(&msg_json, "toolName")
-                            .unwrap_or_default();
                         let content = if tool_name.is_empty() {
                             text
                         } else {
@@ -1851,9 +1856,9 @@ fn tool_args_summary(tool_name: &str, args: &str) -> String {
             }
         }
         "bash" => {
+            // Show the full command — it is the headline, not a preview.
             let cmd = json_str_field(args, "command").unwrap_or_default();
-            let preview = truncate_at_char_boundary(&cmd, 60);
-            format!(" {}", preview)
+            format!(" {}", cmd)
         }
         "write" | "edit" | "ctx_execute_file" => {
             let path = json_str_field(args, "path").unwrap_or_default();
