@@ -2603,11 +2603,11 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                 } else if in_table {
                     if table_row_idx < table_rows.len() {
                         if let Some(cell) = table_rows[table_row_idx].last_mut() {
-                            cell.push_str(&format!(" `{}` ", code));
+                            cell.push_str(&format!(" {} ", code));
                         }
                     }
                 } else {
-                    let display = format!(" `{}` ", code);
+                    let display = format!(" {} ", code);
                     md_push(
                         &mut paragraph_text,
                         &mut sections,
