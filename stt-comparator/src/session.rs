@@ -1177,8 +1177,17 @@ impl PiRpcClient {
                 }
                 self.streaming_text.clear();
                 self.streaming_active = true;
-                // Push a new Thinking placeholder message.
+                // Remove the empty assistant placeholder if it was never filled.
+                // (start_session / send_message push an empty Assistant that stays
+                // empty when thinking arrives before any text.)
                 if let Some(ref mut session) = self.current_session {
+                    if let Some(idx) = self.assistant_msg_idx {
+                        if let Some(msg) = session.messages.get(idx) {
+                            if msg.role == MessageRole::Assistant && msg.content.is_empty() {
+                                session.messages.remove(idx);
+                            }
+                        }
+                    }
                     session.messages.push(Message {
                         role: MessageRole::Thinking,
                         content: String::new(),
