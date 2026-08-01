@@ -2537,22 +2537,23 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                 list_depth = list_depth.saturating_sub(1);
             }
             Event::Start(Tag::Item) => {
-                // Flush anything accumulated before the bullet.
+                // Flush anything accumulated before this item.
                 md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
                 ui.add_space(2.0);
                 let indent = (list_depth.saturating_sub(1) as f32) * 8.0;
                 let bullet = if list_depth > 1 { "– " } else { "• " };
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_space(indent);
-                    ui.label(
-                        egui::RichText::new(bullet)
-                            .color(DIM)
-                            .size(FONT_BODY)
-                            .strong(),
-                    );
-                    // Item body accumulates into paragraph_text; flushed
-                    // below at TagEnd::Item.
-                });
+                // Prefix the bullet directly into paragraph_text so the
+                // bullet and item body render in ONE LayoutJob — avoids the
+                // stray newline between "• " and the item text.
+                let prefix = format!("{}{}", " ".repeat(indent as usize), bullet);
+                md_push(
+                    &mut paragraph_text,
+                    &mut sections,
+                    None,
+                    DIM,
+                    FONT_BODY,
+                    &prefix,
+                );
             }
             Event::End(TagEnd::Item) => {
                 md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);

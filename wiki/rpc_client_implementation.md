@@ -47,14 +47,47 @@ send_raw(r#"{"type":"get_available_models"}"#);
 
 Ответ `get_available_models` → обновляет `available_models` (276 моделей у меня).
 
-### 3. Streaming text_delta → Session
+### 3. Streaming: all message_update types → Session
 
 ```rust
-Event: message_update
-  → assistantMessageEvent.type = "text_delta"
-  → delta: "Hello "
+// Text blocks:
+Event: message_update { assistantMessageEvent.type: "text_start" }
+  → finalize any pending thinking block
+  → push new Message { role: Assistant, content: "" } placeholder
+  → streaming_active = true
+
+Event: message_update { assistantMessageEvent.type: "text_delta", delta: "Hello " }
   → streaming_text += delta
-  → update_assistant_message() // в current_session.messages[last_idx].content
+  → update_assistant_message()
+
+Event: message_update { assistantMessageEvent.type: "text_end" }
+  → finalize streaming for this text block
+
+// Thinking blocks (separate from text!):
+Event: message_update { assistantMessageEvent.type: "thinking_start" }
+  → finalize any pending text block (text and thinking are never merged)
+  → push new Message { role: Thinking, content: "" } placeholder
+  → streaming_active = true
+
+Event: message_update { assistantMessageEvent.type: "thinking_delta", delta: "Let me..." }
+  → streaming_text += delta
+  → update_assistant_message()
+
+Event: message_update { assistantMessageEvent.type: "thinking_end" }
+  → finalize streaming for this thinking block
+
+// Tool calls (argument streaming):
+Event: message_update { assistantMessageEvent.type: "toolcall_start" }
+  → flush pending streaming text as separate assistant message
+  → push new Message { role: System, content: "⚙ Using tool: <name>" }
+
+Event: message_update { assistantMessageEvent.type: "toolcall_delta", delta: ... }
+  → append truncated argument snippet to last System message
+  → format: "⚙ Using tool: <name> (<args>)"
+
+Event: message_update { assistantMessageEvent.type: "toolcall_end" }
+  → close arguments paren on the System message if open
+  → streaming_active = false
 ```
 
 ### 4. agent_settled → Done
