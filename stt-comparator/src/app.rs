@@ -2149,49 +2149,75 @@ fn render_message(
             render_markdown(ui, &msg.content, wrap_width, msg_idx);
         }
         MessageRole::ToolResult => {
-            // Truncate very long tool outputs
-            let truncated = if msg.content.len() > 300 {
-                format!("{}… ({}b)", crate::session::truncate_at_char_boundary(&msg.content, 300), msg.content.len())
-            } else {
-                msg.content.clone()
-            };
-            // plain_job: LayoutJob with break_anywhere=true so long monospace
-            // paths break inside the border (see plain_job docs above).
-            // Multi-line tool output is preserved — LayoutJob treats `\n`
-            // as explicit row breaks.
-            ui.label(plain_job(
-                format!(" {}", truncated),
-                egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
-                MUTED,
-                false,
-                wrap_width,
-            ));
+            // Tool output: full text, no truncation. Frame with background.
+            // Monospace font — tool output is typically paths, logs, diffs.
+            let pad = 6.0;
+            let frame = egui::Frame::default()
+                .fill(SECTION_BG)
+                .stroke(egui::Stroke::new(1.0, DIM))
+                .rounding(egui::Rounding::same(4.0))
+                .inner_margin(egui::Margin::same(pad));
+            frame.show(ui, |ui| {
+                ui.set_width((wrap_width - 2.0 * pad).max(0.0));
+                ui.label(plain_job(
+                    msg.content.clone(),
+                    egui::FontId::new(FONT_SMALL, egui::FontFamily::Monospace),
+                    MUTED,
+                    false,
+                    (wrap_width - 4.0 * pad).max(0.0),
+                ));
+            });
         }
 
         MessageRole::System => {
-            ui.label(plain_job(
-                msg.content.clone(),
-                egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
-                MUTED,
-                true, // italics
-                wrap_width,
-            ));
+            // Tool call markers get a highlighted frame; other system
+            // messages (connected, compacting, etc.) stay as subtle italic.
+            if msg.content.starts_with("\u{2699}") {
+                let pad = 6.0;
+                let frame = egui::Frame::default()
+                    .fill(SECTION_BG)
+                    .stroke(egui::Stroke::new(1.0, ACCENT))
+                    .rounding(egui::Rounding::same(4.0))
+                    .inner_margin(egui::Margin::same(pad));
+                frame.show(ui, |ui| {
+                    ui.set_width((wrap_width - 2.0 * pad).max(0.0));
+                    ui.label(plain_job(
+                        msg.content.clone(),
+                        egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
+                        ACCENT,
+                        false,
+                        (wrap_width - 4.0 * pad).max(0.0),
+                    ));
+                });
+            } else {
+                ui.label(plain_job(
+                    msg.content.clone(),
+                    egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
+                    MUTED,
+                    true,
+                    wrap_width,
+                ));
+            }
         }
         MessageRole::Thinking => {
-            // Truncate long thinking blocks (they can be very large).
-            let truncated = if msg.content.len() > 200 {
-                format!("{}\u{2026} ({}b)", crate::session::truncate_at_char_boundary(&msg.content, 200), msg.content.len())
-            } else {
-                msg.content.clone()
-            };
-            // Thinking blocks: purple/muted accent, italic, with a \u{1f4ad} prefix.
-            ui.label(plain_job(
-                format!(" \u{1f4ad} {}", truncated),
-                egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
-                ACCENT_PURPLE,
-                true, // italics
-                wrap_width,
-            ));
+            // Thinking blocks: full text, no truncation. Monospace in a
+            // purple-bordered frame so they stand out from assistant text.
+            let pad = 6.0;
+            let frame = egui::Frame::default()
+                .fill(SECTION_BG)
+                .stroke(egui::Stroke::new(1.0, ACCENT_PURPLE))
+                .rounding(egui::Rounding::same(4.0))
+                .inner_margin(egui::Margin::same(pad));
+            frame.show(ui, |ui| {
+                ui.set_width((wrap_width - 2.0 * pad).max(0.0));
+                ui.label(plain_job(
+                    msg.content.clone(),
+                    egui::FontId::new(FONT_SMALL, egui::FontFamily::Monospace),
+                    ACCENT_PURPLE,
+                    false,
+                    (wrap_width - 4.0 * pad).max(0.0),
+                ));
+            });
         }
     }
 }
