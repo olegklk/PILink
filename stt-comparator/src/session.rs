@@ -2223,7 +2223,6 @@ mod tests {
         assert_eq!(json_unescape(r#"back\\slash"#), "back\\slash");
         assert_eq!(json_unescape(r#"tab\there"#), "tab\there");
     }
-}
 
     #[test]
     fn truncate_at_char_boundary_never_panics_on_multibyte() {
@@ -2313,3 +2312,28 @@ mod tests {
             "expected dispatcher-not-running error, got {:?}", rpc.state);
         assert!(rpc.stream.is_none(), "must not have connected without a dispatcher");
     }
+
+    #[test]
+    fn extract_content_blocks_splits_types() {
+        // Assistant message with thinking + text + toolCall — each block
+        // must become a separate Message with the correct role.
+        let json = r#"{"role":"assistant","content":[{"type":"thinking","thinking":"Let me think..."},{"type":"text","text":"Here is my answer."},{"type":"toolCall","name":"bash","arguments":{"command":"ls"}}]}"#;
+        let blocks = extract_content_blocks(json);
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].role, MessageRole::Thinking);
+        assert!(blocks[0].content.contains("Let me think"));
+        assert_eq!(blocks[1].role, MessageRole::Assistant);
+        assert_eq!(blocks[1].content, "Here is my answer.");
+        assert_eq!(blocks[2].role, MessageRole::System);
+        assert!(blocks[2].content.starts_with("\u{2699}"));
+        assert!(blocks[2].content.contains("bash"));
+    }
+
+    #[test]
+    fn extract_content_blocks_empty_for_plain_string() {
+        // User/plain-string messages — must return empty (caller falls back to extract_message_text).
+        let json = r#"{"role":"user","content":"Hello!"}"#;
+        let blocks = extract_content_blocks(json);
+        assert!(blocks.is_empty());
+    }
+}
