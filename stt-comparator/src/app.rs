@@ -2177,6 +2177,22 @@ fn render_message(
                 wrap_width,
             ));
         }
+        MessageRole::Thinking => {
+            // Truncate long thinking blocks (they can be very large).
+            let truncated = if msg.content.len() > 200 {
+                format!("{}\u{2026} ({}b)", crate::session::truncate_at_char_boundary(&msg.content, 200), msg.content.len())
+            } else {
+                msg.content.clone()
+            };
+            // Thinking blocks: purple/muted accent, italic, with a \u{1f4ad} prefix.
+            ui.label(plain_job(
+                format!(" \u{1f4ad} {}", truncated),
+                egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
+                ACCENT_PURPLE,
+                true, // italics
+                wrap_width,
+            ));
+        }
     }
 }
 

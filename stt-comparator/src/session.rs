@@ -94,6 +94,20 @@ pub enum MessageRole {
     User,
     Assistant,
     ToolResult,
+    Thinking,
+}
+
+impl MessageRole {
+    /// Label shown in debug output.
+    pub fn label(&self) -> &str {
+        match self {
+            MessageRole::System      => "system",
+            MessageRole::User        => "user",
+            MessageRole::Assistant   => "assistant",
+            MessageRole::ToolResult  => "tool",
+            MessageRole::Thinking    => "thinking",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1155,9 +1169,51 @@ impl PiRpcClient {
         let delta = json_nested_str(json, "assistantMessageEvent", "delta");
 
         match amt_type.as_deref() {
-            Some("text_start") => {
+            Some("thinking_start") => {
+                // Thinking block begins — flush any pending text as a separate
+                // assistant message so text and thinking don't merge into one blob.
+                if self.streaming_active && !self.streaming_text.is_empty() {
+                    self.finalize_streaming();
+                }
                 self.streaming_text.clear();
                 self.streaming_active = true;
+                // Push a new Thinking placeholder message.
+                if let Some(ref mut session) = self.current_session {
+                    session.messages.push(Message {
+                        role: MessageRole::Thinking,
+                        content: String::new(),
+                    });
+                    self.assistant_msg_idx = Some(session.messages.len() - 1);
+                }
+            }
+            Some("thinking_delta") => {
+                if let Some(d) = delta {
+                    self.streaming_text.push_str(&d);
+                    self.update_assistant_message();
+                }
+            }
+            Some("thinking_end") => {
+                if let Some(d) = delta {
+                    self.streaming_text.push_str(&d);
+                }
+                self.streaming_active = false;
+                self.update_assistant_message();
+            }
+            Some("text_start") => {
+                // If the previous thinking block wasn't finalized, flush it now.
+                if self.streaming_active && !self.streaming_text.is_empty() {
+                    self.finalize_streaming();
+                }
+                self.streaming_text.clear();
+                self.streaming_active = true;
+                // Push a new Assistant placeholder message for the text block.
+                if let Some(ref mut session) = self.current_session {
+                    session.messages.push(Message {
+                        role: MessageRole::Assistant,
+                        content: String::new(),
+                    });
+                    self.assistant_msg_idx = Some(session.messages.len() - 1);
+                }
             }
             Some("text_delta") => {
                 if let Some(d) = delta {
@@ -1175,8 +1231,11 @@ impl PiRpcClient {
             Some("done") => {
                 self.finalize_streaming();
             }
-            Some("toolcall_start") | Some("toolcall_end") => {
-                // Tool calls — show as system message
+            Some("toolcall_start") => {
+                // Flush any pending streaming text so the tool marker stays separate.
+                if self.streaming_active && !self.streaming_text.is_empty() {
+                    self.finalize_streaming();
+                }
                 let tool_name = json_nested_str(json, "assistantMessageEvent", "name")
                     .or_else(|| json_nested_str(json, "toolCall", "name"));
                 if let Some(name) = tool_name {
@@ -1185,6 +1244,41 @@ impl PiRpcClient {
                             role: MessageRole::System,
                             content: format!("⚙ Using tool: {}", name),
                         });
+                    }
+                }
+            }
+            Some("toolcall_end") => {
+                // Close the arguments paren that may have been opened by toolcall_delta.
+                if let Some(ref mut s) = self.current_session {
+                    if let Some(last) = s.messages.last_mut() {
+                        if last.role == MessageRole::System
+                            && last.content.starts_with("⚙ Using tool:")
+                            && last.content.contains('(')
+                            && !last.content.ends_with(')')
+                        {
+                            last.content.push(')');
+                        }
+                    }
+                }
+                self.streaming_active = false;
+            }
+            Some("toolcall_delta") => {
+                // Tool-call argument streaming — append argument snippet to the
+                // last System message that was pushed by the preceding
+                // toolcall_start event.  Truncate long arguments.
+                if let Some(d) = delta {
+                    if let Some(ref mut s) = self.current_session {
+                        if let Some(last) = s.messages.last_mut() {
+                            if last.role == MessageRole::System
+                                && last.content.starts_with("⚙ Using tool:")
+                            {
+                                let snippet = truncate_at_char_boundary(&d, 80);
+                                if !last.content.contains("(") {
+                                    last.content.push_str(" (");
+                                }
+                                last.content.push_str(snippet);
+                            }
+                        }
                     }
                 }
             }
@@ -1317,17 +1411,56 @@ impl PiRpcClient {
         let mut parsed: Vec<Message> = Vec::new();
         for msg_json in split_json_array(&messages_arr) {
             let role_str = json_str_field(&msg_json, "role").unwrap_or_default();
-            let role = match role_str.as_str() {
-                "user"       => MessageRole::User,
-                "assistant"  => MessageRole::Assistant,
-                "toolResult" => MessageRole::ToolResult,
-                _            => MessageRole::System,
-            };
 
-            // Extract text content. content can be a string OR an array of blocks.
-            let text = extract_message_text(&msg_json);
-            if !text.is_empty() {
-                parsed.push(Message { role, content: text });
+            match role_str.as_str() {
+                "assistant" => {
+                    // Split assistant content blocks (text, thinking, toolCall)
+                    // into separate messages so the renderer can style each type.
+                    let blocks = extract_content_blocks(&msg_json);
+                    if blocks.is_empty() {
+                        // Fallback: plain-text extraction for legacy sessions.
+                        let text = extract_message_text(&msg_json);
+                        if !text.is_empty() {
+                            parsed.push(Message {
+                                role: MessageRole::Assistant,
+                                content: text,
+                            });
+                        }
+                    }
+                    for block in blocks {
+                        if !block.content.is_empty() {
+                            parsed.push(block);
+                        }
+                    }
+                }
+                "toolResult" => {
+                    let text = extract_message_text(&msg_json);
+                    if !text.is_empty() {
+                        parsed.push(Message {
+                            role: MessageRole::ToolResult,
+                            content: text,
+                        });
+                    }
+                }
+                "user" => {
+                    let text = extract_message_text(&msg_json);
+                    if !text.is_empty() {
+                        parsed.push(Message {
+                            role: MessageRole::User,
+                            content: text,
+                        });
+                    }
+                }
+                _ => {
+                    // system / unknown roles
+                    let text = extract_message_text(&msg_json);
+                    if !text.is_empty() {
+                        parsed.push(Message {
+                            role: MessageRole::System,
+                            content: text,
+                        });
+                    }
+                }
             }
         }
 
@@ -1604,6 +1737,80 @@ fn extract_message_text(msg_json: &str) -> String {
         }
     });
 
+    result
+}
+
+/// Extract the content array of an assistant message as individual typed Messages.
+///
+/// Returns a Vec where each element is one content block from the assistant:
+///   - {"type":"text","text":"..."}       --> Message { role: Assistant, content }
+///   - {"type":"thinking","thinking":"..."} --> Message { role: Thinking, content }
+///   - {"type":"toolCall",...}            --> Message { role: System, content: "[toolName]" }
+///
+/// Returns an empty Vec if the content is not an array (plain string) or has no
+/// blocks -- the caller then falls back to extract_message_text.
+fn extract_content_blocks(msg_json: &str) -> Vec<Message> {
+    let val_start = match find_field_value(msg_json, "content") {
+        Some(v) => v,
+        None => return Vec::new(),
+    };
+    if !val_start.starts_with('[') {
+        return Vec::new(); // plain string content -- caller handles via extract_message_text
+    }
+
+    let mut result = Vec::new();
+    walk_json_array_bodies(val_start, |block| {
+        let block_type = json_str_field(block, "type").unwrap_or_default();
+        match block_type.as_str() {
+            "text" => {
+                if let Some(text) = json_str_field(block, "text") {
+                    if !text.is_empty() {
+                        result.push(Message {
+                            role: MessageRole::Assistant,
+                            content: text,
+                        });
+                    }
+                }
+            }
+            "thinking" => {
+                if let Some(text) = json_str_field(block, "thinking") {
+                    if !text.is_empty() {
+                        result.push(Message {
+                            role: MessageRole::Thinking,
+                            content: text,
+                        });
+                    }
+                }
+            }
+            "toolCall" => {
+                let tool_name = json_str_field(block, "name")
+                    .unwrap_or_else(|| "tool".into());
+                let args_preview = json_str_field(block, "arguments")
+                    .map(|a| {
+                        let snippet = truncate_at_char_boundary(&a, 80);
+                        format!(" ({})", snippet)
+                    })
+                    .unwrap_or_default();
+                result.push(Message {
+                    role: MessageRole::System,
+                    content: format!("\u{2699} Using tool: {}{}", tool_name, args_preview),
+                });
+            }
+            _ => {
+                // Unknown block type -- emit as System so it isn't silently lost.
+                if let Some(text) = json_str_field(block, "text")
+                    .or_else(|| json_str_field(block, "thinking"))
+                {
+                    result.push(Message {
+                        role: MessageRole::System,
+                        content: format!("[{}] {}", block_type, text),
+                    });
+                }
+            }
+        }
+    });
+
+    result.retain(|m| !m.content.is_empty());
     result
 }
 
