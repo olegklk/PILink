@@ -27,6 +27,10 @@ pub const WHITE: Color32         = Color32::from_rgb(240, 245, 255);  // soft wh
 pub const MUTED: Color32         = Color32::from_rgb(148, 163, 184);
 pub const DIM: Color32           = Color32::from_rgb(100, 110, 130);
 
+/// Background of the Mac text-input field (TextEdit).  Solid black so the
+/// white typed text reads like a classic console input.
+pub const TEXT_INPUT_BG: Color32 = Color32::from_rgb(8, 8, 12);
+
 // ─ session status colours ───────────────────────────────────────────
 pub const STATUS_WORKING: Color32  = Color32::from_rgb(59, 130, 246);   // blue
 pub const STATUS_WAITING: Color32  = Color32::from_rgb(168, 85, 247);   // purple

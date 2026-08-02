@@ -603,28 +603,71 @@ impl PiRpcClient {
         self.send_raw(&cmd);
     }
 
+    /// Send a new turn `prompt` into the **existing** session.
+    ///
+    /// Unlike `start_session` (which replaces the local Session with a fresh
+    /// one), this appends the user message + an empty assistant placeholder to
+    /// the current session and sends a `prompt` command.  Use this when the
+    /// agent is already settled (Done / WaitingUserInput) and the user sends a
+    /// follow-up message: PI treats `prompt` as a new turn in the same
+    /// session, whereas `follow_up` would just enqueue the message (and, with
+    /// the agent already settled, nothing ever drains the queue — see the bug
+    /// "repeat input never processed").
+    pub fn send_prompt(&mut self, content: &str) {
+        if self.current_session.is_none() || self.state != RpcState::Connected {
+            return;
+        }
+
+        if let Some(ref mut session) = self.current_session {
+            session.messages.push(Message {
+                role: MessageRole::User,
+                content: content.to_string(),
+            });
+            session.messages.push(Message {
+                role: MessageRole::Assistant,
+                content: String::new(),
+            });
+            self.assistant_msg_idx = Some(session.messages.len() - 1);
+            session.status = SessionStatus::Working;
+        }
+
+        self.streaming_text.clear();
+        self.streaming_active = false;
+
+        let escaped = json_escape(content);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"prompt","message":"{}"}}"#,
+            self.next_req_id(), escaped
+        );
+        self.send_raw(&cmd);
+    }
+
     /// Send a message intelligently based on current session status.
     ///
     /// - If the agent is idle (Done / WaitingUserInput) → sends as `prompt`
-    ///   (starts a new request immediately).
+    ///   (starts a new turn immediately in the SAME session via `send_prompt`).
+    ///   We must NOT use `follow_up` here: PI only delivers a queued follow_up
+    ///   after the current turn completes, so once the agent is already
+    ///   settled the message would sit in the queue forever (the
+    ///   "repeat-input-never-processed" bug).
     /// - If the agent is working → sends as `follow_up` (queued, delivered
     ///   after the current task completes).
     pub fn send_message_smart(&mut self, content: &str) {
         let status = self.current_session.as_ref().map(|s| s.status.clone());
         match status {
             Some(SessionStatus::Done) | Some(SessionStatus::WaitingUserInput) | None => {
-                // Agent is idle — send as a new prompt.
+                // Agent is idle — start a new turn.
                 if self.current_session.is_some() {
-                    // We already have a session, send as follow_up (which PI
-                    // treats as a new turn since the agent is settled).
-                    self.send_message(content);
+                    // Existing session: send `prompt` to begin a new turn in
+                    // the same PI session (NOT follow_up — see method doc).
+                    self.send_prompt(content);
                 } else {
                     // No session at all — start a fresh one.
                     self.start_session(content);
                 }
             }
             Some(SessionStatus::Working) => {
-                // Agent is busy — queue as follow_up.
+                // Agent is busy — queue as follow_up for after this turn.
                 self.send_message(content);
             }
         }

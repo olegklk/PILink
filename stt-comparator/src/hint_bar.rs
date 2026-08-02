@@ -82,6 +82,15 @@ fn key_edit() -> &'static str {
     "Tab"
 }
 
+fn key_menu() -> &'static str {
+    // Mac: Tab opens the input actions menu (Clear / Send).
+    // Anbernic: Y opens it (Y is a gamepad button, no typing conflict).
+    match platform::current() {
+        Platform::Mac => "Tab",
+        Platform::Anbernic => "Y",
+    }
+}
+
 fn key_switch() -> &'static str {
     // Tab on Mac, Select on Anbernic
     match platform::current() {
@@ -250,23 +259,25 @@ pub fn hint_session_text() -> Vec<HintButton> {
     ]
 }
 
-/// Record / Send / Clear / Back / pageUp / pageDown — used by NewSession (voice).
+/// Rec. / Menu / Back / pageUp / pageDown — used by NewSession (voice).
+/// Direct Send (X) and Clear (Y) are replaced by a single Menu entry
+/// (Tab on Mac, Y on Anbernic) that opens a Clear / Send context menu.
 pub fn hint_voice() -> Vec<HintButton> {
     vec![
         HintButton::new(key_select(), "Rec."),
-        HintButton::new("X", "Send"),
-        HintButton::new("Y", "Clear"),
+        HintButton::new(key_menu(), "Menu"),
         HintButton::new(key_back(), "Back"),
         HintButton::new(key_page_up(), "pgUp"),
         HintButton::new(key_page_down(), "pgDn"),
     ]
 }
 
-/// Send / Clear / Back / pageUp / pageDown — used by NewSession (text fallback).
+/// Menu / Back / pageUp / pageDown — used by NewSession (text fallback) and
+/// TextInput follow-up on Mac. Send (X) and Clear (Y) are no longer bound
+/// directly — they live behind the Menu (Tab on Mac, Y on Anbernic).
 pub fn hint_text() -> Vec<HintButton> {
     vec![
-        HintButton::new("X", "Send"),
-        HintButton::new("Y", "Clear"),
+        HintButton::new(key_menu(), "Menu"),
         HintButton::new(key_back(), "Back"),
         HintButton::new(key_page_up(), "pgUp"),
         HintButton::new(key_page_down(), "pgDown"),

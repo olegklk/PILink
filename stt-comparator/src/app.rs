@@ -65,6 +65,19 @@ enum Dialog {
     /// `menu` — stateful widget that owns cursor and reads keyboard input.
     /// `pending_text` — the text to send after the user chooses.
     SendAsSteerOrFollowUp { menu: context_menu::ContextMenu, pending_text: String },
+    /// Context menu for the text/voice input screen (NewSession / TextInput).
+    /// Opened with Tab on Mac, Y on Anbernic. Holds Clear / Send entries so
+    /// the typing keys (X, Y, Backspace) are never hijacked by global actions.
+    InputActions { menu: context_menu::ContextMenu, target: InputMenuTarget },
+}
+
+/// Which input screen an `InputActions` menu was opened from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputMenuTarget {
+    /// New prompt screen (Mode::NewSession).
+    NewSession,
+    /// Follow-up screen opened from SessionView (Mode::TextInput).
+    FollowUp,
 }
 
 enum ClearTarget {
@@ -195,6 +208,14 @@ impl App {
         // on-screen hint bar's `[Q]`/`[Z]` labels match real behaviour.
         // On Anbernic the device's gptokeyb maps the L1/R1 gamepad buttons
         // to PageUp/PageDown key codes (see anbernic_setup.md §9.4).
+        //
+        // `submit` (X) is still used by the on-screen keyboard (KeyboardInput
+        // mode) to confirm a path. On the NewSession / TextInput screens it is
+        // deliberately ignored: Send lives behind the Menu (Tab on Mac, Y on
+        // Anbernic) so X is free for typing on Mac. `clear` (Y / Backspace) is
+        // read because Anbernic uses Y to open the Menu and ProjectSelector
+        // uses Y for its Manage menu; on the Mac input screens `clear` is
+        // simply ignored so Backspace edits text normally.
         ctx.input(|i| {
             for ev in i.events.iter() {
                 if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
@@ -219,8 +240,9 @@ impl App {
         // Remap for the new dashboard paradigm:
         // A (Enter/Space) = primary action
         // B (Esc) = back / exit
-        // Y (Backspace) = clear / secondary
-        // X = submit/send (in new session)
+        // Y (Backspace) = clear / secondary  (Anbernic: also opens input Menu)
+        // X             = submit (keyboard path confirm) — NOT direct send on input screens
+        // Tab           = Mac input Menu / dashboard focus cycle
 
         match &self.mode {
             Mode::Dashboard => {
@@ -351,22 +373,21 @@ impl App {
                     vi.update_engine();
                     if toggle && voice_ok { vi.toggle(); }
                 }
-                // Then handle actions that may replace/kill the input.
-                // Clone the text up-front so we don't hold a borrow.
-                let current_text = self.current_input_text();
-                if submit {
-                    if !current_text.is_empty() {
-                        // Drop the input before starting session
-                        if let Some(mut vi) = self.new_session_input.take() {
-                            vi.kill_server();
-                        }
-                        self.text_input_buffer = None;
-                        self.rpc.start_session(&current_text);
-                        self.session_scroll_offset = 0.0;
-                        self.session_auto_scroll_bottom = true;
-                        self.mode = Mode::SessionView;
-                    }
+
+                // Open the input actions menu (Clear / Send):
+                //   Mac      → Tab   (Y / Backspace must stay free for typing)
+                //   Anbernic → Y
+                let menu_open = match crate::platform::current() {
+                    crate::platform::Platform::Mac => tab,
+                    crate::platform::Platform::Anbernic => clear,
+                };
+                if menu_open {
+                    self.dialog = Dialog::InputActions {
+                        menu: context_menu::ContextMenu::new(),
+                        target: InputMenuTarget::NewSession,
+                    };
                 } else if back {
+                    let current_text = self.current_input_text();
                     if !current_text.is_empty() {
                         self.dialog = Dialog::ExitSaveDraft;
                     } else {
@@ -376,8 +397,6 @@ impl App {
                         self.text_input_buffer = None;
                         self.mode = Mode::Dashboard;
                     }
-                } else if clear {
-                    self.dialog = Dialog::ClearConfirm { target: ClearTarget::NewSessionInput };
                 }
             }
             Mode::ProjectSelector => {
@@ -616,47 +635,20 @@ impl App {
                     if toggle && voice_ok { vi.toggle(); }
                 }
 
-                // X = submit (confirm input)
-                if submit {
-                    let current_text = self.current_text_input_text();
-                    if !current_text.is_empty() {
-                        // Check if agent is currently working
-                        let agent_working = self.rpc.current_session()
-                            .map(|s| s.status == crate::session::SessionStatus::Working)
-                            .unwrap_or(false);
-
-                        if agent_working {
-                            // Agent is busy — show dialog to choose Steer vs Follow-up
-                            self.dialog = Dialog::SendAsSteerOrFollowUp {
-                                menu: context_menu::ContextMenu::new(),
-                                pending_text: current_text,
-                            };
-                        } else {
-                            // Agent is idle — send immediately as follow_up/prompt
-                            if let Some(mut vi) = self.text_input.take() {
-                                vi.kill_server();
-                            }
-                            self.text_followup_buffer = None;
-                            self.rpc.send_message_smart(&current_text);
-                            self.session_scroll_offset = 0.0;
-                            self.session_auto_scroll_bottom = true;
-                            self.mode = Mode::SessionView;
-                        }
-                    }
-                }
-
-                // Y = clear
-                if clear {
-                    if let Some(ref mut vi) = self.text_input {
-                        vi.clear_all();
-                    }
-                    if let Some(ref mut tb) = self.text_followup_buffer {
-                        tb.clear();
-                    }
-                }
-
-                // B = back to SessionView (auto-save draft if text exists)
-                if back {
+                // Open the input actions menu (Clear / Send):
+                //   Mac      → Tab   (Y / Backspace must stay free for typing)
+                //   Anbernic → Y
+                let menu_open = match crate::platform::current() {
+                    crate::platform::Platform::Mac => tab,
+                    crate::platform::Platform::Anbernic => clear,
+                };
+                if menu_open {
+                    self.dialog = Dialog::InputActions {
+                        menu: context_menu::ContextMenu::new(),
+                        target: InputMenuTarget::FollowUp,
+                    };
+                } else if back {
+                    // B = back to SessionView (auto-save draft if text exists)
                     let current_text = self.current_text_input_text();
                     if !current_text.is_empty() {
                         // Auto-save as draft silently
@@ -677,7 +669,7 @@ impl App {
 
         // Context menus own their cursor state and read keys via ctx.input() inside show().
         // Don't consume the dialog state here — let draw_dialog do it.
-        if matches!(self.dialog, Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. }) {
+        if matches!(self.dialog, Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. }) {
             return;
         }
 
@@ -739,7 +731,7 @@ impl App {
                     self.mode = Mode::Dashboard;
                 }
             }
-            Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } => {
+            Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. } => {
                 // Unreachable — early return above prevents context menus from entering mem::replace.
             }
             Dialog::None => {}
@@ -979,6 +971,100 @@ impl App {
                         self.dialog = Dialog::None;
                     }
                     context_menu::MenuAction::None => {}
+                }
+            }
+            // Input actions menu (Clear / Send) opened from NewSession / TextInput.
+            Dialog::InputActions { .. } => {
+                let items = vec![
+                    context_menu::MenuItem::new("Clear", true),
+                    context_menu::MenuItem::new("Send", true),
+                ];
+                // Copy the target out (Copy enum) before mutably borrowing `menu`.
+                let target = match self.dialog {
+                    Dialog::InputActions { target, .. } => target,
+                    _ => unreachable!(),
+                };
+                if let Dialog::InputActions { ref mut menu, .. } = self.dialog {
+                    let action = menu.show(ctx, "Input", &items, ACCENT, 240.0);
+                    match action {
+                        context_menu::MenuAction::Cancelled => {
+                            self.dialog = Dialog::None;
+                        }
+                        context_menu::MenuAction::Selected(idx) => {
+                            match idx {
+                                0 => {
+                                    // Clear
+                                    match target {
+                                        InputMenuTarget::NewSession => {
+                                            if let Some(ref mut vi) = self.new_session_input {
+                                                vi.clear_all();
+                                            }
+                                            if let Some(ref mut tb) = self.text_input_buffer {
+                                                tb.clear();
+                                            }
+                                        }
+                                        InputMenuTarget::FollowUp => {
+                                            if let Some(ref mut vi) = self.text_input {
+                                                vi.clear_all();
+                                            }
+                                            if let Some(ref mut tb) = self.text_followup_buffer {
+                                                tb.clear();
+                                            }
+                                        }
+                                    }
+                                    self.dialog = Dialog::None;
+                                }
+                                1 => {
+                                    // Send
+                                    match target {
+                                        InputMenuTarget::NewSession => {
+                                            let current_text = self.current_input_text();
+                                            if !current_text.is_empty() {
+                                                if let Some(mut vi) = self.new_session_input.take() {
+                                                    vi.kill_server();
+                                                }
+                                                self.text_input_buffer = None;
+                                                self.rpc.start_session(&current_text);
+                                                self.session_scroll_offset = 0.0;
+                                                self.session_auto_scroll_bottom = true;
+                                                self.mode = Mode::SessionView;
+                                            }
+                                        }
+                                        InputMenuTarget::FollowUp => {
+                                            let current_text = self.current_text_input_text();
+                                            if !current_text.is_empty() {
+                                                let agent_working = self.rpc.current_session()
+                                                    .map(|s| s.status == crate::session::SessionStatus::Working)
+                                                    .unwrap_or(false);
+                                                if agent_working {
+                                                    // Hand off to the Steer / Follow-up menu.
+                                                    self.dialog = Dialog::SendAsSteerOrFollowUp {
+                                                        menu: context_menu::ContextMenu::new(),
+                                                        pending_text: current_text,
+                                                    };
+                                                } else {
+                                                    if let Some(mut vi) = self.text_input.take() {
+                                                        vi.kill_server();
+                                                    }
+                                                    self.text_followup_buffer = None;
+                                                    self.rpc.send_message_smart(&current_text);
+                                                    self.session_scroll_offset = 0.0;
+                                                    self.session_auto_scroll_bottom = true;
+                                                    self.mode = Mode::SessionView;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    // Only clear the dialog if we didn't hand off to SendAsSteerOrFollowUp.
+                                    if !matches!(self.dialog, Dialog::SendAsSteerOrFollowUp { .. }) {
+                                        self.dialog = Dialog::None;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        context_menu::MenuAction::None => {}
+                    }
                 }
             }
         }
@@ -1828,37 +1914,16 @@ impl App {
                                 .trailing_text("Follow-up", ACCENT_PURPLE)
                                 .draw(ui, &self.rpc);
                             ui.add_space(VOICE_TEXT_PADDING);
-                            let text_h = (ui.available_height() - VOICE_METRICS_H).max(VOICE_TEXT_MIN_H);
-
-                            frame_panel().show(ui, |ui| {
-                                ui.set_height(text_h);
-                                ui.set_max_height(text_h);
-                                if let Some(ref mut text) = self.text_followup_buffer {
-                                    egui::TextEdit::multiline(text)
-                                        .hint_text("Type your message…")
-                                        .desired_width(f32::INFINITY)
-                                        .desired_rows(TEXT_EDIT_DESIRED_ROWS)
-                                        .show(ui);
-                                }
-                            });
+                            draw_text_edit_fill(ui, &mut self.text_followup_buffer, "Type your message…");
                         }
                     },
                 );
 
                 // ── Bottom hint bar ─────────────────────────────────
                 let buttons: Vec<HintButton> = if use_voice {
-                    vec![
-                        HintButton::new("A", "Rec."),
-                        HintButton::new("X", "Send"),
-                        HintButton::new("Y", "Clear"),
-                        HintButton::new(key_back_str(), "Back"),
-                    ]
+                    hint_voice()
                 } else {
-                    vec![
-                        HintButton::new("X", "Send"),
-                        HintButton::new("Y", "Clear"),
-                        HintButton::new(key_back_str(), "Back"),
-                    ]
+                    hint_text()
                 };
                 HintBar::show_from_slice(ui, &buttons);
             });
@@ -1871,6 +1936,47 @@ fn key_back_str() -> &'static str {
         crate::platform::Platform::Mac => "Esc",
         crate::platform::Platform::Anbernic => "B",
     }
+}
+
+/// Draw the Mac text-input field so it fills the whole available area:
+/// solid black background, white text, frame stretched to full height.
+///
+/// Replaces the old fixed-`desired_rows` layout that left the TextEdit
+/// occupying only a small strip at the top of the frame.  Rows are derived
+/// from the live available height so the field always reaches the bottom of
+/// the frame regardless of window size.
+fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &str) {
+    let avail_h = ui.available_height();
+    // `frame_panel()` uses an inner margin of 10px on every side → 20px of
+    // vertical chrome. Size the content to the remainder so the outer frame
+    // ends up exactly `avail_h` tall.
+    let inner_h = (avail_h - 20.0).max(1.0);
+    let row_h = ui.text_style_height(&egui::TextStyle::Body).max(1.0);
+    let rows = ((inner_h / row_h).floor() as usize).max(1);
+
+    frame_panel().show(ui, |ui| {
+        ui.set_min_height(inner_h);
+        ui.set_max_height(inner_h);
+        ui.set_width(ui.available_width());
+        // egui 0.29's TextEdit has no per-widget background setter, so drive
+        // it through the visuals: `extreme_bg_color` is the deep background
+        // of an active text field, and the widget fills come from the
+        // inactive/active/hovered `bg_fill` / `weak_bg_fill`. Pin them all to
+        // black so the field reads as a solid console input.
+        ui.visuals_mut().extreme_bg_color = TEXT_INPUT_BG;
+        ui.visuals_mut().widgets.inactive.bg_fill = TEXT_INPUT_BG;
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = TEXT_INPUT_BG;
+        ui.visuals_mut().widgets.active.bg_fill = TEXT_INPUT_BG;
+        ui.visuals_mut().widgets.hovered.bg_fill = TEXT_INPUT_BG;
+        if let Some(text) = buffer.as_mut() {
+            egui::TextEdit::multiline(text)
+                .hint_text(hint)
+                .desired_width(f32::INFINITY)
+                .desired_rows(rows)
+                .text_color(WHITE)
+                .show(ui);
+        }
+    });
 }
 
 /// Read menu navigation keys (up/down/yes/no) directly from egui context.
@@ -1974,19 +2080,7 @@ impl eframe::App for App {
                                     // ── Text input fallback (Mac, or STT failed) ──
                                     ScreenHeader::new("✎ Text Input").draw(ui, &self.rpc);
                                     ui.add_space(VOICE_TEXT_PADDING);
-                                    let text_h = (ui.available_height() - VOICE_METRICS_H).max(VOICE_TEXT_MIN_H);
-
-                                    frame_panel().show(ui, |ui| {
-                                        ui.set_height(text_h);
-                                        ui.set_max_height(text_h);
-                                        if let Some(ref mut text) = self.text_input_buffer {
-                                            egui::TextEdit::multiline(text)
-                                                .hint_text("Type your prompt here…")
-                                                .desired_width(f32::INFINITY)
-                                                .desired_rows(TEXT_EDIT_DESIRED_ROWS)
-                                                .show(ui);
-                                        }
-                                    });
+                                    draw_text_edit_fill(ui, &mut self.text_input_buffer, "Type your prompt here…");
                                 }
                             },
                         );

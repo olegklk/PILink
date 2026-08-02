@@ -251,7 +251,8 @@ Client (Anbernic)          Relay (Mac)
 |---|---|---|
 | `new()` | TCP connect | Инициализация соединения |
 | `start_session(prompt)` | `{"type": "prompt", "message": "..."}` | + слушать events до `agent_settled` |
-| `send_message(content)` | `{"type": "follow_up", "message": "..."}` | Если агент ещё работает |
+| `send_prompt(content)` | `{"type": "prompt", "message": "..."}` | Новый turn в **существующей** сессии (idle→новый turn). НЕ `follow_up` — он зависает в очереди после settled |
+| `send_message(content)` | `{"type": "follow_up", "message": "..."}` | Только если агент **работает** (ставится в очередь, доставляется после текущего turn) |
 | `poll()` | Читать TCP stdout lines, парсить events | text_delta → append, agent_settled → Done |
 | `close_session()` | `{"type": "abort"}` + close | Отмена + закрытие |
 | `set_model(model)` | `{"type": "set_model", "provider": "...", "modelId": "..."}` | Переключение модели |
