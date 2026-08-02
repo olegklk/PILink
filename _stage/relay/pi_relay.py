@@ -452,8 +452,21 @@ def _bridge_loop(pty_master, sock, pid):
                                     req_id = cmd.get('id', '')
                                     print(f"[relay] intercepting session_messages: file='{file_path}' id='{req_id}'")
                                     response = read_session_messages(file_path, req_id)
-                                    sock.sendall((response + '\n').encode('utf-8'))
-                                    print(f"[relay] session_messages: response sent ({len(response)} bytes)")
+                                    response_bytes = (response + '\n').encode('utf-8')
+                                    # The socket is in non-blocking mode (set by
+                                    # the caller after the init handshake).
+                                    # sendall() on a non-blocking socket raises
+                                    # BlockingIOError when the send buffer is
+                                    # full — for large session responses (>128KB
+                                    # on macOS) this truncates the response and
+                                    # kills the bridge loop.  Switch to blocking
+                                    # mode for the send, then restore.
+                                    sock.setblocking(True)
+                                    try:
+                                        sock.sendall(response_bytes)
+                                    finally:
+                                        sock.setblocking(False)
+                                    print(f"[relay] session_messages: response sent ({len(response_bytes)} bytes)")
                                     continue  # skip — don't forward to PI
                             except (json.JSONDecodeError, UnicodeDecodeError):
                                 pass

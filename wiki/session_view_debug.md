@@ -84,6 +84,20 @@ App (session.rs)              Relay (pi_relay.py)           Файл на дис
 
 ---
 
+### 0b. BlockingIOError при отправке session_messages response (non-blocking socket)
+
+**Причина (FIXED 2026-08-02):** В `_bridge_loop()` сокет находится в non-blocking режиме. `sock.sendall()` для больших ответов session_messages (>128KB, macOS TCP send buffer) бросал `BlockingIOError` при заполнении send buffer. Исключение выходило за пределы `except (json.JSONDecodeError, UnicodeDecodeError)` и ловилось внешним `except Exception`, который прекращал bridge loop. Клиент получал обрезанный ответ или потерю соединения → «Loading session…» навсегда.
+
+**Симптомы:**
+- Маленькие сессии (<300KB) работают нормально
+- Большие сессии (>300KB, много tool calls) — «Loading session…»
+- Другие проекты с маленькими сессиями работают
+- Relay логирует: `[relay] Error: [Errno 35] Resource temporarily unavailable`
+
+**Решение:** `sock.setblocking(True)` перед `sendall()`, `sock.setblocking(False)` после (в `finally`). Аналогично фиксу для `init_sessions` в failure mode 0.
+
+---
+
 ### 1. Файл не существует / нет прав
 
 **Причина:** session .jsonl файл был удалён или путь неверный.
