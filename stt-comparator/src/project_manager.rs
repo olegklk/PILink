@@ -7,6 +7,7 @@
 // must enter a path via the on-screen keyboard before the PI agent
 // can be started.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 const MAX_RECENT: usize = 10;
@@ -22,6 +23,10 @@ struct ProjectConfig {
     /// If true, the app stops every harness it spawned when exiting.
     /// Defaults to true so a normal exit leaves no orphan relays.
     stop_harness_on_exit: bool,
+    /// Per-project default model: project_path → "provider:model_id".
+    /// When the user selects a model in Dashboard, it is saved here for
+    /// the current project path.  On reconnect the saved model is restored.
+    project_models: HashMap<String, String>,
 }
 
 impl Default for ProjectConfig {
@@ -30,6 +35,7 @@ impl Default for ProjectConfig {
             default_project: None,
             recent_projects: Vec::new(),
             stop_harness_on_exit: true,
+            project_models: HashMap::new(),
         }
     }
 }
@@ -40,7 +46,8 @@ impl ProjectConfig {
         let recent_projects = json_str_array(json, "recent_projects");
         let stop_harness_on_exit = json_bool_field(json, "stop_harness_on_exit")
             .unwrap_or(true);
-        Self { default_project, recent_projects, stop_harness_on_exit }
+        let project_models = json_str_map(json, "project_models");
+        Self { default_project, recent_projects, stop_harness_on_exit, project_models }
     }
 
     fn to_json(&self) -> String {
@@ -65,7 +72,20 @@ impl ProjectConfig {
             }
             s.push('\n');
         }
-        s.push_str("  ]\n");
+        s.push_str("  ],\n");
+
+        // project_models: { "path": "provider:model", ... }
+        s.push_str("  \"project_models\": {\n");
+        let entries: Vec<_> = self.project_models.iter().collect();
+        for (i, (k, v)) in entries.iter().enumerate() {
+            s.push_str(&format!("    \"{}\": \"{}\"", json_escape(k), json_escape(v)));
+            if i + 1 < entries.len() {
+                s.push(',');
+            }
+            s.push('\n');
+        }
+        s.push_str("  }\n");
+
         s.push('}');
         s
     }
@@ -141,7 +161,25 @@ impl ProjectManager {
         if self.config.default_project.as_deref() == Some(path) {
             self.config.default_project = self.config.recent_projects.first().cloned();
         }
+        // Also remove per-project model mapping
+        self.config.project_models.remove(path);
         let _ = self.save();
+    }
+
+    /// Save the selected model as the default for a project path.
+    /// `provider` and `model_id` are stored as "provider:model_id".
+    pub fn set_model_for_project(&mut self, path: &str, provider: &str, model_id: &str) {
+        let key = format!("{}:{}", provider, model_id);
+        self.config.project_models.insert(path.to_string(), key);
+        let _ = self.save();
+    }
+
+    /// Retrieve the saved model for a project path.
+    /// Returns `(provider, model_id)` if found.
+    pub fn model_for_project(&self, path: &str) -> Option<(String, String)> {
+        let combined = self.config.project_models.get(path)?;
+        let (provider, model_id) = combined.split_once(':')?;
+        Some((provider.to_string(), model_id.to_string()))
     }
 
     // ── Persistence ──
@@ -229,6 +267,74 @@ fn json_bool_field(json: &str, key: &str) -> Option<bool> {
     }
 }
 
+/// Extract a top-level object of string→string from JSON.
+/// Parses `"key": { "k1": "v1", "k2": "v2", ... }`.
+fn json_str_map(json: &str, key: &str) -> HashMap<String, String> {
+    let pattern = format!("\"{}\"", key);
+    let Some(pos) = json.find(&pattern) else { return HashMap::new(); };
+    let after = &json[pos + pattern.len()..];
+    let after_colon = match after.trim_start().strip_prefix(':') {
+        Some(s) => s.trim_start(),
+        None => return HashMap::new(),
+    };
+    if !after_colon.starts_with('{') { return HashMap::new(); }
+
+    let mut result = HashMap::new();
+    let mut chars = after_colon[1..].chars().peekable();
+    loop {
+        // Skip whitespace and commas
+        while let Some(&c) = chars.peek() {
+            if c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == ',' {
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        match chars.peek() {
+            Some(&'}') | None => break,
+            Some(&'"') => {
+                // Parse key
+                chars.next(); // consume opening "
+                let mut k = String::new();
+                let mut escape = false;
+                for c in chars.by_ref() {
+                    if escape { k.push(c); escape = false; continue; }
+                    match c {
+                        '\\' => escape = true,
+                        '"' => break,
+                        _ => k.push(c),
+                    }
+                }
+                // Skip colon and whitespace
+                while let Some(&c) = chars.peek() {
+                    if c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == ':' {
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                // Parse value
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    let mut v = String::new();
+                    let mut escape = false;
+                    for c in chars.by_ref() {
+                        if escape { v.push(c); escape = false; continue; }
+                        match c {
+                            '\\' => escape = true,
+                            '"' => break,
+                            _ => v.push(c),
+                        }
+                    }
+                    result.insert(k, v);
+                }
+            }
+            _ => break,
+        }
+    }
+    result
+}
+
 /// Extract a top-level array of strings from JSON.
 fn json_str_array(json: &str, key: &str) -> Vec<String> {
     let pattern = format!("\"{}\"", key);
@@ -288,6 +394,7 @@ mod tests {
                 "/home/user/other".to_string(),
             ],
             stop_harness_on_exit: true,
+            project_models: HashMap::new(),
         };
         let json = cfg.to_json();
         let cfg2 = ProjectConfig::from_json(&json);
@@ -316,6 +423,7 @@ mod tests {
             default_project: None,
             recent_projects: vec![],
             stop_harness_on_exit: false,
+            project_models: HashMap::new(),
         };
         let back = ProjectConfig::from_json(&cfg.to_json());
         assert!(!back.stop_harness_on_exit);

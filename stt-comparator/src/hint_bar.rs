@@ -253,6 +253,7 @@ pub fn hint_scroll_back() -> Vec<HintButton> {
 pub fn hint_session_text() -> Vec<HintButton> {
     vec![
         HintButton::new("A", "Text"),
+        HintButton::new("Tab", "Model"),
         HintButton::new(key_back(), "Back"),
         HintButton::new(key_page_up(), "pgUp"),
         HintButton::new(key_page_down(), "pgDn"),
@@ -297,12 +298,12 @@ pub fn hint_project() -> Vec<HintButton> {
     ]
 }
 
-/// Select char / Backspace / Send / Back — used by On-screen keyboard.
+/// Select char / Backspace / Menu / Back — used by On-screen keyboard.
 pub fn hint_keyboard() -> Vec<HintButton> {
     vec![
         HintButton::new(key_select(), "Char"),
         HintButton::new(key_clear(), "Del"),
-        HintButton::new(key_submit(), "Add"),
+        HintButton::new(key_submit(), "Menu"),
         HintButton::new(key_back(), "Back"),
     ]
 }
@@ -314,7 +315,7 @@ pub fn hint_keyboard_edit() -> Vec<HintButton> {
         HintButton::new("↑↓←→", "Move"),
         HintButton::new(key_clear(), "Del"),
         HintButton::new(key_select(), "Char"),
-        HintButton::new(key_submit(), "Add"),
+        HintButton::new(key_submit(), "Menu"),
     ]
 }
 
@@ -324,7 +325,7 @@ pub fn hint_keyboard_normal() -> Vec<HintButton> {
         HintButton::new(key_edit(), "Edit"),
         HintButton::new(key_select(), "Char"),
         HintButton::new(key_clear(), "Del"),
-        HintButton::new(key_submit(), "Add"),
+        HintButton::new(key_submit(), "Menu"),
         HintButton::new(key_back(), "Back"),
     ]
 }

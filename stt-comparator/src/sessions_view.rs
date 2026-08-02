@@ -71,21 +71,23 @@ impl SessionsView {
     }
 }
 
-/// Render a single session row with complex content:
-///   - Left: preview text (first user message snippet)
-///   - Right: timestamp
+/// Render a single session row with two lines:
+///   - Line 1: session name (one line)
+///   - Line 2: token usage + date
 ///
 /// Uses [ ] brackets for focus styling (no full frame border):
-///   - Not focused: dim brackets
+///   - Not focused: dim brackets, white text
 ///   - Focused: yellow brackets, cyan text
 fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) {
     let text_color = if is_cursor { ACCENT } else { WHITE };
     let date_color = if is_cursor { ACCENT } else { DIM };
     let bracket_color = if is_cursor { ACCENT_YELLOW } else { DIM };
+    let tokens_color = if is_cursor { ACCENT } else { DIM };
 
-    // Allocate row area
+    // Allocate row area — increased height for 2-line layout
+    let row_height = SESSION_ROW_HEIGHT * 1.5;
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), SESSION_ROW_HEIGHT),
+        egui::vec2(ui.available_width(), row_height),
         egui::Sense::hover(),
     );
 
@@ -96,45 +98,60 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
 
     // Padding: left/right bracket insets + inner gap
     let pad = SESSION_ROW_PADDING + 18.0; // 18 for bracket width
-    let top_pad = 2.0;
+    let line_spacing = 4.0;
 
-    // --- Date label (right side) ---
-    let date_str = entry.short_date();
-    let date_font = egui::FontId::proportional(FONT_MICRO);
-    let date_galley = ui.fonts(|f| f.layout_no_wrap(date_str, date_font, date_color));
-    let date_w = date_galley.size().x;
-    let date_gap = 8.0;
-
-    // --- Text preview (left side, wrapping into remaining space) ---
-    let text_max_w = (rect.width() - 2.0 * pad - date_w - date_gap).max(60.0);
-    let text_font = egui::FontId::proportional(SESSION_ROW_FONT_SIZE);
-    let raw = entry.display_name();
-    let job = egui::text::LayoutJob::simple(
-        raw.to_string(),
-        text_font,
+    // --- Line 1: Session name (top, one line) ---
+    let name_font = egui::FontId::proportional(SESSION_ROW_FONT_SIZE);
+    let name_max_w = (rect.width() - 2.0 * pad).max(60.0);
+    let name = entry.display_name();
+    let name_job = egui::text::LayoutJob::simple(
+        name.to_string(),
+        name_font,
         text_color,
-        text_max_w,
+        name_max_w,
     );
-    let job = egui::text::LayoutJob {
+    let name_job = egui::text::LayoutJob {
         wrap: egui::text::TextWrapping {
-            max_width: text_max_w,
-            max_rows: 2,
+            max_width: name_max_w,
+            max_rows: 1,
             break_anywhere: true,
             overflow_character: Some('…'),
         },
         first_row_min_height: 0.0,
-        ..job
+        ..name_job
     };
-    let text_galley = ui.fonts(|f| f.layout_job(job));
+    let name_galley = ui.fonts(|f| f.layout_job(name_job));
+    let name_h = name_galley.size().y;
+    let name_pos = egui::pos2(rect.min.x + pad, rect.min.y + 3.0);
+    painter.galley(name_pos, name_galley, egui::Color32::WHITE);
 
-    // Draw text galley — top-left aligned inside the cell
-    let text_pos = egui::pos2(rect.min.x + pad, rect.min.y + top_pad);
-    painter.galley(text_pos, text_galley, egui::Color32::WHITE);
+    // --- Line 2: Token usage + date (bottom) ---
+    let line2_y = name_pos.y + name_h + line_spacing;
 
-    // Draw date galley — centered vertically in the cell, right side
+    // Date label (right side, vertically centered on line 2)
+    let date_str = entry.short_date();
+    let date_font = egui::FontId::proportional(FONT_MICRO);
+    let date_galley = ui.fonts(|f| f.layout_no_wrap(date_str, date_font, date_color));
+    let date_w = date_galley.size().x;
+
+    // Cost (left side of line 2)
+    let cost_str = if entry.total_cost > 0.0 {
+        format!("${:.2}", entry.total_cost)
+    } else {
+        String::new()
+    };
+
+    if !cost_str.is_empty() {
+        let cost_font = egui::FontId::proportional(FONT_MICRO);
+        let cost_galley = ui.fonts(|f| f.layout_no_wrap(cost_str, cost_font, tokens_color));
+        let cost_pos = egui::pos2(rect.min.x + pad, line2_y);
+        painter.galley(cost_pos, cost_galley, egui::Color32::WHITE);
+    }
+
+    // Date on the right side of line 2
     let date_pos = egui::pos2(
         rect.max.x - pad - date_w,
-        rect.center().y - date_galley.size().y / 2.0,
+        line2_y,
     );
     painter.galley(date_pos, date_galley, egui::Color32::WHITE);
 }

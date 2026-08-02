@@ -20,7 +20,7 @@ use crate::context_menu;
 use crate::cursor_list::CursorList;
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
-use crate::screen_header::ScreenHeader;
+use crate::screen_header::{ScreenHeader, PulsingDot};
 use crate::session::PiRpcClient;
 use crate::sessions_view::SessionsView;
 use crate::stt::{SttPhase, kill_stt_server};
@@ -78,6 +78,8 @@ enum InputMenuTarget {
     NewSession,
     /// Follow-up screen opened from SessionView (Mode::TextInput).
     FollowUp,
+    /// On-screen keyboard path input (Mode::KeyboardInput).
+    KeyboardPath,
 }
 
 enum ClearTarget {
@@ -138,6 +140,16 @@ pub struct App {
     /// Cached project path for the ProjectManage dialog (captured at open time
     /// so the dialog stays valid even if the project list changes underneath).
     project_manage_path: Option<String>,
+    /// Transient alert shown on ProjectSelector when path validation fails.
+    /// (message, timestamp) — auto-dismissed after PATH_ERROR_ALERT_SECS.
+    path_error_alert: Option<(String, Instant)>,
+    /// When Some, the model should be restored for the current project after
+    /// the RPC handshake completes.  Set after `connect_by_cwd`; cleared once
+    /// the saved model is applied via `set_model`.
+    pending_model_restore: Option<crate::session::Model>,
+    /// When true, ModelSelector was opened from SessionView and should return
+    /// there after selection (instead of Dashboard).
+    model_selector_from_session: bool,
 }
 
 impl App {
@@ -173,12 +185,27 @@ impl App {
             session_auto_scroll_bottom: false,
             session_pending_auto_scroll: false,
             project_manage_path: None,
+            path_error_alert: None,
+            pending_model_restore: None,
+            model_selector_from_session: false,
         }
     }
 
     /// Check if warmup period has elapsed (ignore keys during warmup).
     fn warmed_up(&self) -> bool {
         self.born.elapsed().as_secs_f32() >= WARMUP_SECS
+    }
+
+    /// After `connect_by_cwd`, look up the saved model for the current project
+    /// and schedule it for restoration once the RPC handshake completes.
+    fn schedule_model_restore(&mut self) {
+        if let Some(path) = self.project_manager.current_project_path() {
+            if let Some((provider, model_id)) = self.project_manager.model_for_project(path) {
+                self.pending_model_restore = Some(
+                    crate::session::Model::new(&provider, &model_id)
+                );
+            }
+        }
     }
 
     fn is_in_dialog(&self) -> bool {
@@ -278,7 +305,10 @@ impl App {
                                 // "Last session" → load first (most recent) session
                                 if let Some(entry) = self.rpc.session_history().first() {
                                     let file_path = entry.file.clone();
+                                    let cost = entry.total_cost;
+                                    let last_tokens = entry.last_tokens;
                                     self.rpc.load_session_messages(&file_path);
+                                    self.rpc.set_displayed_cost(cost, last_tokens);
                                     self.session_scroll_offset = 0.0;
                                     self.session_pending_auto_scroll = true;
                                     self.mode = Mode::SessionView;
@@ -309,12 +339,27 @@ impl App {
                 if page_down { self.model_selector.page_down(n); }
                 if toggle {
                     if let Some(m) = self.model_selector.cursor_model(self.rpc.available_models()).cloned() {
-                        self.rpc.set_model(m);
+                        self.rpc.set_model(m.clone());
+                        // Save as per-project default model
+                        if let Some(path) = self.project_manager.current_project_path().map(|s| s.to_string()) {
+                            self.project_manager.set_model_for_project(&path, &m.provider, &m.model);
+                        }
                     }
-                    self.mode = Mode::Dashboard;
+                    // Return to the screen we came from
+                    if self.model_selector_from_session {
+                        self.model_selector_from_session = false;
+                        self.mode = Mode::SessionView;
+                    } else {
+                        self.mode = Mode::Dashboard;
+                    }
                 }
                 if back {
-                    self.mode = Mode::Dashboard;
+                    if self.model_selector_from_session {
+                        self.model_selector_from_session = false;
+                        self.mode = Mode::SessionView;
+                    } else {
+                        self.mode = Mode::Dashboard;
+                    }
                 }
             }
             Mode::SessionsView => {
@@ -327,7 +372,10 @@ impl App {
                     // Open the selected session
                     if let Some(entry) = self.rpc.session_history().get(self.sessions_list.cursor()) {
                         let file_path = entry.file.clone();
+                        let cost = entry.total_cost;
+                        let last_tokens = entry.last_tokens;
                         self.rpc.load_session_messages(&file_path);
+                        self.rpc.set_displayed_cost(cost, last_tokens);
                         self.session_scroll_offset = 0.0;
                         self.session_pending_auto_scroll = true;
                         self.mode = Mode::SessionView;
@@ -352,6 +400,15 @@ impl App {
                     self.session_auto_scroll_bottom = false;
                 }
                 if page_down { self.session_scroll_offset += self.session_page_step; }
+                // Tab = open ModelSelector (change model without leaving session)
+                if tab {
+                    self.model_selector.sync_with_current(
+                        self.rpc.available_models(),
+                        self.rpc.current_model(),
+                    );
+                    self.model_selector_from_session = true;
+                    self.mode = Mode::ModelSelector;
+                }
                 if toggle {
                     // A = open text/voice input for follow-up or new prompt
                     // Restore draft if exists
@@ -425,10 +482,12 @@ impl App {
                         let new_path = projects[c].clone();
                         self.rpc.connect_by_cwd(&new_path);
                         self.project_manager.select_project(&new_path);
+                        self.schedule_model_restore();
                         self.mode = Mode::Dashboard;
                     } else {
                         // [+] → open keyboard input screen
                         self.osk_state.clear();
+                        self.path_error_alert = None; // clear stale alert
                         // Restore draft if exists.
                         if let Some(draft) = self.path_draft.take() {
                             self.osk_state.text.push_str(&draft);
@@ -545,21 +604,21 @@ impl App {
                     // Y = delete char before cursor
                     if clear { self.osk_state.delete_before_cursor(); }
 
-                    // X = confirm
-                    if submit && !self.osk_state.text().is_empty() {
-                        let path = self.osk_state.text().to_string();
-                        self.rpc.connect_by_cwd(&path);
-                        self.project_manager.select_project(&path);
-                        self.osk_state.clear();
-                        self.mode = Mode::Dashboard;
+                    // X = open context menu (Send / Clear)
+                    if submit {
+                        self.dialog = Dialog::InputActions {
+                            menu: context_menu::ContextMenu::new(),
+                            target: InputMenuTarget::KeyboardPath,
+                        };
                     }
 
-                    // B = toggle back to keyboard mode
+                    // B = save draft and return to ProjectSelector
                     if back {
                         self.osk_state.cancel_a_press();
-                        if self.osk_state.is_editing() {
-                            self.osk_state.toggle_mode();
+                        if !self.osk_state.text().is_empty() {
+                            self.path_draft = Some(self.osk_state.text().to_string());
                         }
+                        self.mode = Mode::ProjectSelector;
                     }
 
                 } else {
@@ -602,27 +661,21 @@ impl App {
                     // Y = backspace
                     if clear { self.osk_state.backspace(); }
 
-                    // X = confirm
-                    if submit && !self.osk_state.text().is_empty() {
-                        let path = self.osk_state.text().to_string();
-                        self.rpc.connect_by_cwd(&path);
-                        self.project_manager.select_project(&path);
-                        self.osk_state.clear();
-                        self.mode = Mode::Dashboard;
+                    // X = open context menu (Send / Clear)
+                    if submit {
+                        self.dialog = Dialog::InputActions {
+                            menu: context_menu::ContextMenu::new(),
+                            target: InputMenuTarget::KeyboardPath,
+                        };
                     }
 
-                    // B = back to project selector / Dashboard (save draft first)
+                    // B = save draft and return to ProjectSelector
                     if back {
                         self.osk_state.cancel_a_press();
-                        // Save whatever was typed as draft so user can resume.
                         if !self.osk_state.text().is_empty() {
                             self.path_draft = Some(self.osk_state.text().to_string());
                         }
-                        if self.project_manager.current_project_path().is_some() {
-                            self.mode = Mode::Dashboard;
-                        } else {
-                            self.mode = Mode::ProjectSelector;
-                        }
+                        self.mode = Mode::ProjectSelector;
                     }
                 }
             }
@@ -886,6 +939,7 @@ impl App {
                                 1 => {
                                     self.rpc.connect_by_cwd(&path);
                                     self.project_manager.select_project(&path);
+                                    self.schedule_model_restore();
                                     self.mode = Mode::Dashboard;
                                 }
                                 2 => {
@@ -1012,6 +1066,9 @@ impl App {
                                                 tb.clear();
                                             }
                                         }
+                                        InputMenuTarget::KeyboardPath => {
+                                            self.osk_state.clear();
+                                        }
                                     }
                                     self.dialog = Dialog::None;
                                 }
@@ -1048,10 +1105,55 @@ impl App {
                                                         vi.kill_server();
                                                     }
                                                     self.text_followup_buffer = None;
+                                                    // If in view mode (relay), switch PI to this session first
+                                                    if self.rpc.is_view_mode() {
+                                                        if let Some(file) = self.rpc.current_session_file() {
+                                                            self.rpc.switch_session(&file);
+                                                        }
+                                                    }
                                                     self.rpc.send_message_smart(&current_text);
                                                     self.session_scroll_offset = 0.0;
                                                     self.session_auto_scroll_bottom = true;
                                                     self.mode = Mode::SessionView;
+                                                }
+                                            }
+                                        }
+                                        InputMenuTarget::KeyboardPath => {
+                                            let path = self.osk_state.text().to_string();
+                                            if !path.is_empty() {
+                                                // Validate the path via dispatcher before connecting.
+                                                match self.rpc.validate_path(&path) {
+                                                    Some(true) => {
+                                                        // Path exists — connect and go to Dashboard.
+                                                        self.rpc.connect_by_cwd(&path);
+                                                        self.project_manager.select_project(&path);
+                                                        self.schedule_model_restore();
+                                                        self.osk_state.clear();
+                                                        self.path_draft = None;
+                                                        self.mode = Mode::Dashboard;
+                                                    }
+                                                    Some(false) => {
+                                                        // Path does not exist — save as draft, return to ProjectSelector.
+                                                        eprintln!("[PI Link] path does not exist: {}", path);
+                                                        self.path_draft = Some(path.clone());
+                                                        self.osk_state.clear();
+                                                        self.path_error_alert = Some((
+                                                            format!("✗ Path does not exist: {}", path),
+                                                            Instant::now(),
+                                                        ));
+                                                        self.mode = Mode::ProjectSelector;
+                                                    }
+                                                    None => {
+                                                        // Dispatcher unreachable — save as draft, return to ProjectSelector.
+                                                        eprintln!("[PI Link] dispatcher unreachable for path validation");
+                                                        self.path_draft = Some(path);
+                                                        self.osk_state.clear();
+                                                        self.path_error_alert = Some((
+                                                            "✗ Dispatcher unreachable".to_string(),
+                                                            Instant::now(),
+                                                        ));
+                                                        self.mode = Mode::ProjectSelector;
+                                                    }
                                                 }
                                             }
                                         }
@@ -1216,7 +1318,11 @@ impl App {
                     }),
             )
             .show(ctx, |ui| {
-                // Header: session title (left) + live status (right, next to connection dot)
+                // Header: model name (left, like Dashboard) + session status + tokens + dot (right)
+                let model_text = self.rpc.current_model()
+                    .map(|m| m.display_name())
+                    .unwrap_or_else(|| "\u{2026}".to_string());
+                let tokens_text = self.rpc.token_usage().display_short();
                 let (status_text, status_col) = match session.status {
                     crate::session::SessionStatus::Working =>
                         ("Working", STATUS_WORKING),
@@ -1225,10 +1331,46 @@ impl App {
                     crate::session::SessionStatus::Done =>
                         ("Done", STATUS_DONE),
                 };
-                ScreenHeader::new(&session.title)
-                    .title_color(WHITE)
-                    .trailing_text(status_text, status_col)
-                    .draw(ui, &self.rpc);
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+
+                    // Left: model name (same style as Dashboard header)
+                    ui.label(
+                        egui::RichText::new(&model_text)
+                            .color(WHITE)
+                            .font(heading_font_id(FontSizeRole::Heading)),
+                    );
+
+                    // Right: status + tokens + connection dot
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        crate::screen_header::ConnectionDot::show(ui, &self.rpc);
+                        ui.label(
+                            egui::RichText::new(&tokens_text)
+                                .color(WHITE)
+                                .font(heading_font_id(FontSizeRole::Heading)),
+                        );
+                        // Session status with pulsing dot for Working/Waiting
+                        match session.status {
+                            crate::session::SessionStatus::Working => {
+                                PulsingDot::new(STATUS_WORKING, " Working")
+                                    .show(ui, ctx);
+                            }
+                            crate::session::SessionStatus::WaitingUserInput => {
+                                PulsingDot::new(STATUS_WAITING, " Waiting Input")
+                                    .show(ui, ctx);
+                            }
+                            crate::session::SessionStatus::Done => {
+                                ui.label(
+                                    egui::RichText::new(status_text)
+                                        .color(status_col)
+                                        .font(heading_font_id(FontSizeRole::Heading)),
+                                );
+                            }
+                        }
+                    });
+                });
 
                 ui.add_space(SECTION_SPACING_Y);
 
@@ -1441,6 +1583,36 @@ impl App {
                             ))
                             .color(MUTED)
                             .size(FONT_SMALL),
+                        );
+                    });
+                    ui.add_space(SECTION_SPACING_Y);
+                }
+
+                // Path validation error alert — auto-dismiss after 5 seconds.
+                const PATH_ERROR_ALERT_SECS: f32 = 5.0;
+                if let Some((_, born)) = &self.path_error_alert {
+                    if born.elapsed().as_secs_f32() >= PATH_ERROR_ALERT_SECS {
+                        self.path_error_alert = None;
+                    }
+                }
+                if let Some((ref msg, _)) = self.path_error_alert {
+                    let banner = egui::Frame::default()
+                        .fill(egui::Color32::from_rgb(60, 30, 30))
+                        .stroke(egui::Stroke::new(1.0, ACCENT_RED))
+                        .rounding(egui::Rounding::same(4.0))
+                        .inner_margin(egui::Margin::same(8.0));
+                    banner.show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(msg.as_str())
+                                .color(ACCENT_RED)
+                                .size(FONT_BODY)
+                                .strong(),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new("Path saved as draft — try again with [+]")
+                                .color(MUTED)
+                                .size(FONT_SMALL),
                         );
                     });
                     ui.add_space(SECTION_SPACING_Y);
@@ -2013,6 +2185,23 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Poll RPC
         self.rpc.poll();
+
+        // Restore per-project saved model after handshake completes.
+        if let Some(model) = self.pending_model_restore.take() {
+            if self.rpc.current_model().is_some() {
+                // Handshake done — apply the saved model if it differs
+                let needs_change = self.rpc.current_model()
+                    .map(|m| m.provider != model.provider || m.model != model.model)
+                    .unwrap_or(true);
+                if needs_change {
+                    eprintln!("[pi-link] restoring per-project model: {}", model.display_name());
+                    self.rpc.set_model(model);
+                }
+            } else {
+                // Handshake not done yet — put it back for next frame
+                self.pending_model_restore = Some(model);
+            }
+        }
 
         // Determine if a dialog is showing
         let showing_dialog = self.is_in_dialog();

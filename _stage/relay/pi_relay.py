@@ -148,46 +148,51 @@ def scan_and_send_sessions(sock, cwd):
     for f in files[:30]:  # cap at 30 sessions
         try:
             with open(f, 'r') as fh:
-                # Read first few lines to get metadata + first user prompt
-                lines = []
-                for _ in range(20):  # max 20 lines to find first user message
-                    line = fh.readline()
-                    if not line:
-                        break
-                    lines.append(line.strip())
+                lines = fh.readlines()
+
+            # Strip whitespace
+            lines = [l.strip() for l in lines if l.strip()]
 
             meta = json.loads(lines[0]) if lines else {}
 
             # Extract name: sessionName if set, else derive from timestamp/id
             name = meta.get('sessionName', '')
 
-            # Find first user prompt preview
+            # Find first user prompt preview + accumulate cost
             preview = ''
+            total_cost = 0.0
+            last_tokens = 0
             for line in lines[1:]:
                 try:
                     event = json.loads(line)
                     # User messages come as {"type":"message","message":{"role":"user","content":"..."}}
                     if event.get('type') == 'message':
                         msg = event.get('message', {})
-                        if isinstance(msg, dict) and msg.get('role') == 'user':
-                            content = msg.get('content', '')
-                            if isinstance(content, str) and content:
-                                preview = content[:200]
-                                break
-                            elif isinstance(content, list):
-                                # Concatenate text blocks
-                                texts = [b.get('text', '') for b in content
-                                         if isinstance(b, dict) and b.get('type') == 'text']
-                                joined = ''.join(texts)
-                                if joined:
-                                    preview = joined[:200]
-                                    break
+                        if isinstance(msg, dict):
+                            # Accumulate cost from assistant messages
+                            if msg.get('role') == 'assistant':
+                                usage = msg.get('usage', {})
+                                if isinstance(usage, dict):
+                                    cost_block = usage.get('cost', {})
+                                    if isinstance(cost_block, dict):
+                                        total_cost += cost_block.get('total', 0) or 0
+
+                            # Extract first user prompt preview
+                            if not preview and msg.get('role') == 'user':
+                                content = msg.get('content', '')
+                                if isinstance(content, str) and content:
+                                    preview = content[:200]
+                                elif isinstance(content, list):
+                                    texts = [b.get('text', '') for b in content
+                                             if isinstance(b, dict) and b.get('type') == 'text']
+                                    joined = ''.join(texts)
+                                    if joined:
+                                        preview = joined[:200]
                     # Also handle legacy {"type":"prompt","message":"..."}
                     elif event.get('type') == 'prompt':
                         msg = event.get('message', '')
-                        if msg:
+                        if msg and not preview:
                             preview = msg[:200]
-                            break
                 except:
                     continue
 
@@ -207,6 +212,8 @@ def scan_and_send_sessions(sock, cwd):
                 "preview": preview,
                 "timestamp": meta.get('timestamp', ''),
                 "file": f,  # Full path for session_messages command
+                "total_cost": round(total_cost, 4),  # Cumulative cost in USD for this session
+                "last_tokens": last_tokens,  # Tokens from last assistant message (context size)
             })
         except Exception:
             continue

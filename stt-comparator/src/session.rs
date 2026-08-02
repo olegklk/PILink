@@ -46,19 +46,47 @@ pub struct TokenUsage {
 
 impl TokenUsage {
     pub fn display_short(&self) -> String {
-        if self.limit == 0 {
-            return "\u{2014} / \u{2014}  \u{2014}".to_string(); // — / —  —
+        if self.limit == 0 && self.cost_usd == 0.0 && self.used == 0 {
+            return "\u{2014}".to_string(); // — (no data yet)
         }
-        if self.limit >= 1_000_000 {
-            format!("{:.0}k/{}M {:.2}$",
-                self.used as f64 / 1000.0,
-                self.limit / 1_000_000,
-                self.cost_usd)
+        if self.limit > 0 && self.used > 0 {
+            // Both tokens and context window known — full format: 178k/1M (17%) $3.15
+            let pct = self.used as f64 / self.limit as f64 * 100.0;
+            let used_str = if self.used >= 1_000_000 {
+                format!("{:.1}M", self.used as f64 / 1_000_000.0)
+            } else {
+                format!("{:.0}k", self.used as f64 / 1000.0)
+            };
+            let limit_str = if self.limit >= 1_000_000 {
+                format!("{}M", self.limit / 1_000_000)
+            } else {
+                format!("{:.0}k", self.limit as f64 / 1000.0)
+            };
+            if self.cost_usd > 0.0 {
+                format!("{}/{} ({:.0}%) ${:.2}", used_str, limit_str, pct, self.cost_usd)
+            } else {
+                format!("{}/{} ({:.0}%)", used_str, limit_str, pct)
+            }
+        } else if self.used > 0 && self.cost_usd > 0.0 {
+            // Tokens known but no context window — show tokens + cost
+            let used_str = if self.used >= 1_000_000 {
+                format!("{:.1}M", self.used as f64 / 1_000_000.0)
+            } else {
+                format!("{:.0}k", self.used as f64 / 1000.0)
+            };
+            format!("{} ${:.2}", used_str, self.cost_usd)
+        } else if self.cost_usd > 0.0 {
+            // Only cost known (historical session with no token data)
+            format!("${:.2}", self.cost_usd)
+        } else if self.limit > 0 {
+            // Only context window known
+            if self.limit >= 1_000_000 {
+                format!("{}M", self.limit / 1_000_000)
+            } else {
+                format!("{:.0}k", self.limit as f64 / 1000.0)
+            }
         } else {
-            format!("{:.0}k/{:.0}k {:.2}$",
-                self.used as f64 / 1000.0,
-                self.limit as f64 / 1000.0,
-                self.cost_usd)
+            "\u{2014}".to_string()
         }
     }
 }
@@ -144,6 +172,8 @@ pub struct SessionEntry {
     pub preview: String,
     pub timestamp: String,
     pub file: String,
+    pub total_cost: f64,
+    pub last_tokens: u64,
 }
 
 impl SessionEntry {
@@ -308,6 +338,11 @@ pub struct PiRpcClient {
     /// `get_messages` response arrives.
     pending_session_load: Option<String>,
 
+    /// True when the current session was loaded via relay (view mode),
+    /// not via PI's switch_session.  In view mode, sending a prompt
+    /// requires switch_session first so PI can handle the prompt.
+    view_mode: bool,
+
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
@@ -355,6 +390,7 @@ impl PiRpcClient {
             history: Vec::new(),
             loading_history: false,
             pending_session_load: None,
+            view_mode: false,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
             dispatcher_host,
@@ -396,8 +432,25 @@ impl PiRpcClient {
     pub fn current_model(&self) -> Option<&Model> { self.current_model.as_ref() }
     pub fn available_models(&self) -> &[Model] { &self.available_models }
     pub fn token_usage(&self) -> &TokenUsage { &self.token_usage }
+
+    /// Set the displayed cost when loading a historical session.
+    /// `get_session_stats` only returns data for the ACTIVE session, so when
+    /// the user opens a historical session from the list we inject the cost
+    /// from the SessionEntry (computed by the relay at scan time).
+    pub fn set_displayed_cost(&mut self, cost: f64, last_tokens: u64) {
+        self.token_usage.cost_usd = cost;
+        self.token_usage.used = last_tokens;
+    }
     pub fn current_session(&self) -> Option<&Session> { self.current_session.as_ref() }
     pub fn has_session(&self) -> bool { self.current_session.is_some() }
+    /// True when the current session is in view mode (loaded via relay, not PI).
+    pub fn is_view_mode(&self) -> bool { self.view_mode }
+
+    /// File path of the current session (from history), if known.
+    /// Used to switch PI to this session before sending a prompt.
+    pub fn current_session_file(&self) -> Option<String> {
+        self.pending_session_load.clone()
+    }
 
     /// Session history from the relay's init scan (newest first).
     pub fn session_history(&self) -> &[SessionEntry] { &self.history }
@@ -406,24 +459,18 @@ impl PiRpcClient {
     pub fn is_loading_history(&self) -> bool { self.loading_history }
 
     /// Load session messages from file via relay (relay reads .jsonl directly).
-    ///
-    /// The relay answers `session_messages` locally (it never reaches PI), so
-    /// the command can only succeed while the TCP link is up.  If the link is
-    /// currently down (e.g. mid-reconnect after a project switch) `send_raw`
-    /// would silently drop the command and the session would hang on
-    /// "Loading session…".  We therefore stash the file path in
-    /// `pending_session_load` and (re)send the request once `poll()` reports a
-    /// fresh connection.
+    /// Used in "view mode" — fast, no PI involvement, but no accurate
+    /// token/cost data (only relay-computed totals from the JSONL file).
     pub fn load_session_messages(&mut self, file_path: &str) {
         eprintln!(
-            "[pi-rpc @{}ms] load_session_messages: file='{}' state={:?} loading_history={} pending_load={}",
-            self.elapsed_ms(), file_path, self.state, self.loading_history,
-            self.pending_session_load.as_deref().unwrap_or("none")
+            "[pi-rpc @{}ms] load_session_messages (view): file='{}' state={:?}",
+            self.elapsed_ms(), file_path, self.state
         );
+
+        self.view_mode = true;
 
         self.pending_session_load = Some(file_path.to_string());
 
-        // Placeholder session card while we load
         self.session_counter += 1;
         let id = format!("sess-{:04}", self.session_counter);
         self.current_session = Some(Session {
@@ -437,21 +484,11 @@ impl PiRpcClient {
             scroll_position: 0,
         });
 
-        // If we're connected, fire the request immediately; otherwise poll()
-        // will send it after the next successful reconnect.
         if self.state == RpcState::Connected && !self.loading_history {
             self.send_session_messages_request(file_path);
-        } else {
-            eprintln!(
-                "[pi-rpc @{}ms] load_session_messages: deferring request — state={:?} loading_history={}",
-                self.elapsed_ms(), self.state, self.loading_history
-            );
         }
     }
 
-    /// Send the `session_messages` command for `file_path` and mark that we're
-    /// awaiting its `get_messages` response.  Called both from
-    /// `load_session_messages` (immediate) and from `poll()` (after reconnect).
     fn send_session_messages_request(&mut self, file_path: &str) {
         let escaped = json_escape(file_path);
         let req_id = self.next_req_id();
@@ -459,24 +496,58 @@ impl PiRpcClient {
             r#"{{"id":"req-{}","type":"session_messages","file":"{}"}}"#,
             req_id, escaped
         );
-        eprintln!(
-            "[pi-rpc @{}ms] session_messages request: id=req-{} file='{}' loading_history=true",
-            self.elapsed_ms(), req_id, file_path
-        );
+        eprintln!("[pi-rpc @{}ms] session_messages request: id=req-{} file='{}'",
+                  self.elapsed_ms(), req_id, file_path);
         self.send_raw(&cmd);
         self.loading_history = true;
     }
 
+    /// Switch PI to a historical session (like /resume in CLI).
+    /// After switching, get_messages + get_session_stats return data for
+    /// the loaded session, giving us accurate token/cost in the header.
+    pub fn switch_session(&mut self, session_path: &str) {
+        if self.state != RpcState::Connected { return; }
+        self.view_mode = false;
+        let escaped = json_escape(session_path);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"switch_session","sessionPath":"{}"}}"#,
+            self.next_req_id(), escaped
+        );
+        self.send_raw(&cmd);
+        // After switch_session response, we'll send get_messages + get_session_stats.
+        // Stash path so the response handler knows to follow up.
+        self.pending_session_load = Some(session_path.to_string());
+        self.loading_history = true;
+
+        // Placeholder
+        self.session_counter += 1;
+        let id = format!("sess-{:04}", self.session_counter);
+        self.current_session = Some(Session {
+            id,
+            title: session_path.chars().take(8).collect(),
+            status: SessionStatus::Working,
+            messages: vec![Message {
+                role: MessageRole::System,
+                content: "Loading session…".into(),
+            }],
+            scroll_position: 0,
+        });
+    }
+
     /// Set model — sends `set_model` command to PI daemon.
+    /// Does NOT reset token_usage — PI accumulates tokens/cost across model
+    /// switches, and we refresh them via get_session_stats after each switch.
     pub fn set_model(&mut self, model: Model) {
         self.current_model = Some(model.clone());
-        self.token_usage = TokenUsage::default();
         if self.state == RpcState::Connected {
             let cmd = format!(
                 r#"{{"id":"req-{}","type":"set_model","provider":"{}","modelId":"{}"}}"#,
                 self.next_req_id(), model.provider, model.model
             );
             self.send_raw(&cmd);
+            // Re-request state for contextWindow + stats for accumulated tokens/cost.
+            self.send_raw(r#"{"id":"model-refresh","type":"get_state"}"#);
+            self.send_raw(r#"{"id":"model-stats","type":"get_session_stats"}"#);
         }
     }
 
@@ -485,6 +556,7 @@ impl PiRpcClient {
         // Starting a live session cancels any pending historical-session load.
         self.pending_session_load = None;
         self.loading_history = false;
+        self.view_mode = false;
 
         // Auto-connect if needed
         if self.state != RpcState::Connected {
@@ -688,6 +760,7 @@ impl PiRpcClient {
     pub fn close_session(&mut self) {
         self.cancel();
         self.current_session = None;
+        self.view_mode = false;
         self.streaming_text.clear();
         self.streaming_active = false;
         self.assistant_msg_idx = None;
@@ -763,14 +836,11 @@ impl PiRpcClient {
                     self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
 
                     // Resend a pending historical-session load whose original
-                    // request was lost when the previous link dropped.  A fresh
-                    // TCP connection can't have an in-flight response, so resend
-                    // unconditionally (send_session_messages_request resets
-                    // loading_history to true).
+                    // request was lost when the previous link dropped.
                     if let Some(file) = self.pending_session_load.clone() {
-                        eprintln!("[pi-rpc @{}ms] reconnect (Disconnected→Connected): resending pending session load: file='{}'",
+                        eprintln!("[pi-rpc @{}ms] reconnect (Disconnected→Connected): resending load_session_messages: file='{}'",
                                   self.elapsed_ms(), file);
-                        self.send_session_messages_request(&file);
+                        self.load_session_messages(&file);
                     }
                 }
                 return;
@@ -803,9 +873,9 @@ impl PiRpcClient {
                         self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
                         self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
                         if let Some(file) = self.pending_session_load.clone() {
-                            eprintln!("[pi-rpc @{}ms] reconnect (Error→Connected): resending pending session load: file='{}'",
+                            eprintln!("[pi-rpc @{}ms] reconnect (Error→Connected): resending load_session_messages: file='{}'",
                                       self.elapsed_ms(), file);
-                            self.send_session_messages_request(&file);
+                            self.load_session_messages(&file);
                         }
                     }
                 }
@@ -1011,6 +1081,7 @@ impl PiRpcClient {
                 self.init_sent = true;
                 self.send_raw(r#"{"id":"init-models","type":"get_available_models"}"#);
                 self.send_raw(r#"{"id":"init-state","type":"get_state"}"#);
+                self.send_raw(r#"{"id":"init-stats","type":"get_session_stats"}"#);
             }
             Err(e) => {
                 eprintln!("[harness] connect to {} failed: {}", addr_str, e);
@@ -1069,6 +1140,37 @@ impl PiRpcClient {
             }
         }
         Some(out)
+    }
+
+    /// Validate whether a directory path exists on the dispatcher host.
+    ///
+    /// Sends a `path_validate` command to the dispatcher (which checks
+    /// `os.path.isdir` on the host filesystem). Returns `Some(true)` if the
+    /// directory exists, `Some(false)` if it does not, `None` if the
+    /// dispatcher is unreachable.
+    pub fn validate_path(&self, path: &str) -> Option<bool> {
+        let escaped = json_escape(path);
+        let req = format!(
+            r#"{{"type":"path_validate","path":"{}"}}"#,
+            escaped
+        );
+        let resp = self.dispatcher_rpc(&req)?;
+        if json_str_field(&resp, "type").as_deref() != Some("path_valid") {
+            return None;
+        }
+        // Parse "exists" field — need Option<bool> because the existing
+        // json_bool_field defaults to false (ambiguous with real false).
+        let pattern = "\"exists\"";
+        let pos = resp.find(pattern)?;
+        let after = &resp[pos + pattern.len()..];
+        let after_colon = after.trim_start().strip_prefix(':')?.trim_start();
+        if after_colon.starts_with("true") {
+            Some(true)
+        } else if after_colon.starts_with("false") {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     /// Send an init JSON message to the relay with the project cwd.
@@ -1346,6 +1448,8 @@ impl PiRpcClient {
         if let Some(ref mut session) = self.current_session {
             session.status = SessionStatus::Done;
         }
+        // Refresh cumulative token/cost after each turn completes.
+        self.send_raw(r#"{"id":"stats-refresh","type":"get_session_stats"}"#);
     }
 
     fn handle_agent_end(&mut self, json: &str) {
@@ -1356,6 +1460,8 @@ impl PiRpcClient {
             if let Some(ref mut session) = self.current_session {
                 session.status = SessionStatus::Done;
             }
+            // Refresh cumulative token/cost after run ends.
+            self.send_raw(r#"{"id":"stats-end","type":"get_session_stats"}"#);
         }
     }
 
@@ -1411,6 +1517,42 @@ impl PiRpcClient {
                     eprintln!("[pi-rpc @{}ms] get_available_models: no data field in response", self.elapsed_ms());
                 }
             }
+            Some("get_session_stats") => {
+                // PI accumulates tokens/cost across model switches within a
+                // session — parse the cumulative totals directly.
+                if let Some(data) = json_extract_object(json, "data") {
+                    // tokens.total or fallback to sum of parts
+                    if let Some(tokens_obj) = json_extract_object(&data, "tokens") {
+                        let total = json_num_field(&tokens_obj, "total").unwrap_or(0);
+                        if total > 0 {
+                            self.token_usage.used = total;
+                        }
+                    }
+                    let cost = json_num_field_as_f64(&data, "cost");
+                    if let Some(c) = cost {
+                        if c > 0.0 {
+                            self.token_usage.cost_usd = c;
+                        }
+                    }
+                }
+                eprintln!("[pi-rpc @{}ms] session_stats: used={}, cost={:.4}",
+                    self.elapsed_ms(), self.token_usage.used, self.token_usage.cost_usd);
+            }
+            Some("switch_session") => {
+                // PI switched to a historical session — now request messages + stats.
+                let cancelled = json_extract_object(json, "data")
+                    .map(|d| json_bool_field(&d, "cancelled"))
+                    .unwrap_or(false);
+                if !cancelled {
+                    self.send_raw(r#"{"id":"ss-msgs","type":"get_messages"}"#);
+                    self.send_raw(r#"{"id":"ss-stats","type":"get_session_stats"}"#);
+                    eprintln!("[pi-rpc @{}ms] switch_session OK — requested get_messages + get_session_stats", self.elapsed_ms());
+                } else {
+                    eprintln!("[pi-rpc @{}ms] switch_session cancelled by extension", self.elapsed_ms());
+                    self.loading_history = false;
+                    self.pending_session_load = None;
+                }
+            }
             _ => {
                 // Other responses (set_model, prompt ack) — log but ignore
                 if let Some(ref cmd) = command {
@@ -1428,7 +1570,11 @@ impl PiRpcClient {
                       self.elapsed_ms(), json.len());
             self.handle_get_messages_response(json);
             self.loading_history = false;
-            self.pending_session_load = None;
+            // In view mode, keep pending_session_load so we know which file
+            // to switch to if the user sends a prompt later.
+            if !self.view_mode {
+                self.pending_session_load = None;
+            }
         } else if command.as_deref() == Some("get_messages") && !self.loading_history {
             eprintln!("[pi-rpc @{}ms] ← get_messages response received BUT loading_history=false — ignoring (stale response?)",
                       self.elapsed_ms());
@@ -1462,16 +1608,23 @@ impl PiRpcClient {
 
         let mut parsed: Vec<Message> = Vec::new();
         for msg_json in split_json_array(&messages_arr) {
-            let role_str = json_str_field(&msg_json, "role").unwrap_or_default();
+            // PI wraps messages in {type:"message", message:{role,content,...}}.
+            // Relay returns {role,content} directly.  Unwrap PI format if present.
+            let inner = if json_str_field(&msg_json, "type").as_deref() == Some("message") {
+                json_extract_object(&msg_json, "message").unwrap_or(msg_json.clone())
+            } else {
+                msg_json.clone()
+            };
+            let role_str = json_str_field(&inner, "role").unwrap_or_default();
 
             match role_str.as_str() {
                 "assistant" => {
                     // Split assistant content blocks (text, thinking, toolCall)
                     // into separate messages so the renderer can style each type.
-                    let blocks = extract_content_blocks(&msg_json);
+                    let blocks = extract_content_blocks(&inner);
                     if blocks.is_empty() {
                         // Fallback: plain-text extraction for legacy sessions.
-                        let text = extract_message_text(&msg_json);
+                        let text = extract_message_text(&inner);
                         if !text.is_empty() {
                             parsed.push(Message {
                                 role: MessageRole::Assistant,
@@ -1486,14 +1639,14 @@ impl PiRpcClient {
                     }
                 }
                 "toolResult" => {
-                    let tool_name = json_str_field(&msg_json, "toolName")
+                    let tool_name = json_str_field(&inner, "toolName")
                         .unwrap_or_default();
                     // Skip the output of `read` calls — the call header (⚙ read path)
                     // already shows what was read, the file body is just noise.
                     if tool_name == "read" {
                         continue;
                     }
-                    let text = extract_message_text(&msg_json);
+                    let text = extract_message_text(&inner);
                     if !text.is_empty() {
                         // Prefix with tool name so the user can see which tool produced this output.
                         let content = if tool_name.is_empty() {
@@ -1508,7 +1661,7 @@ impl PiRpcClient {
                     }
                 }
                 "user" => {
-                    let text = extract_message_text(&msg_json);
+                    let text = extract_message_text(&inner);
                     if !text.is_empty() {
                         parsed.push(Message {
                             role: MessageRole::User,
@@ -1518,7 +1671,7 @@ impl PiRpcClient {
                 }
                 _ => {
                     // system / unknown roles
-                    let text = extract_message_text(&msg_json);
+                    let text = extract_message_text(&inner);
                     if !text.is_empty() {
                         parsed.push(Message {
                             role: MessageRole::System,
@@ -1606,7 +1759,9 @@ impl PiRpcClient {
                             let preview = json_str_field(obj_str, "preview").unwrap_or_default();
                             let timestamp = json_str_field(obj_str, "timestamp").unwrap_or_default();
                             let file = json_str_field(obj_str, "file").unwrap_or_default();
-                            self.history.push(SessionEntry { id, name, preview, timestamp, file });
+                            let total_cost = json_num_field_as_f64(obj_str, "total_cost").unwrap_or(0.0);
+                            let last_tokens = json_num_field(obj_str, "last_tokens").unwrap_or(0) as u64;
+                            self.history.push(SessionEntry { id, name, preview, timestamp, file, total_cost, last_tokens });
                             pos = obj_end + 1;
                         } else {
                             break;
@@ -2304,12 +2459,25 @@ mod tests {
 
     #[test]
     fn test_token_usage_display() {
+        // Live session with usage + cost + context window
         let tu = TokenUsage { used: 42000, limit: 200000, cost_usd: 0.12 };
-        assert_eq!(tu.display_short(), "42k/200k 0.12$");
+        assert_eq!(tu.display_short(), "42k/200k (21%) $0.12");
         let tu_m = TokenUsage { used: 42000, limit: 2_000_000, cost_usd: 0.12 };
-        assert_eq!(tu_m.display_short(), "42k/2M 0.12$");
+        assert_eq!(tu_m.display_short(), "42k/2M (2%) $0.12");
         let tu2 = TokenUsage { used: 42000, limit: 50000, cost_usd: 0.12 };
-        assert_eq!(tu2.display_short(), "42k/50k 0.12$");
+        assert_eq!(tu2.display_short(), "42k/50k (84%) $0.12");
+        // No data at all
+        let tu_none = TokenUsage { used: 0, limit: 0, cost_usd: 0.0 };
+        assert_eq!(tu_none.display_short(), "\u{2014}");
+        // Historical session: tokens from relay + context window + cost
+        let tu_hist = TokenUsage { used: 191000, limit: 1_000_000, cost_usd: 3.15 };
+        assert_eq!(tu_hist.display_short(), "191k/1M (19%) $3.15");
+        // Historical session: only cost known (no tokens, no limit)
+        let tu_cost_only = TokenUsage { used: 0, limit: 0, cost_usd: 0.87 };
+        assert_eq!(tu_cost_only.display_short(), "$0.87");
+        // No usage yet, just context window
+        let tu_limit = TokenUsage { used: 0, limit: 200000, cost_usd: 0.0 };
+        assert_eq!(tu_limit.display_short(), "200k");
     }
 
     #[test]

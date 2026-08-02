@@ -19,7 +19,7 @@ related: [[ui_dashboard_layout]], [[model_selector_ui]]
 | `hint_bar.rs` | `HintBar`, `HintButton` | Прижатый книзу bar с подсказками кнопок. Принимает массив кнопок, рисует `[A] Label [B] Back`. Всегда полная ширина, фиксированная высота. |
 | `cursor_list.rs` | `CursorList` | Generic scrollable список с wrap-around курсором. Принимает closure для рендера строки. Базовый кирпич для ModelSelector. |
 | `model_selector.rs` | `ModelSelector` | Построен на `CursorList<Model>`. Список моделей с навигацией ↑/↓. Возвращает `ModelSelectorAction` (None, Select, Cancel). |
-| `screen_header.rs` | `ScreenHeader`, `ConnectionDot`, `PulsingDot` | Общий header для всех экранов. Слева — title, справа — connection dot + optional trailing (tokens, status). |
+| `screen_header.rs` | `ScreenHeader`, `ConnectionDot`, `PulsingDot` | Общий header для всех экранов. Слева — title, справа — connection dot + optional trailing (tokens, status). SessionView header — кастомный: model name (left) + PulsingDot status + tokens + dot (right). |
 | `on_screen_keyboard.rs` | `OskState` | Экранная клавиатура для D-pad/analog stick. 5×10 grid. A=select char, Y=⌫, B=back. [[on_screen_keyboard\|Details]]. |
 | `project_manager.rs` | `ProjectManager` | Управление проектами: recent list (max 10), default project, персистентность в `~/.pi-link/config.json`. |
 | `context_menu.rs` | `ContextMenu`, `MenuItem`, `MenuAction` | Переиспользуемый stateful widget контекстного меню. Хранит cursor, читает клавиатуру из ctx, возвращает Action (None/Selected/Cancelled). Используется ProjectManage (Stop/Open/Remove), SendAsSteerOrFollowUp (Steer/Follow-up/Draft) и InputActions (Clear/Send на экранах ввода). |

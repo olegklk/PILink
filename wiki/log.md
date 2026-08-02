@@ -13,6 +13,82 @@ tags: [log, meta]
 ---
 
 
+## [2026-08-03] feat(ui): switch_session для точных данных + формат как в PI
+
+**Проблема 1: огромные числа (миллионы токенов)**
+- Каждое assistant-сообщение содержит `usage.input` = размер контекста для этого ответа
+- Суммирование даёт 17M — технически правильно (PI тоже суммирует), но неинформативно
+- Решение: показывать **cost в $** (SUM of `usage.cost.total`) — разумные числа ($0.08–$1.87)
+
+**Проблема 2: header не меняется при переключении сессий**
+- `get_session_stats` возвращает данные только активной сессии PI
+- При просмотре исторической сессии PI не переключается → данные не меняются
+- Решение: `switch_session(sessionPath)` — PI загружает сессию, `get_session_stats` возвращает точные данные
+
+**Проблема 3: формат display_short**
+- PI показывает `178k/1M (16.9%) $3.15`
+- Обновлён `display_short()` на такой же формат
+
+**Архитектура:**
+- Список сессий (SessionsView): relay scan при подключении → `$X.XX` (быстро, без PI)
+- Открытие сессии: `switch_session` → PI загружает → `get_messages` + `get_session_stats` → точные данные
+- Парсер `handle_get_messages_response` обрабатывает оба формата:
+  - Relay: `{role, content}`
+  - PI: `{type: "message", message: {role, content}}`
+
+**Файлы:** `src/session.rs` (switch_session, display_short, handle_get_messages_response), `src/app.rs`, `src/sessions_view.rs`, `src/dashboard.rs`, `_stage/relay/pi_relay.py`
+
+---
+
+## [2026-08-03] feat(ui): SessionView header = Dashboard header + per-project model persistence
+
+**Изменения в SessionView header:**
+1. Вместо session title (preview) теперь показывается **имя текущей модели** (как в Dashboard)
+2. Справа: **PulsingDot + статус сессии** (Working/Waiting Input с пульсацией, Done — статичный) + **токены** + **connection dot**
+3. Tab в SessionView открывает ModelSelector (возврат в SessionView, не Dashboard)
+4. HintBar обновлён: добавлена кнопка `[Tab] Model`
+
+**Per-project model persistence:**
+1. `ProjectConfig` хранит `project_models: HashMap<String, String>` — маппинг путь → `"provider:model_id"`
+2. При выборе модели в Dashboard/SessionView → `set_model_for_project()` → сохраняется в `~/.pi-link/config.json`
+3. При подключении к проекту → `schedule_model_restore()` → `pending_model_restore` → `set_model()` после handshake
+4. `remove_project()` также удаляет сохранённую модель для этого пути
+
+**Файлы**: `src/project_manager.rs` (project_models, json_str_map, set_model_for_project, model_for_project), `src/app.rs` (pending_model_restore, model_selector_from_session, schedule_model_restore, draw_session_view header, Tab handler), `src/hint_bar.rs` (hint_session_text + Model button)
+
+---
+
+## [2026-08-03] feat(keyboard): контекстное меню Send/Clear вместо прямого X confirm
+
+**Изменения в поведении KeyboardInput:**
+
+1. **X** теперь открывает контекстное меню (вместо прямого подтверждения пути)
+2. Меню содержит: **Send** (валидация + connect) и **Clear** (очистка текста)
+3. Паттерн аналогичен voice/text input: `Dialog::InputActions { target: InputMenuTarget::KeyboardPath }`
+4. Работает в обоих режимах (keyboard и edit)
+5. HintBar обновлён: `[X] Add` → `[X] Menu`
+
+**Файлы**: `src/app.rs` (InputMenuTarget::KeyboardPath, handle_keys, draw_dialog), `src/hint_bar.rs` (hint_keyboard, hint_keyboard_edit, hint_keyboard_normal)
+
+---
+
+## [2026-08-03] feat(keyboard): валидация пути + B/Esc всегда в ProjectSelector
+
+**Изменения в поведении KeyboardInput:**
+
+1. **B/Esc** (оба режима — keyboard и edit): всегда сохраняет draft и возвращает в ProjectSelector (раньше: edit mode → toggle в keyboard mode; keyboard mode → Dashboard если default есть)
+2. **X (confirm)**: только если текст не пустой + валидация пути через dispatcher:
+   - `path_validate` → dispatcher проверяет `os.path.isdir` на хосте
+   - `Some(true)` → connect_by_cwd + Dashboard
+   - `Some(false)` / `None` → draft + ProjectSelector
+3. **Новая команда dispatcher**: `path_validate` / `path_valid`
+4. **Новый метод PiRpcClient**: `validate_path(path) → Option<bool>`
+
+**Файлы**: `_stage/relay/pi_dispatcher.py`, `src/session.rs` (validate_path), `src/app.rs` (KeyboardInput handlers)
+
+---
+
+
 ## [2026-08-02] fix(relay): BlockingIOError при отправке больших session_messages
 - **Симптом**: при открытии сессии в SessionView сообщения не загружаются («Loading session…» навсегда). Касается только проектов с большими сессиями (>300KB). Маленькие сессии и другие проекты работают нормально.
 - **Диагностика**: relay в `_bridge_loop()` работает с non-blocking сокетом. `sock.sendall()` для ответов >128KB (macOS TCP send buffer) бросает `BlockingIOError`. Исключение не ловится внутренним `except (JSONDecodeError, UnicodeDecodeError)`, попадает во внешний `except Exception` и убивает bridge loop. Клиент получает обрезанный ответ или дисконнект.

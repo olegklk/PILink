@@ -170,12 +170,10 @@ impl Dashboard {
         let model_text = rpc.current_model()
             .map(|m| m.display_name())
             .unwrap_or_else(|| "…".to_string());
-        let tokens_text = rpc.token_usage().display_short();
 
         let title_col = if focused == DashboardSection::ModelName { ACCENT_YELLOW } else { WHITE };
         ScreenHeader::new(&model_text)
             .title_color(title_col)
-            .trailing_text(&tokens_text, WHITE)
             .draw(ui, rpc);
     }
 

@@ -79,8 +79,33 @@ related: [[ui_components]], [[ui_dashboard_layout]], [[model_selector_ui]]
 | A (быстрое) | Добавить **lowercase** символ |
 | A (долгое >0.4s) | Добавить **UPPERCASE** символ, подсветка ячейки жёлтым |
 | Y | Backspace |
-| X | Подтвердить путь → Dashboard |
-| B | Назад в ProjectSelector (или в Dashboard если default уже есть) |
+| X | Открыть контекстное меню (Send / Clear) |
+| B | Сохранить draft → назад в ProjectSelector (всегда) |
+
+### Контекстное меню (X → Menu)
+
+Открывается по X в любом режиме (keyboard или edit). Навигация ↑/↓, выбор A, отмена B.
+
+| Действие | Описание |
+|---|---|
+| Clear | Очистить всё введённое texto (osk_state.clear()) |
+| Send | Валидация пути через dispatcher → Dashboard (если OK) или draft + ProjectSelector (если fail) |
+
+Переиспользует `Dialog::InputActions { target: InputMenuTarget::KeyboardPath }` — тот же паттерн что и voice/text input экраны.
+
+### Alert при невалидном пути
+
+Если Send возвращает `path_validate → false` или dispatcher недоступен, на ProjectSelector показывается красный баннер:
+
+```
+┌─ ✗ Path does not exist: /bad/path ──────────────┐
+│ Path saved as draft — try again with [+]         │
+└──────────────────────────────────────────────────┘
+```
+
+- Авто-исчезает через 5 секунд (`PATH_ERROR_ALERT_SECS`)
+- Очищается при повторном входе в KeyboardInput через [+]
+- Путь сохраняется как `path_draft` и восстанавливается при следующем входе
 
 ## On-Screen Keyboard (OskState)
 
@@ -176,7 +201,28 @@ project_manager.current_project_name()  → String  // last path component
 project_manager.recent_projects()       → &[String]
 project_manager.select_project(path)    → ()       // add + set as default
 project_manager.remove_project(path)    → ()
+project_manager.set_model_for_project(path, provider, model_id) → ()  // save per-project model
+project_manager.model_for_project(path) → Option<(String, String)>  // (provider, model_id)
 ```
+
+### Per-project model persistence
+
+> Обновлено 2026-08-03.
+
+`ProjectConfig` хранит `project_models: HashMap<String, String>` — маппинг путь проекта → `"provider:model_id"`. Сохраняется в `~/.pi-link/config.json`:
+
+```json
+{
+  "default_project": "/Users/oleg/Projects/PIAssistent",
+  "recent_projects": ["..."],
+  "stop_harness_on_exit": true,
+  "project_models": {
+    "/Users/oleg/Projects/PIAssistent": "anthropic:claude-sonnet-4-20250514"
+  }
+}
+```
+
+При выборе модели в Dashboard/SessionView → `set_model_for_project()`. При подключении к проекту → `model_for_project()` → `pending_model_restore` → `set_model()` после handshake.
 
 ### ⚠ Смена проекта = переподключение к релею
 
@@ -197,8 +243,10 @@ App::new()
    │     ├─ A на проекте → Mode::Dashboard (подключение)
    │     └─ A на [+]      → Mode::KeyboardInput
    │                            │
-   │                            ├─ X (подтвердить путь) → Mode::Dashboard
-   │                            └─ B                    → Mode::ProjectSelector
+   │                            ├─ X → Menu → Send (path_validate OK) → Mode::Dashboard
+   │                            ├─ X → Menu → Send (path_validate FAIL) → draft → Mode::ProjectSelector
+   │                            ├─ X → Menu → Clear → очистить текст
+   │                            └─ B (сохранить draft)              → Mode::ProjectSelector
    │
    └─ Dashboard (всё как раньше, без секции Project)
 ```
@@ -208,6 +256,25 @@ App::new()
 - Удалён `--no-session` из default PI launch command
 - Добавлен `--cwd PATH` аргумент в pi_relay.py
 - PI стартует в заданной working directory
+
+## Path Validation (dispatcher)
+
+Перед подключением к проекту, введённому через OSK, приложение запрашивает у dispatcher проверку существования пути:
+
+```
+app → dispatcher:  {"type":"path_validate","path":"/abs/path"}
+dispatcher → app:  {"type":"path_valid","path":"/abs/path","exists":true|false}
+```
+
+Dispatcher вызывает `os.path.isdir(os.path.expanduser(path))` на хосте. Если путь не существует или dispatcher недоступен — путь сохраняется как `path_draft`, пользователь возвращается на ProjectSelector. Метод: `PiRpcClient::validate_path(path) → Option<bool>`.
+
+## Draft для ввода пути
+
+`App::path_draft: Option<String>` — черновик введённого пути. Сохраняется при:
+- B/Esc из KeyboardInput (любой режим — keyboard или edit)
+- X с невалидным путём
+
+Восстанавливается при входе в KeyboardInput через [+] на ProjectSelector.
 
 ## Dashboard (упрощён)
 

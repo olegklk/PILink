@@ -19,11 +19,13 @@ Control protocol (JSONL, one line per message):
     {"type":"harness_stop","cwd":"/abs/path"}       stop+reap a harness
     {"type":"harness_status","cwd":"/abs/path"}     query one harness
     {"type":"harness_list"}                         list all harnesses
+    {"type":"path_validate","path":"/abs/path"}     check if directory exists
     {"type":"ping"}                                 health check
 
   dispatcher → app:
     {"type":"harness_info","cwd":...,"port":NNNN,"status":"running|starting|failed","pid":NNN}
     {"type":"harness_list","entries":[{"cwd":...,"port":...,"status":...}, ...]}
+    {"type":"path_valid","path":...,"exists":true|false}
     {"type":"ack","cmd":"harness_stop","cwd":...}
     {"type":"pong"}
     {"type":"error","message":"..."}
@@ -214,6 +216,11 @@ def handle_command(disp, cmd):
                 "status": status, "pid": pid}
     if t == "harness_list":
         return {"type": "harness_list", "entries": disp.list_all()}
+    if t == "path_validate":
+        p = cmd.get("path", "")
+        expanded = os.path.expanduser(p)
+        exists = os.path.isdir(expanded)
+        return {"type": "path_valid", "path": p, "exists": exists}
     return {"type": "error", "message": f"unknown command {t!r}"}
 
 
