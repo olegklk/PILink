@@ -213,14 +213,14 @@ impl Dashboard {
         // Reserve fixed height for the section (don't stretch)
         ui.allocate_ui(egui::vec2(ui.available_width(), section_height), |ui| {
             // Section frame — subtle border, darker fill
-            let section_frame = egui::Frame::default()
-                .fill(egui::Color32::from_rgb(8, 8, 12))
-                .stroke(egui::Stroke::new(
-                    1.0,
-                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 80),
-                ))
-                .rounding(egui::Rounding::same(8.0))
-                .inner_margin(egui::Margin::symmetric(6.0, 8.0));
+            let section_frame = egui::Frame::default();
+                // .fill(egui::Color32::from_rgb(8, 8, 12))
+                // .stroke(egui::Stroke::new(
+                //     1.0,
+                //     egui::Color32::from_rgba_unmultiplied(255, 255, 255, 80),
+                // ))
+                // .rounding(egui::Rounding::same(8.0))
+                // .inner_margin(egui::Margin::symmetric(6.0, 8.0));
 
             section_frame.show(ui, |ui| {
                 ui.vertical(|ui| {

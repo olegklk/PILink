@@ -378,7 +378,7 @@ pub const SESSION_ROW_BORDER_DASH: f32 = 6.0;
 /// Dashed border: gap between dashes.
 pub const SESSION_ROW_BORDER_DASH_GAP: f32 = 4.0;
 /// Normal (unfocused) border width.
-pub const SESSION_ROW_BORDER_W_NORMAL: f32 = 1.0;
+pub const SESSION_ROW_BORDER_W_NORMAL: f32 = 2.0;
 /// Inner padding of session rows.
 pub const SESSION_ROW_PADDING: f32 = 6.0;
 

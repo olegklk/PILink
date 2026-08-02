@@ -23,7 +23,7 @@ use crate::project_manager::ProjectManager;
 use crate::screen_header::ScreenHeader;
 use crate::session::PiRpcClient;
 use crate::sessions_view::SessionsView;
-use crate::stt::SttPhase;
+use crate::stt::{SttPhase, kill_stt_server};
 use crate::voice_input::VoiceInput;
 use crate::theme::*;
 
@@ -473,6 +473,7 @@ impl App {
                             }
                         }
                     }
+                    kill_stt_server();
                     std::process::exit(0);
                 }
             }
@@ -2868,6 +2869,12 @@ struct MdStyle {
 impl Default for MdStyle {
     fn default() -> Self {
         Self { size: FONT_BODY, color: WHITE }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        kill_stt_server();
     }
 }
 

@@ -2,11 +2,15 @@
 //
 // Manages the sherpa-onnx-online-websocket-server lifecycle, arecord
 // capture, and streaming recognition.  Used by the VoiceInput component.
+//
+// The server process is a GLOBAL SINGLETON: spawned once on first use and
+// kept alive for the entire app lifetime.  This avoids the ~40 s model
+// reload penalty every time the user opens a voice input screen.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -83,6 +87,125 @@ impl StreamState {
     }
 }
 
+// ── global server singleton ────────────────────────────────────────────
+
+/// Tracks the global server lifecycle.
+enum ServerState {
+    /// Never spawned (or respawn not yet attempted).
+    NotSpawned,
+    /// Process is alive (or believed to be).
+    Running(std::process::Child),
+    /// Spawn attempted but failed — do not retry.
+    Failed(String),
+}
+
+static STT_SERVER: OnceLock<Mutex<ServerState>> = OnceLock::new();
+
+fn spawn_server_process() -> ServerState {
+    let log_path = "/tmp/pilink_ws_server.log";
+    match Command::new(BIN_WS)
+        .args([
+            format!("--port={}", SERVER_PORT),
+            "--num-work-threads=2".into(),
+            format!("--tokens={}", model_tokens()),
+            format!("--encoder={}", model_encoder()),
+            format!("--decoder={}", model_decoder()),
+            format!("--joiner={}", model_joiner()),
+            "--max-batch-size=2".into(),
+            "--loop-interval-ms=10".into(),
+            format!("--log-file={}", log_path),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => ServerState::Running(child),
+        Err(e) => {
+            eprintln!("[STT] failed to spawn server: {e}");
+            ServerState::Failed(e.to_string())
+        }
+    }
+}
+
+/// Result of checking the global server state.
+enum ServerStatus {
+    /// TCP port is open — server is ready to accept connections.
+    Ready,
+    /// Process spawned (or not yet spawned) — still starting up.
+    Starting,
+    /// Permanent failure (binary not found, spawn failed, process died).
+    /// Contains the error message.  Caller should transition to SttPhase::Failed.
+    Failed(String),
+}
+
+/// Ensure the sherpa-onnx server process is spawned.  Non-blocking:
+/// spawns on first call, then just verifies the process is alive.
+/// Returns a `ServerStatus` that distinguishes "still starting" from
+/// "permanently failed" so callers can react accordingly.
+fn ensure_server() -> ServerStatus {
+    let cell = STT_SERVER.get_or_init(|| Mutex::new(ServerState::NotSpawned));
+    let mut guard = cell.lock().unwrap();
+
+    match &mut *guard {
+        ServerState::Running(child) => {
+            // Check if the process is still alive.
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    eprintln!("[STT] server process exited ({status}), respawning");
+                    *guard = spawn_server_process();
+                }
+                Ok(None) => { /* still running */ }
+                Err(e) => {
+                    eprintln!("[STT] try_wait error: {e}, respawning");
+                    *guard = spawn_server_process();
+                }
+            }
+            // If respawn happened, guard is now a new state — re-check.
+            match &*guard {
+                ServerState::Running(_) => {
+                    if TcpStream::connect_timeout(
+                        &format!("127.0.0.1:{}", SERVER_PORT).parse().unwrap(),
+                        Duration::from_millis(100),
+                    )
+                    .is_ok() {
+                        ServerStatus::Ready
+                    } else {
+                        ServerStatus::Starting
+                    }
+                }
+                ServerState::Failed(e) => ServerStatus::Failed(e.clone()),
+                ServerState::NotSpawned => ServerStatus::Starting,
+            }
+        }
+        ServerState::Failed(e) => {
+            // Already failed — do not retry, propagate the error.
+            ServerStatus::Failed(e.clone())
+        }
+        ServerState::NotSpawned => {
+            eprintln!("[STT] spawning server (first use)");
+            *guard = spawn_server_process();
+            match &*guard {
+                ServerState::Running(_) => ServerStatus::Starting,
+                ServerState::Failed(e) => ServerStatus::Failed(e.clone()),
+                ServerState::NotSpawned => ServerStatus::Starting,
+            }
+        }
+    }
+}
+
+/// Kill the global STT server.  Call only on app exit.
+pub fn kill_stt_server() {
+    if let Some(cell) = STT_SERVER.get() {
+        if let Ok(mut guard) = cell.lock() {
+            if let ServerState::Running(mut child) = std::mem::replace(&mut *guard, ServerState::NotSpawned) {
+                eprintln!("[STT] killing server on app exit");
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+}
+
 // ── SttEngine ───────────────────────────────────────────────────────────
 
 pub struct SttEngine {
@@ -92,7 +215,6 @@ pub struct SttEngine {
     sender_thread: Option<thread::JoinHandle<()>>,
     recv_thread: Option<thread::JoinHandle<()>>,
     arecord_child: Option<Child>,
-    server: Option<Child>,
     recv_sock: Option<TcpStream>,
 }
 
@@ -105,43 +227,24 @@ impl SttEngine {
             sender_thread: None,
             recv_thread: None,
             arecord_child: None,
-            server: None,
             recv_sock: None,
         };
-        engine.spawn_server();
+        // Ensure the server process is spawned (non-blocking).
+        // poll_readiness() will check each frame until the model is loaded.
+        match ensure_server() {
+            ServerStatus::Ready => engine.phase = SttPhase::Ready,
+            ServerStatus::Failed(e) => engine.phase = SttPhase::Failed(e),
+            ServerStatus::Starting => {} // stay Loading, poll_readiness will keep checking
+        }
         engine
-    }
-
-    fn spawn_server(&mut self) {
-        let log_path = "/tmp/pilink_ws_server.log";
-        let child = Command::new(BIN_WS)
-            .args([
-                format!("--port={}", SERVER_PORT),
-                "--num-work-threads=2".into(),
-                format!("--tokens={}", model_tokens()),
-                format!("--encoder={}", model_encoder()),
-                format!("--decoder={}", model_decoder()),
-                format!("--joiner={}", model_joiner()),
-                "--max-batch-size=2".into(),
-                "--loop-interval-ms=10".into(),
-                format!("--log-file={}", log_path),
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok();
-        self.server = child;
     }
 
     pub fn poll_readiness(&mut self) {
         if self.phase == SttPhase::Loading {
-            if TcpStream::connect_timeout(
-                &format!("127.0.0.1:{}", SERVER_PORT).parse().unwrap(),
-                Duration::from_millis(100),
-            )
-            .is_ok()
-            {
-                self.phase = SttPhase::Ready;
+            match ensure_server() {
+                ServerStatus::Ready => self.phase = SttPhase::Ready,
+                ServerStatus::Failed(e) => self.phase = SttPhase::Failed(e),
+                ServerStatus::Starting => {} // still loading, stay in Loading
             }
         }
     }
@@ -408,13 +511,9 @@ impl SttEngine {
     }
 
     pub fn kill_server(&mut self) {
-        // Stop listening if active.
+        // Stop listening if active — but the global server process stays alive.
         if self.phase == SttPhase::Listening {
             self.stop_listening();
-        }
-        if let Some(mut c) = self.server.take() {
-            let _ = c.kill();
-            let _ = c.wait();
         }
     }
 
