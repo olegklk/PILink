@@ -13,6 +13,29 @@ tags: [log, meta]
 ---
 
 
+## [2026-08-02] fix(relay): BlockingIOError при отправке больших session_messages
+- **Симптом**: при открытии сессии в SessionView сообщения не загружаются («Loading session…» навсегда). Касается только проектов с большими сессиями (>300KB). Маленькие сессии и другие проекты работают нормально.
+- **Диагностика**: relay в `_bridge_loop()` работает с non-blocking сокетом. `sock.sendall()` для ответов >128KB (macOS TCP send buffer) бросает `BlockingIOError`. Исключение не ловится внутренним `except (JSONDecodeError, UnicodeDecodeError)`, попадает во внешний `except Exception` и убивает bridge loop. Клиент получает обрезанный ответ или дисконнект.
+- **Фикс**: `sock.setblocking(True)` перед `sendall()`, `sock.setblocking(False)` в `finally` — по аналогии с фиксом для `init_sessions` (failure mode 0).
+- **Обновлённые файлы**: `_stage/relay/pi_relay.py`, `wiki/session_view_debug.md`
+
+---
+
+## [2026-08-01] fix(rpc): повторный ввод не обрабатывался — follow_up vs prompt
+- **Симптом**: пользователь отправляет сообщение из SessionView (повторный вход), оно рендерится локально, но PI его не обрабатывает. Теги: «при повторном входе мои новые сообщения не обрабатываются».
+- **Диагностика**: лог pilink показал `response: follow_up (id: req-2) success:true` — команда уходила, но `follow_up` по семантике PI ставится в очередь и доставляется **после текущего turn**. Если агент уже `agent_settled` (Done), текущего turn нет → сообщение висит в `queue_update` вечно.
+- **Корень**: `send_message_smart` при `Done`/`WaitingUserInput` вызывал `send_message` (`type:"follow_up"`). Старый комментарий «PI treats follow_up as a new turn since the agent is settled» был ошибочен.
+- **Фикс**: новый метод `PiRpcClient::send_prompt(content)` — отправляет `type:"prompt"` (новый turn) в **существующую** сессию (добавляет user-сообщение + assistant-плейсхолдер, не заменяя локальный Session как `start_session`). `send_message_smart` теперь при idle зовёт `send_prompt`, при `Working` — `send_message` (follow_up в очередь, что корректно).
+- **Файлы**: src/session.rs (`send_prompt`, `send_message_smart`)
+- **Воспроизведение**: `python3` скрипт на прямом TCP к harness подтверждал — `follow_up` после settled → `queue_update` без обработки; `prompt` после settled → новый turn + `agent_settled`.
+
+## [2026-08-01] feat | input screens: меню InputActions + чёрное текстовое поле на Mac
+- **Проблема**: на Mac при наборе текста нажатие Y (и Backspace) срабатывало как глобальная команда Clear и удаляло весь текст; поле ввода было белым и занимало только верх фрейма
+- **Решение 1 — меню**: прямые X (Send) и Y (Clear) на экранах NewSession/TextInput заменены контекстным меню `Dialog::InputActions` (пункты Clear / Send). Открытие: `Tab` на Mac, `Y` на Anbernic. Использован переиспользуемый `context_menu::ContextMenu`
+- **Решение 2 — цвет/заполнение**: `draw_text_edit_fill()` ставит `TEXT_INPUT_BG` (чёрный) через `ui.visuals_mut()` (egui 0.29 без `background_color`), текст белый, `desired_rows` считается из `available_height` → поле заполняет весь фрейм
+- **HintBar**: `hint_voice()` / `hint_text()` обновлены (убраны `[X] Send` / `[Y] Clear`, добавлен `[Menu]`)
+- **Файлы**: src/app.rs (Dialog::InputActions, InputMenuTarget, handle_keys, draw_dialog, draw_text_edit_fill), src/hint_bar.rs (key_menu, hint_voice, hint_text), src/theme.rs (TEXT_INPUT_BG)
+
 ## [2026-07-30] feat | project selector: контекстное меню Manage (Y)
 - **Проблема**: HintBar переполнен, Y сразу выполняет Stop — нет места для новых действий
 - **Решение**: Y открывает контекстное меню `Dialog::ProjectManage` с тремя действиями:
