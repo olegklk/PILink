@@ -13,6 +13,25 @@ tags: [log, meta]
 ---
 
 
+## [2026-08-04] fix(session): pending_prompt — defer send when switch_session in flight
+
+**Баг:** При отправке нового промпта в завершённую историческую сессию:
+1. Текст на секунду появлялся как user message
+2. Затем исчезал и заменялся старыми сообщениями из конца сессии
+
+**Причина (race condition):**
+- View mode → `switch_session()` + `send_message_smart()` в одном фрейме
+- `switch_session` ставит `status=Working` (плейсхолдер «Loading session…»)
+- `send_message_smart` видит Working → отправляет `follow_up` вместо `prompt`
+- `get_messages` response перезаписывает `session.messages` старыми данными
+- `follow_up` попадает в пустую очередь idle-агента → никогда не обрабатывается
+
+**Фикс:** `send_message_smart` проверяет `loading_history` и откладывает промпт в `pending_prompt`. `handle_get_messages_response` отправляет его через `send_prompt()` после загрузки.
+
+**Коммит:** `3fa602d`
+
+---
+
 ## [2026-08-03] feat(ui): switch_session для точных данных + формат как в PI
 
 **Проблема 1: огромные числа (миллионы токенов)**
@@ -945,3 +964,37 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 **Файлы:** src/theme.rs, src/main.rs, src/app.rs, src/screen_header.rs
 **Тесты:** 46 passed ✅
 **Wiki:** ui_dashboard_layout.md, markdown_rendering.md обновлены
+
+---
+
+## 2026-08-03 — Auto-discovery of project dirs from PI agent sessions
+
+**Событие:** Добавлена автоматическая синхронизация списка проектов при запуске.
+
+**Что сделано:**
+- `pi_dispatcher.py`: новая команда `project_dirs` — сканирует `~/.pi/agent/sessions/`, извлекает `cwd` из первого JSONL каждой сессии, возвращает уникальный список директорий (отсортирован по mtime, самые свежие первые)
+- `session.rs`: `PiRpcClient::fetch_project_dirs()` — RPC-запрос к dispatcher + парсинг ответа; `json_str_array_from()` — хелпер для парсинга массива строк из JSON
+- `project_manager.rs`: `merge_discovered_dirs()` — мердж обнаруженных директорий с существующим списком (пользовательские пути сохраняются); `display_path()` — сокращение `$HOME` → `~` для отображения
+- `app.rs`: однократный вызов `fetch_project_dirs()` при первом входе в ProjectSelector, использование `display_path()` в отрисовке
+
+**Тесты:** 60 passed ✅ (+8 новых)
+**Файлы:** _stage/relay/pi_dispatcher.py, src/session.rs, src/project_manager.rs, src/app.rs
+**Wiki:** project_selector_ui.md обновлена
+
+---
+
+## 2026-08-03 — Fix token usage display: show last step context size, not cumulative total
+
+**Событие:** Исправлено отображение токенов в SessionView/ScreenHeader.
+
+**Проблема:**
+- При подключении к сессии показывалась сумма контекстов всех запросов (20.3M/1M), а не размер контекста последнего шага (167k/1M)
+- При повторном входе в сессию показывалась только сумма в долларах (last_tokens всегда был 0 из relay)
+
+**Что сделано:**
+- `pi_relay.py`: в `scan_and_send_sessions` извлекаем `usage.input + usage.cacheRead + usage.cacheWrite` из последнего assistant message как `last_tokens` (размер контекста последнего шага)
+- `session.rs`: в обработчике `get_session_stats` больше не перезаписываем `token_usage.used` кумулятивным `tokens.total` — обновляем только стоимость
+- `session.rs`: в `try_update_usage` считаем контекст как `input + cacheRead + cacheWrite` (без output), что отражает реальное использование контекстного окна
+
+**Тесты:** 59 passed ✅ (1 pre-existing failure: dispatcher unreachable test)
+**Файлы:** _stage/relay/pi_relay.py, src/session.rs
