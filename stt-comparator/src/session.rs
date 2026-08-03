@@ -343,6 +343,17 @@ pub struct PiRpcClient {
     /// requires switch_session first so PI can handle the prompt.
     view_mode: bool,
 
+    /// A prompt stashed while `switch_session` + `get_messages` is in flight.
+    /// When the user sends a follow-up to a historical session loaded in view
+    /// mode, we must first `switch_session` (so PI loads the session file),
+    /// then wait for `get_messages` to finish before sending the real
+    /// `prompt` command.  Without this, `send_message_smart` sees the
+    /// placeholder status (Working) and fires a `follow_up` that lands in
+    /// an empty queue, and the `get_messages` response overwrites the local
+    /// session with historical data — the user's text briefly appears then
+    /// is replaced by old messages.
+    pending_prompt: Option<String>,
+
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
@@ -391,6 +402,7 @@ impl PiRpcClient {
             loading_history: false,
             pending_session_load: None,
             view_mode: false,
+            pending_prompt: None,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
             dispatcher_host,
@@ -557,6 +569,7 @@ impl PiRpcClient {
         self.pending_session_load = None;
         self.loading_history = false;
         self.view_mode = false;
+        self.pending_prompt = None;
 
         // Auto-connect if needed
         if self.state != RpcState::Connected {
@@ -724,7 +737,25 @@ impl PiRpcClient {
     ///   "repeat-input-never-processed" bug).
     /// - If the agent is working → sends as `follow_up` (queued, delivered
     ///   after the current task completes).
+    /// - If `loading_history` is true (switch_session + get_messages in
+    ///   flight) → stashes the prompt in `pending_prompt` and dispatches it
+    ///   after the historical messages arrive.  Without this, the user's
+    ///   text briefly appears then is replaced by old session data.
     pub fn send_message_smart(&mut self, content: &str) {
+        // If a historical session load is in flight, defer the prompt.
+        // switch_session sets status=Working (placeholder), which would
+        // incorrectly route to follow_up; and even send_prompt would add
+        // the message to the placeholder session that is about to be
+        // overwritten by handle_get_messages_response.
+        if self.loading_history {
+            eprintln!(
+                "[pi-rpc @{}ms] send_message_smart: loading_history=true — stashing prompt ({} chars)",
+                self.elapsed_ms(), content.len()
+            );
+            self.pending_prompt = Some(content.to_string());
+            return;
+        }
+
         let status = self.current_session.as_ref().map(|s| s.status.clone());
         match status {
             Some(SessionStatus::Done) | Some(SessionStatus::WaitingUserInput) | None => {
@@ -761,6 +792,7 @@ impl PiRpcClient {
         self.cancel();
         self.current_session = None;
         self.view_mode = false;
+        self.pending_prompt = None;
         self.streaming_text.clear();
         self.streaming_active = false;
         self.assistant_msg_idx = None;
@@ -1173,6 +1205,18 @@ impl PiRpcClient {
         }
     }
 
+    /// Ask the dispatcher to scan PI agent session storage for known
+    /// working directories.  Returns a list of absolute paths (most recent
+    /// first), or `None` if the dispatcher is unreachable.
+    pub fn fetch_project_dirs(&self) -> Option<Vec<String>> {
+        let resp = self.dispatcher_rpc(r#"{"type":"project_dirs"}"#)?;
+        if json_str_field(&resp, "type").as_deref() != Some("project_dirs") {
+            return None;
+        }
+        // Parse "dirs":["/path1","/path2",...]
+        Some(json_str_array_from(&resp, "dirs"))
+    }
+
     /// Send an init JSON message to the relay with the project cwd.
     /// This must arrive BEFORE the relay forks PI so it can set working dir.
     /// Expand a leading `~` to $HOME, leaving the rest of the path unchanged.
@@ -1518,16 +1562,12 @@ impl PiRpcClient {
                 }
             }
             Some("get_session_stats") => {
-                // PI accumulates tokens/cost across model switches within a
-                // session — parse the cumulative totals directly.
+                // PI returns cumulative tokens/cost for the session.
+                // We only update cost from here — token_usage.used should reflect
+                // the LAST step's context size (set by try_update_usage during
+                // streaming, or by set_displayed_cost from the relay's last_tokens
+                // for historical sessions), NOT the cumulative total.
                 if let Some(data) = json_extract_object(json, "data") {
-                    // tokens.total or fallback to sum of parts
-                    if let Some(tokens_obj) = json_extract_object(&data, "tokens") {
-                        let total = json_num_field(&tokens_obj, "total").unwrap_or(0);
-                        if total > 0 {
-                            self.token_usage.used = total;
-                        }
-                    }
                     let cost = json_num_field_as_f64(&data, "cost");
                     if let Some(c) = cost {
                         if c > 0.0 {
@@ -1710,6 +1750,18 @@ impl PiRpcClient {
             eprintln!("[pi-rpc @{}ms] ⚠ get_messages: current_session is None — parsed messages discarded!",
                       self.elapsed_ms());
         }
+
+        // If the user sent a prompt while switch_session + get_messages was
+        // in flight, dispatch it now that the session is fully loaded and
+        // idle (status=Done).  send_prompt adds a user message + empty
+        // assistant placeholder locally and sends the `prompt` RPC command.
+        if let Some(pending) = self.pending_prompt.take() {
+            eprintln!(
+                "[pi-rpc @{}ms] dispatching pending_prompt ({} chars) after get_messages",
+                self.elapsed_ms(), pending.len()
+            );
+            self.send_prompt(&pending);
+        }
     }
 
     fn handle_init_sessions(&mut self, json: &str) {
@@ -1833,12 +1885,14 @@ impl PiRpcClient {
         if let Some(msg) = json_extract_object(json, "message") {
             if let Some(usage_block) = json_extract_object(&msg, "usage") {
                 let input = json_num_field(&usage_block, "input").unwrap_or(0);
-                let output = json_num_field(&usage_block, "output").unwrap_or(0);
                 let cache_read = json_num_field(&usage_block, "cacheRead").unwrap_or(0);
+                let cache_write = json_num_field(&usage_block, "cacheWrite").unwrap_or(0);
 
-                let total = input + output + cache_read;
-                if total > 0 {
-                    self.token_usage.used = total;
+                // Context size = input tokens (including cache), NOT output.
+                // This represents how much of the context window is used.
+                let context_size = input + cache_read + cache_write;
+                if context_size > 0 {
+                    self.token_usage.used = context_size;
                 }
 
                 // Extract cost if present
@@ -2344,6 +2398,51 @@ fn json_extract_array_raw(json: &str, key: &str) -> Option<String> {
     None
 }
 
+/// Extract a top-level array of strings from JSON by key.
+/// Parses `"key": ["str1", "str2", ...]`.
+fn json_str_array_from(json: &str, key: &str) -> Vec<String> {
+    let pattern = format!("\"{}\"", key);
+    let Some(pos) = json.find(&pattern) else { return Vec::new(); };
+    let after = &json[pos + pattern.len()..];
+    let after_colon = match after.trim_start().strip_prefix(':') {
+        Some(s) => s.trim_start(),
+        None => return Vec::new(),
+    };
+    if !after_colon.starts_with('[') { return Vec::new(); }
+
+    let mut results = Vec::new();
+    let mut chars = after_colon[1..].chars().peekable();
+    loop {
+        // Skip whitespace and commas
+        while let Some(&c) = chars.peek() {
+            if c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == ',' {
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        match chars.peek() {
+            Some(&']') | None => break,
+            Some(&'"') => {
+                chars.next(); // consume opening "
+                let mut s = String::new();
+                let mut escape = false;
+                for c in chars.by_ref() {
+                    if escape { s.push(c); escape = false; continue; }
+                    match c {
+                        '\\' => escape = true,
+                        '"' => break,
+                        _ => s.push(c),
+                    }
+                }
+                results.push(s);
+            }
+            _ => break,
+        }
+    }
+    results
+}
+
 /// Split a JSON array string into individual object strings.
 fn split_json_array(array_json: &str) -> Vec<String> {
     let mut results = Vec::new();
@@ -2642,5 +2741,39 @@ mod tests {
         let json = r#"{"role":"user","content":"Hello!"}"#;
         let blocks = extract_content_blocks(json);
         assert!(blocks.is_empty());
+    }
+
+    #[test]
+    fn test_json_str_array_from() {
+        let json = r#"{"type":"project_dirs","dirs":["/home/user/proj1","/home/user/proj2","/other"]}"#;
+        let arr = json_str_array_from(json, "dirs");
+        assert_eq!(arr.len(), 3);
+        assert_eq!(arr[0], "/home/user/proj1");
+        assert_eq!(arr[1], "/home/user/proj2");
+        assert_eq!(arr[2], "/other");
+    }
+
+    #[test]
+    fn test_json_str_array_from_empty() {
+        let json = r#"{"type":"project_dirs","dirs":[]}"#;
+        let arr = json_str_array_from(json, "dirs");
+        assert!(arr.is_empty());
+    }
+
+    #[test]
+    fn test_json_str_array_from_missing_key() {
+        let json = r#"{"type":"project_dirs"}"#;
+        let arr = json_str_array_from(json, "dirs");
+        assert!(arr.is_empty());
+    }
+
+    #[test]
+    fn test_json_str_array_from_with_escapes() {
+        // Path with a space (no escaping needed) and unicode
+        let json = r#"{"dirs":["/home/user/My Projects","/home/user/Проект"]}"#;
+        let arr = json_str_array_from(json, "dirs");
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0], "/home/user/My Projects");
+        assert_eq!(arr[1], "/home/user/Проект");
     }
 }
