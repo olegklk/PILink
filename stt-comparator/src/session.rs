@@ -1329,15 +1329,22 @@ impl PiRpcClient {
                 }
             }
             Some("auto_retry_start") => {
+                // Only add "Retrying" if there isn't already one at the end
+                // (PI can retry multiple times, don't accumulate messages).
                 if let Some(ref mut s) = self.current_session {
-                    s.messages.push(Message {
-                        role: MessageRole::System,
-                        content: "⟳ Retrying (transient error)…".into(),
-                    });
+                    let already_retrying = s.messages.last()
+                        .map(|m| m.content.contains("Retrying"))
+                        .unwrap_or(false);
+                    if !already_retrying {
+                        s.messages.push(Message {
+                            role: MessageRole::System,
+                            content: "⟳ Retrying (transient error)…".into(),
+                        });
+                    }
                 }
             }
             Some("auto_retry_end") => {
-                // Remove retry notice
+                // Remove retry notice (if present at end)
                 if let Some(ref mut s) = self.current_session {
                     if let Some(last) = s.messages.last() {
                         if last.content.contains("Retrying") {
@@ -1348,7 +1355,26 @@ impl PiRpcClient {
             }
             Some("extension_ui_request") => self.handle_extension_ui(json),
             Some("response") => self.handle_response(json),
-            _ => {} // Unknown event type, ignore
+            Some("error") => {
+                // PI error event — log and show in session
+                let msg = json_str_field(json, "message")
+                    .or_else(|| json_str_field(json, "error"))
+                    .unwrap_or_else(|| "Unknown error".to_string());
+                eprintln!("[pi-rpc @{}ms] ← error event: {}", self.elapsed_ms(), msg);
+                if let Some(ref mut s) = self.current_session {
+                    s.messages.push(Message {
+                        role: MessageRole::System,
+                        content: format!("⚠ Error: {}", msg),
+                    });
+                    s.status = SessionStatus::Done;
+                }
+            }
+            _ => {
+                // Log unknown event types for debugging
+                if let Some(ref et) = event_type {
+                    eprintln!("[pi-rpc @{}ms] ← unhandled event type: {}", self.elapsed_ms(), et);
+                }
+            }
         }
     }
 
