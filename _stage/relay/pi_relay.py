@@ -158,7 +158,7 @@ def scan_and_send_sessions(sock, cwd):
             # Extract name: sessionName if set, else derive from timestamp/id
             name = meta.get('sessionName', '')
 
-            # Find first user prompt preview + accumulate cost
+            # Find first user prompt preview + accumulate cost + extract last step context size
             preview = ''
             total_cost = 0.0
             last_tokens = 0
@@ -169,13 +169,21 @@ def scan_and_send_sessions(sock, cwd):
                     if event.get('type') == 'message':
                         msg = event.get('message', {})
                         if isinstance(msg, dict):
-                            # Accumulate cost from assistant messages
+                            # Accumulate cost from assistant messages + track last step context size
                             if msg.get('role') == 'assistant':
                                 usage = msg.get('usage', {})
                                 if isinstance(usage, dict):
                                     cost_block = usage.get('cost', {})
                                     if isinstance(cost_block, dict):
                                         total_cost += cost_block.get('total', 0) or 0
+                                    # last_tokens = context size of the last step
+                                    # = input tokens (including cache) for this assistant turn
+                                    input_tok = usage.get('input', 0) or 0
+                                    cache_read = usage.get('cacheRead', 0) or 0
+                                    cache_write = usage.get('cacheWrite', 0) or 0
+                                    step_total = input_tok + cache_read + cache_write
+                                    if step_total > 0:
+                                        last_tokens = step_total
 
                             # Extract first user prompt preview
                             if not preview and msg.get('role') == 'user':

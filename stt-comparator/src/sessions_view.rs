@@ -52,7 +52,7 @@ impl SessionsView {
                                 ui.add_space(list_h / 3.0);
                                 ui.label(egui::RichText::new("No sessions yet")
                                     .color(DIM)
-                                    .size(FONT_BODY));
+                                    .size(FONTS.ui.main_size()));
                             });
                         },
                     );
@@ -101,7 +101,7 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     let line_spacing = 4.0;
 
     // --- Line 1: Session name (top, one line) ---
-    let name_font = egui::FontId::proportional(SESSION_ROW_FONT_SIZE);
+    let name_font = FONTS.ui.main_font_id();
     let name_max_w = (rect.width() - 2.0 * pad).max(60.0);
     let name = entry.display_name();
     let name_job = egui::text::LayoutJob::simple(
@@ -130,7 +130,7 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
 
     // Date label (right side, vertically centered on line 2)
     let date_str = entry.short_date();
-    let date_font = egui::FontId::proportional(FONT_MICRO);
+    let date_font = FONTS.ui.dim_font_id();
     let date_galley = ui.fonts(|f| f.layout_no_wrap(date_str, date_font, date_color));
     let date_w = date_galley.size().x;
 
@@ -142,7 +142,7 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     };
 
     if !cost_str.is_empty() {
-        let cost_font = egui::FontId::proportional(FONT_MICRO);
+        let cost_font = FONTS.ui.dim_font_id();
         let cost_galley = ui.fonts(|f| f.layout_no_wrap(cost_str, cost_font, tokens_color));
         let cost_pos = egui::pos2(rect.min.x + pad, line2_y);
         painter.galley(cost_pos, cost_galley, egui::Color32::WHITE);

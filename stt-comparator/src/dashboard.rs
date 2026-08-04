@@ -359,7 +359,7 @@ fn render_bracket_row(
     // Text via painter.galley() — wrapping into available space
     let pad = 18.0;
     let text_max_w = (rect.width() - 2.0 * pad).max(40.0);
-    let text_font = egui::FontId::proportional(FONT_BODY);
+    let text_font = FONTS.ui.main_font_id();
     let job = egui::text::LayoutJob::simple(
         text.to_string(),
         text_font,

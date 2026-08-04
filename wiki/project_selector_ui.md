@@ -6,12 +6,25 @@ related: [[ui_components]], [[ui_dashboard_layout]], [[model_selector_ui]]
 
 # On-Screen Keyboard & Project Selector
 
+> Обновление 2026-08-03: Авто-обнаружение проектов из сессий PI агента.
 > Обновление 2026-07-25: Экран выбора проекта — **первый экран при запуске**.
 > Экранная клавиатура для ввода путей в отдельном полноэкранном режиме.
 
 ## Project Selector (первый экран)
 
 Запускается **всегда** при старте приложения. Последний выбранный проект выделен курсором.
+
+### Авто-обнаружение проектов
+
+При первом входе в ProjectSelector приложение запрашивает у dispatcher команду `project_dirs`. Dispatcher сканирует `~/.pi/agent/sessions/`, извлекает `cwd` из первого JSONL каждой сессии и возвращает список уникальных директорий (самые свежие первые).
+
+Логика мерджа (`ProjectManager::merge_discovered_dirs`):
+- Обнаруженные директории добавляются в начало списка
+- Пути пользователя, которых нет на машине, **сохраняются** (пользователь может удалить их вручную)
+- Default project остаётся на позиции 0
+- Список обрезается до MAX_RECENT (10)
+
+Пути отображаются с сокращением `$HOME` → `~` (`ProjectManager::display_path`).
 
 ### Экран
 
@@ -201,8 +214,10 @@ project_manager.current_project_name()  → String  // last path component
 project_manager.recent_projects()       → &[String]
 project_manager.select_project(path)    → ()       // add + set as default
 project_manager.remove_project(path)    → ()
+project_manager.merge_discovered_dirs(dirs) → ()   // merge PI agent session dirs
 project_manager.set_model_for_project(path, provider, model_id) → ()  // save per-project model
 project_manager.model_for_project(path) → Option<(String, String)>  // (provider, model_id)
+ProjectManager::display_path(path)      → String   // replace $HOME with ~
 ```
 
 ### Per-project model persistence
@@ -256,6 +271,7 @@ App::new()
 - Удалён `--no-session` из default PI launch command
 - Добавлен `--cwd PATH` аргумент в pi_relay.py
 - PI стартует в заданной working directory
+- Добавлена команда `project_dirs` в pi_dispatcher.py — сканирует `~/.pi/agent/sessions/` и возвращает список рабочих директорий из сессий PI агента
 
 ## Path Validation (dispatcher)
 

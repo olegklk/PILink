@@ -20,12 +20,14 @@ Control protocol (JSONL, one line per message):
     {"type":"harness_status","cwd":"/abs/path"}     query one harness
     {"type":"harness_list"}                         list all harnesses
     {"type":"path_validate","path":"/abs/path"}     check if directory exists
+    {"type":"project_dirs"}                         scan PI agent sessions for known cwds
     {"type":"ping"}                                 health check
 
   dispatcher → app:
     {"type":"harness_info","cwd":...,"port":NNNN,"status":"running|starting|failed","pid":NNN}
     {"type":"harness_list","entries":[{"cwd":...,"port":...,"status":...}, ...]}
     {"type":"path_valid","path":...,"exists":true|false}
+    {"type":"project_dirs","dirs":["/abs/path1","/abs/path2",...]}
     {"type":"ack","cmd":"harness_stop","cwd":...}
     {"type":"pong"}
     {"type":"error","message":"..."}
@@ -47,6 +49,12 @@ DEFAULT_BIND = "0.0.0.0"
 RELAY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pi_relay.py")
 # How long to wait for a freshly spawned relay to start accepting connections.
 HARNESS_READY_TIMEOUT = 12.0
+
+# PI agent session storage — scanned by `project_dirs` to discover
+# working directories the user has previously worked in.
+PI_AGENT_SESSIONS_DIR = os.path.join(
+    os.path.expanduser("~"), ".pi", "agent", "sessions"
+)
 
 
 def sanitize_cwd(cwd):
@@ -84,6 +92,78 @@ def free_port():
     p = s.getsockname()[1]
     s.close()
     return p
+
+
+def scan_project_dirs():
+    """Scan PI agent session storage for known working directories.
+
+    Each PI agent session is stored under ~/.pi/agent/sessions/<encoded-path>/
+    as JSONL files.  The first line of every JSONL is a session header:
+        {"type":"session","cwd":"/abs/path",...}
+
+    We read the first line of the earliest JSONL in each subdirectory to
+    extract the cwd.  Returns a deduplicated list of absolute paths.
+    """
+    seen = set()
+    result = []
+    sessions_root = PI_AGENT_SESSIONS_DIR
+    if not os.path.isdir(sessions_root):
+        return result
+
+    for entry in os.scandir(sessions_root):
+        if not entry.is_dir():
+            continue
+        # Find the earliest .jsonl file (sorted by name = chronological).
+        jsonl_files = sorted(
+            f.name for f in os.scandir(entry.path)
+            if f.is_file() and f.name.endswith(".jsonl")
+        )
+        if not jsonl_files:
+            continue
+        first_jsonl = os.path.join(entry.path, jsonl_files[0])
+        try:
+            with open(first_jsonl, "r", encoding="utf-8", errors="replace") as fh:
+                first_line = fh.readline().strip()
+            if not first_line:
+                continue
+            obj = json.loads(first_line)
+            cwd = obj.get("cwd", "")
+            if cwd and cwd not in seen:
+                seen.add(cwd)
+                result.append(cwd)
+        except (OSError, json.JSONDecodeError):
+            continue
+
+    # Sort by modification time of the session directory (most recent first).
+    def dir_mtime(path):
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return 0
+
+    # Build a map cwd → session_dir for sorting.
+    cwd_to_dir = {}
+    for entry in os.scandir(sessions_root):
+        if not entry.is_dir():
+            continue
+        jsonl_files = sorted(
+            f.name for f in os.scandir(entry.path)
+            if f.is_file() and f.name.endswith(".jsonl")
+        )
+        if not jsonl_files:
+            continue
+        first_jsonl = os.path.join(entry.path, jsonl_files[0])
+        try:
+            with open(first_jsonl, "r", encoding="utf-8", errors="replace") as fh:
+                obj = json.loads(fh.readline().strip())
+            cwd = obj.get("cwd", "")
+            if cwd:
+                cwd_to_dir[cwd] = entry.path
+        except (OSError, json.JSONDecodeError):
+            continue
+
+    result.sort(key=lambda c: dir_mtime(cwd_to_dir.get(c, "")), reverse=True)
+    return result
 
 
 class Dispatcher:
@@ -221,6 +301,9 @@ def handle_command(disp, cmd):
         expanded = os.path.expanduser(p)
         exists = os.path.isdir(expanded)
         return {"type": "path_valid", "path": p, "exists": exists}
+    if t == "project_dirs":
+        dirs = scan_project_dirs()
+        return {"type": "project_dirs", "dirs": dirs}
     return {"type": "error", "message": f"unknown command {t!r}"}
 
 

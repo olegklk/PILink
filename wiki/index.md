@@ -39,7 +39,7 @@
 | [[ui_dashboard_layout]] | Dashboard layout, layout contract, theme + Press Start 2P font | `ui, dashboard, font` |
 | [[markdown_rendering]] | Рендер markdown в SessionView: LayoutJob, HomeVideoBold, per-стиль секции, фиксы обёртки | `ui, markdown, egui` |
 | [[model_selector_ui]] | ModelSelector: cursor (→) vs selected (★), wrap-around, centering scroll | `ui, selector` |
-| [[project_selector_ui]] | Project Selector + On-Screen Keyboard: OskState, ProjectManager, dashboard ProjectPath секция, relay --cwd | `ui, project, keyboard` |
+| [[project_selector_ui]] | Project Selector + On-Screen Keyboard: OskState, ProjectManager, авто-обнаружение проектов из PI agent sessions, relay --cwd | `ui, project, keyboard` |
 | [[system_startup]] | **Запуск системы**: dispatcher relay, app на Mac, деплой на Anbernic — полные команды + алиасы (`pi-relay-up`, `pi-deploy`, `pi-relay-kill`) | `startup, runbook, deploy` |
 | [[session_view_debug]] | **Диагностика SessionView**: лог-маркеры app + relay, failure modes «Loading session…», быстрая диагностика | `debug, session, loading` |
 

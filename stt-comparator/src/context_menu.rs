@@ -124,7 +124,7 @@ impl ContextMenu {
                     ui.label(
                         egui::RichText::new(title)
                             .color(ACCENT)
-                            .size(FONT_BODY)
+                            .size(FONTS.ui.main_size())
                             .strong(),
                     );
                     ui.add_space(8.0);
@@ -145,13 +145,13 @@ impl ContextMenu {
                             ui.label(
                                 egui::RichText::new(prefix)
                                     .color(if is_cursor { ACCENT } else { DIM })
-                                    .size(FONT_GLYPH_BODY)
+                                    .size(FONTS.ui.main_size())
                                     .strong(),
                             );
                             ui.label(
                                 egui::RichText::new(item.label)
                                     .color(col)
-                                    .size(FONT_BODY)
+                                    .size(FONTS.ui.main_size())
                                     .strong(),
                             );
                         });
@@ -165,7 +165,7 @@ impl ContextMenu {
                     ui.label(
                         egui::RichText::new("A: Select  B: Cancel")
                             .color(MUTED)
-                            .size(FONT_SMALL),
+                            .size(FONTS.ui.dim_size()),
                     );
                 });
             });

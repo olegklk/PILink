@@ -41,7 +41,7 @@ impl ConnectionDot {
         ui.label(
             egui::RichText::new(glyph)
                 .color(col)
-                .size(FONT_SMALL),
+                .size(FONTS.ui.dim_size()),
         );
     }
 
@@ -58,7 +58,7 @@ impl ConnectionDot {
         ui.label(
             egui::RichText::new(glyph)
                 .color(col)
-                .size(FONT_SMALL),
+                .size(FONTS.ui.dim_size()),
         );
     }
 }
@@ -115,7 +115,7 @@ impl ScreenHeader {
             ui.label(
                 egui::RichText::new(&self.title)
                     .color(self.title_color)
-                    .font(heading_font_id(FontSizeRole::Heading)),
+                    .font(FONTS.header.font_id()),
             );
 
             // 2. Right-aligned trailing + dot
@@ -126,7 +126,7 @@ impl ScreenHeader {
                     ui.label(
                         egui::RichText::new(text)
                             .color(self.trailing_color)
-                            .font(heading_font_id(FontSizeRole::Heading)),
+                            .font(FONTS.header.font_id()),
                     );
                 }
             });
@@ -162,7 +162,7 @@ impl ScreenHeader {
             ui.label(
                 egui::RichText::new(&self.title)
                     .color(self.title_color)
-                    .font(heading_font_id(FontSizeRole::Heading)),
+                    .font(FONTS.header.font_id()),
             );
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -170,7 +170,7 @@ impl ScreenHeader {
                 ui.label(
                     egui::RichText::new(&av_text)
                         .color(av_color)
-                        .font(heading_font_id(FontSizeRole::Heading)),
+                        .font(FONTS.header.font_id()),
                 );
             });
         });
@@ -222,7 +222,7 @@ impl PulsingDot {
         ui.label(
             egui::RichText::new(self.label)
                 .color(self.color)
-                .size(FONT_SMALL),
+                .size(FONTS.ui.dim_size()),
         );
     }
 }

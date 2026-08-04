@@ -13,6 +13,25 @@ tags: [log, meta]
 ---
 
 
+## [2026-08-05] feat(font): Font system v2 — per-context scales вместо FontSizeRole
+
+**Проблема:** старая система (`FontSizeRole` × `FontFamilyDef`) была слишком сложной — 11 ролей, 4 семейства, FONT_* константы разбросаны по коду. При смене шрифта нужно было подбирать base_size и надеяться что все derived sizes корректны. Нет раздельного контроля для session history vs UI vs headers vs HintBar.
+
+**Решение:** `FontConfig` (`theme::FONTS`) с 4 независимыми группами:
+
+1. **MsgFonts** — regular/bold/italic файлы + per-type scales:
+   - user, assistant, tool, system, thinking, table, code
+   - heading_h1, heading_h2, heading_h3
+2. **UiFonts** — один шрифт, два масштаба: main (18px) и dim (15.3px)
+3. **HeaderFonts** — один шрифт, один масштаб (27px)
+4. **HintBarFonts** — отдельный шрифт, key/label scales
+
+**Удалено:** `FontSizeRole` enum, `FontFamilyDef` struct, `UI`/`HEADING`/`MSG`/`MSG_HEADING` constants, все `FONT_*` constants (FONT_BODY, FONT_SMALL, FONT_HINT, ...), все `*_font_id()` helper functions.
+
+**Файлы:** theme.rs (новый FontConfig), main.rs (упрощённая регистрация), app.rs, hint_bar.rs, screen_header.rs, sessions_view.rs, context_menu.rs, dashboard.rs, model_selector.rs, voice_input.rs
+
+---
+
 ## [2026-08-04] fix(session): pending_prompt — defer send when switch_session in flight
 
 **Баг:** При отправке нового промпта в завершённую историческую сессию:

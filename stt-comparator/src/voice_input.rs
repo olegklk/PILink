@@ -143,7 +143,7 @@ impl VoiceInput {
             ui.label(
                 egui::RichText::new(status_text)
                     .color(status_col)
-                    .size(FONT_BODY)
+                    .size(FONTS.ui.main_size())
                     .strong(),
             );
 
@@ -156,7 +156,7 @@ impl VoiceInput {
                     SttPhase::Loading => ACCENT_YELLOW,
                     _ => MUTED,
                 };
-                ui.label(egui::RichText::new(&m).color(mcol).size(FONT_SMALL).monospace());
+                ui.label(egui::RichText::new(&m).color(mcol).size(FONTS.ui.dim_size()).monospace());
             });
         });
 
@@ -196,14 +196,14 @@ impl VoiceInput {
                                 SttPhase::Done => "Press A to record more",
                                 SttPhase::Failed(e) => e,
                             };
-                            ui.label(egui::RichText::new(hint).color(MUTED).size(FONT_BODY));
+                            ui.label(egui::RichText::new(hint).color(MUTED).size(FONTS.ui.main_size()));
                         } else {
                             // Render as one flowing text: buffer (white) + engine (yellow if listening)
                             let mut job = egui::text::LayoutJob::default();
                             job.wrap = egui::text::TextWrapping::wrap_at_width(
                                 ui.available_width().max(1.0),
                             );
-                            let font = egui::FontId::proportional(FONT_TEXT_INPUT);
+                            let font = FONTS.ui.main_font_id();
 
                             if has_buffer {
                                 job.append(

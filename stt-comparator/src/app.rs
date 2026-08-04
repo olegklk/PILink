@@ -150,6 +150,9 @@ pub struct App {
     /// When true, ModelSelector was opened from SessionView and should return
     /// there after selection (instead of Dashboard).
     model_selector_from_session: bool,
+    /// Whether we have synced discovered project dirs from the dispatcher
+    /// (one-shot on first ProjectSelector draw).
+    dirs_synced: bool,
 }
 
 impl App {
@@ -188,6 +191,7 @@ impl App {
             path_error_alert: None,
             pending_model_restore: None,
             model_selector_from_session: false,
+            dirs_synced: false,
         }
     }
 
@@ -387,7 +391,7 @@ impl App {
             }
             Mode::SessionView => {
                 // Scroll by keyboard: ↑/↓ = one row, PageUp/PageDown (Q/Z) = one screen.
-                // LINE_STEP ≈ one row of FONT_BODY text; PAGE_STEP is updated in
+                // LINE_STEP ≈ one row of message body text; PAGE_STEP is updated in
                 // draw_session_view to match the messages area height.
                 const LINE_STEP: f32 = 18.0;
                 if up {
@@ -864,14 +868,14 @@ impl App {
                             ui.label(
                                 egui::RichText::new("Очистить поле ввода?")
                                     .color(WHITE)
-                                    .size(FONT_BODY)
+                                    .size(FONTS.ui.main_size())
                                     .strong(),
                             );
                             ui.add_space(DIALOG_TITLE_HINT_GAP);
                             ui.label(
                                 egui::RichText::new("A: Да  B: Нет")
                                     .color(MUTED)
-                                    .size(FONT_SMALL),
+                                    .size(FONTS.ui.dim_size()),
                             );
                         });
                     });
@@ -895,14 +899,14 @@ impl App {
                             ui.label(
                                 egui::RichText::new("Сохранить в черновик?")
                                     .color(WHITE)
-                                    .size(FONT_BODY)
+                                    .size(FONTS.ui.main_size())
                                     .strong(),
                             );
                             ui.add_space(DIALOG_TITLE_HINT_GAP);
                             ui.label(
                                 egui::RichText::new("A: Да (сохранить)  B: Нет (отменить)")
                                     .color(MUTED)
-                                    .size(FONT_SMALL),
+                                    .size(FONTS.ui.dim_size()),
                             );
                         });
                     });
@@ -1203,12 +1207,12 @@ impl App {
                             ui.label(
                                 egui::RichText::new("Connecting to PI relay")
                                     .color(ACCENT_YELLOW)
-                                    .size(FONT_BODY).strong(),
+                                    .size(FONTS.ui.main_size()).strong(),
                             );
                             ui.add_space(12.0);
                             ui.label(
                                 egui::RichText::new(spinner)
-                                    .color(WHITE).size(FONT_HUGE).strong(),
+                                    .color(WHITE).size(FONTS.ui.main_size() * 2.0).strong(),
                             );
                         });
                     }
@@ -1221,12 +1225,12 @@ impl App {
                             ui.label(
                                 egui::RichText::new(&title)
                                     .color(ACCENT_YELLOW)
-                                    .size(FONT_BODY).strong(),
+                                    .size(FONTS.ui.main_size()).strong(),
                             );
                             ui.add_space(12.0);
                             ui.label(
                                 egui::RichText::new(spinner)
-                                    .color(WHITE).size(FONT_HUGE).strong(),
+                                    .color(WHITE).size(FONTS.ui.main_size() * 2.0).strong(),
                             );
                         });
                     }
@@ -1239,25 +1243,25 @@ impl App {
                                     ui.label(
                                         egui::RichText::new("PI relay unreachable")
                                             .color(egui::Color32::from_rgb(220, 50, 50))
-                                            .size(FONT_BODY)
+                                            .size(FONTS.ui.main_size())
                                             .strong(),
                                     );
                                     ui.add_space(8.0);
                                     ui.label(
                                         egui::RichText::new("Make sure the relay is running")
                                             .color(MUTED)
-                                            .size(FONT_SMALL),
+                                            .size(FONTS.ui.dim_size()),
                                     );
                                     ui.add_space(4.0);
                                     ui.label(
                                         egui::RichText::new(format!("  PI_RPC_HOST={}", std::env::var("PI_RPC_HOST").unwrap_or_else(|_| crate::platform::current().default_rpc_host().into())))
                                             .color(MUTED)
-                                            .size(FONT_SMALL),
+                                            .size(FONTS.ui.dim_size()),
                                     );
                                     ui.label(
                                         egui::RichText::new(format!("  PI_RPC_PORT={}", std::env::var("PI_RPC_PORT").unwrap_or_else(|_| crate::platform::current().default_rpc_port().to_string())))
                                             .color(MUTED)
-                                            .size(FONT_SMALL),
+                                            .size(FONTS.ui.dim_size()),
                                     );
                                 });
                             },
@@ -1270,7 +1274,7 @@ impl App {
                                 ui.label(
                                     egui::RichText::new("(no models available)")
                                         .color(MUTED)
-                                        .size(FONT_BODY),
+                                        .size(FONTS.ui.main_size()),
                                 );
                             },
                         );
@@ -1339,7 +1343,7 @@ impl App {
                     ui.label(
                         egui::RichText::new(&model_text)
                             .color(WHITE)
-                            .font(heading_font_id(FontSizeRole::Heading)),
+                            .font(FONTS.header.font_id()),
                     );
 
                     // Right: status + tokens + connection dot
@@ -1349,7 +1353,7 @@ impl App {
                         ui.label(
                             egui::RichText::new(&tokens_text)
                                 .color(WHITE)
-                                .font(heading_font_id(FontSizeRole::Heading)),
+                                .font(FONTS.header.font_id()),
                         );
                         // Session status with pulsing dot for Working/Waiting
                         match session.status {
@@ -1365,7 +1369,7 @@ impl App {
                                 ui.label(
                                     egui::RichText::new(status_text)
                                         .color(status_col)
-                                        .font(heading_font_id(FontSizeRole::Heading)),
+                                        .font(FONTS.header.font_id()),
                                 );
                             }
                         }
@@ -1508,6 +1512,15 @@ impl App {
     }
 
     fn draw_project_selector(&mut self, ctx: &egui::Context) {
+        // One-shot: sync discovered project dirs from PI agent session storage.
+        if !self.dirs_synced {
+            self.dirs_synced = true;
+            if let Some(dirs) = self.rpc.fetch_project_dirs() {
+                eprintln!("[PI Link] discovered {} project dirs from PI agent sessions", dirs.len());
+                self.project_manager.merge_discovered_dirs(&dirs);
+            }
+        }
+
         // Refresh the per-project harness-running cache from the dispatcher
         // (throttled ~1.5s). The dispatcher is the source of truth.
         let stale = self.harness_running_at
@@ -1572,7 +1585,7 @@ impl App {
                         ui.label(
                             egui::RichText::new("✗ PI dispatcher not running")
                                 .color(ACCENT_RED)
-                                .size(FONT_BODY)
+                                .size(FONTS.ui.main_size())
                                 .strong(),
                         );
                         ui.add_space(2.0);
@@ -1582,7 +1595,7 @@ impl App {
                                 std::env::var("PI_RPC_PORT").unwrap_or_else(|_| "9900".to_string())
                             ))
                             .color(MUTED)
-                            .size(FONT_SMALL),
+                            .size(FONTS.ui.dim_size()),
                         );
                     });
                     ui.add_space(SECTION_SPACING_Y);
@@ -1605,20 +1618,23 @@ impl App {
                         ui.label(
                             egui::RichText::new(msg.as_str())
                                 .color(ACCENT_RED)
-                                .size(FONT_BODY)
+                                .size(FONTS.ui.main_size())
                                 .strong(),
                         );
                         ui.add_space(2.0);
                         ui.label(
                             egui::RichText::new("Path saved as draft — try again with [+]")
                                 .color(MUTED)
-                                .size(FONT_SMALL),
+                                .size(FONTS.ui.dim_size()),
                         );
                     });
                     ui.add_space(SECTION_SPACING_Y);
                 }
 
-                let _content_h = ui.available_height() - HINT_BAR_RESERVED;
+                // Reserve space for the hint bar at the bottom.
+                // list_frame has inner_margin 8px top+bottom = 16px total.
+                let list_frame_margin = 16.0;
+                let list_max_h = (ui.available_height() - HINT_BAR_RESERVED - list_frame_margin).max(40.0);
 
                 let list_frame = egui::Frame::default()
                     .fill(SECTION_BG)
@@ -1629,13 +1645,17 @@ impl App {
                 list_frame.show(ui, |ui| {
                     ui.set_width(ui.available_width().max(0.0));
 
+                    egui::ScrollArea::vertical()
+                        .max_height(list_max_h)
+                        .show(ui, |ui| {
+
                         if projects.is_empty() {
                             // No projects yet — only [+] shown
                             ui.add_space(12.0);
                             ui.label(
                                 egui::RichText::new("No projects yet")
                                     .color(DIM)
-                                    .size(FONT_BODY),
+                                    .size(FONTS.ui.main_size()),
                             );
                             ui.add_space(4.0);
                             let col = if cursor == 0 { ACCENT } else { MUTED };
@@ -1646,14 +1666,14 @@ impl App {
                                     ui.label(
                                         egui::RichText::new(prefix)
                                             .color(col)
-                                            .size(FONT_GLYPH_BODY)
+                                            .size(FONTS.ui.main_size())
                                             .strong(),
                                     );
                                 }
                                 ui.label(
                                     egui::RichText::new("+ Add project")
                                         .color(col)
-                                        .size(FONT_BODY)
+                                        .size(FONTS.ui.main_size())
                                         .strong(),
                                 );
                             });
@@ -1672,44 +1692,68 @@ impl App {
                                     .unwrap_or(proj_path);
 
                                 let prefix = if is_cursor { "→ " } else { "" };
-                                let star = if is_default { "★ " } else { "" };
+                                let star = if is_default { "★" } else { "" };
                                 let col = if is_cursor { ACCENT } else { WHITE };
+                                let display = ProjectManager::display_path(proj_path);
 
-                                let glyph_part = format!("{}{}", prefix, star);
-                                let text_part = if proj_path.len() > 38 {
-                                    format!("{}  …{}", name,
-                                        &proj_path[proj_path.len().saturating_sub(24)..])
+                                // Running indicator: ● warm harness, ○ none.
+                                let running = self.harness_running.get(proj_path).copied().unwrap_or(false);
+                                let (dcol, dglyph) = if running {
+                                    (STATUS_DONE, "●")
                                 } else {
-                                    format!("{}  {}", name, proj_path)
+                                    (DIM, "○")
                                 };
 
-                                ui.horizontal(|ui| {
+                                // Line 1: cursor arrow + project name + star + indicator (right-aligned)
+                                let row1_resp = ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 0.0;
-                                    // Running indicator: ● warm harness, ○ none.
-                                    let running = self.harness_running.get(proj_path).copied().unwrap_or(false);
-                                    let (dcol, dglyph) = if running {
-                                        (STATUS_DONE, "●")
-                                    } else {
-                                        (DIM, "○")
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(dglyph)
-                                            .color(dcol)
-                                            .size(FONT_GLYPH_BODY),
-                                    );
-                                    if !glyph_part.is_empty() {
+                                    if !prefix.is_empty() {
                                         ui.label(
-                                            egui::RichText::new(&glyph_part)
+                                            egui::RichText::new(prefix)
                                                 .color(col)
-                                                .size(FONT_GLYPH_BODY)
+                                                .size(FONTS.ui.main_size())
                                                 .strong(),
                                         );
                                     }
                                     ui.label(
-                                        egui::RichText::new(&text_part)
+                                        egui::RichText::new(name)
                                             .color(col)
-                                            .size(FONT_BODY)
+                                            .size(FONTS.ui.main_size())
                                             .strong(),
+                                    );
+                                    if !star.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new(star)
+                                                .color(col)
+                                                .size(FONTS.ui.main_size()),
+                                        );
+                                    }
+                                    // Push indicator to the right edge
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(
+                                            egui::RichText::new(dglyph)
+                                                .color(dcol)
+                                                .size(FONTS.ui.main_size()),
+                                        );
+                                    });
+                                });
+
+                                // Auto-scroll: keep the cursor item visible inside ScrollArea.
+                                if is_cursor {
+                                    row1_resp.response.scroll_to_me(Some(egui::Align::Center));
+                                }
+
+                                // Line 2: display path (wraps on narrow screens)
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    // Indent to align with the name (after cursor arrow only, indicator is now right-aligned)
+                                    ui.add_space(if is_cursor { FONTS.ui.main_size() } else { 0.0 });
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&display)
+                                                .color(MUTED)
+                                                .size(FONTS.ui.dim_size()),
+                                        ).wrap()
                                     );
                                 });
 
@@ -1731,28 +1775,34 @@ impl App {
                             let is_add_cursor = cursor == projects.len();
                             let add_col = if is_add_cursor { ACCENT } else { MUTED };
                             let add_prefix = if is_add_cursor { "→ " } else { "" };
-                            ui.horizontal(|ui| {
+                            let add_resp = ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 if !add_prefix.is_empty() {
                                     ui.label(
                                         egui::RichText::new(add_prefix)
                                             .color(add_col)
-                                            .size(FONT_GLYPH_BODY)
+                                            .size(FONTS.ui.main_size())
                                             .strong(),
                                     );
                                 }
                                 ui.label(
                                     egui::RichText::new("+ Add project")
                                         .color(add_col)
-                                        .size(FONT_BODY)
+                                        .size(FONTS.ui.main_size())
                                         .strong(),
                                 );
                             });
+                            if is_add_cursor {
+                                add_resp.response.scroll_to_me(Some(egui::Align::Center));
+                            }
                         }
-                    });
+                    }); // ScrollArea
+                }); // list_frame
 
-                // Push remaining space to pin HintBar to panel bottom
-                let remaining = ui.available_height() - HINT_BAR_RESERVED;
+                // Push remaining space to pin HintBar to panel bottom.
+                // After list_frame, available_height should be ~HINT_BAR_RESERVED
+                // if the list is long, or more if the list is short.
+                let remaining = (ui.available_height() - HINT_BAR_RESERVED).max(0.0);
                 if remaining > 0.0 {
                     ui.add_space(remaining);
                 }
@@ -1789,9 +1839,9 @@ impl App {
 
                 // ── Input field: fixed height = MAX_VISIBLE_LINES × line_h ─────
                 let font_size_input = if self.osk_state.is_editing() {
-                    FONT_BODY * 3.0
+                    FONTS.ui.main_size() * 3.0
                 } else {
-                    FONT_BODY
+                    FONTS.ui.main_size()
                 };
                 // Line height depends on edit mode (3x) or normal (1x).
                 let line_h = font_size_input * 1.6;
@@ -2001,9 +2051,9 @@ impl App {
                                 };
 
                                 let font_size = if is_special {
-                                    FONT_KEYBOARD_SPECIAL
+                                    FONTS.ui.dim_size()
                                 } else {
-                                    FONT_KEYBOARD
+                                    FONTS.ui.main_size()
                                 };
                                 let text_col = if dim_keyboard {
                                     MUTED
@@ -2323,7 +2373,7 @@ fn draw_loading_area(ui: &mut egui::Ui, content_h: f32, title: &str, spinner: ch
                 ui.label(
                     egui::RichText::new(title)
                         .color(ACCENT_YELLOW)
-                        .size(FONT_BODY)
+                        .size(FONTS.ui.main_size())
                         .strong(),
                 );
 
@@ -2333,7 +2383,7 @@ fn draw_loading_area(ui: &mut egui::Ui, content_h: f32, title: &str, spinner: ch
                 ui.label(
                     egui::RichText::new(spinner)
                         .color(WHITE)
-                        .size(FONT_HUGE)
+                        .size(FONTS.ui.main_size() * 2.0)
                         .strong(),
                 );
             });
@@ -2413,7 +2463,7 @@ fn render_message(
                     leading_space: 0.0,
                     byte_range: 0..1, // the " " prefix (1 byte, ASCII space)
                     format: egui::text::TextFormat {
-                        font_id: msg_font_id_symbols(FontSizeRole::KeycapGlyph),
+                        font_id: FONTS.msg.regular.font_id(FONTS.msg.user),
                         color: ACCENT,
                         ..Default::default()
                     },
@@ -2422,7 +2472,7 @@ fn render_message(
                     leading_space: 0.0,
                     byte_range: 1..job.text.len(),
                     format: egui::text::TextFormat {
-                        font_id: msg_font_id(FontSizeRole::Body),
+                        font_id: FONTS.msg.regular.font_id(FONTS.msg.user),
                         color: WHITE,
                         ..Default::default()
                     },
@@ -2472,7 +2522,7 @@ fn render_message(
                 ui.set_width(inner_w);
                 ui.label(plain_job(
                     msg.content.clone(),
-                    egui::FontId::new(FONT_SMALL, egui::FontFamily::Monospace),
+                    egui::FontId::new(FONTS.ui.font.size(FONTS.msg.code), egui::FontFamily::Monospace),
                     text_col,
                     false,
                     inner_w,
@@ -2507,10 +2557,7 @@ fn render_message(
                         leading_space: 0.0,
                         byte_range: 0..prefix_end,
                         format: egui::text::TextFormat {
-                            font_id: egui::FontId::new(
-                                FONT_SMALL,
-                                egui::FontFamily::Name(MSG_FONT_FAMILY.into()),
-                            ),
+                            font_id: FONTS.msg.regular.font_id(FONTS.msg.system),
                             color: ACCENT_YELLOW,
                             ..Default::default()
                         },
@@ -2519,10 +2566,7 @@ fn render_message(
                         leading_space: 0.0,
                         byte_range: prefix_end..job.text.len(),
                         format: egui::text::TextFormat {
-                            font_id: egui::FontId::new(
-                                FONT_SMALL,
-                                egui::FontFamily::Name(MSG_FONT_FAMILY.into()),
-                            ),
+                            font_id: FONTS.msg.regular.font_id(FONTS.msg.system),
                             color: ACCENT,
                             ..Default::default()
                         },
@@ -2544,7 +2588,7 @@ fn render_message(
             } else {
                 ui.label(plain_job(
                     msg.content.clone(),
-                    egui::FontId::new(FONT_SMALL, egui::FontFamily::Name(MSG_FONT_FAMILY.into())),
+                    FONTS.msg.regular.font_id(FONTS.msg.system),
                     MUTED,
                     true,
                     wrap_width,
@@ -2564,7 +2608,7 @@ fn render_message(
                 ui.set_width(inner_w);
                 ui.label(plain_job(
                     msg.content.clone(),
-                    egui::FontId::new(FONT_SMALL, egui::FontFamily::Monospace),
+                    egui::FontId::new(FONTS.ui.font.size(FONTS.msg.code), egui::FontFamily::Monospace),
                     ACCENT_PURPLE,
                     false,
                     inner_w,
@@ -2661,7 +2705,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                 let mut fmt = TextFormat::default();
                 fmt.font_id = match family_override {
                     Some(family) => FontId::new(size, family.clone()),
-                    None => FontId::new(size, FontFamily::Name(crate::theme::MSG_FONT_FAMILY.into())),
+                    None => FontId::new(size, FontFamily::Name(crate::theme::FONTS.msg.regular.family.into())),
                 };
                 fmt.color = color;
                 fmt
@@ -2698,11 +2742,11 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
     /// Build the wrapped LayoutJob for a table cell, matching paragraph styling.
     fn build_cell_job(text: &str, wrap_width: f32, bold: bool) -> LayoutJob {
         let color = WHITE;
-        let size = FONT_BODY;
+        let size = FONTS.msg.regular.size(FONTS.msg.table);
         let family = if bold {
-            FontFamily::Name(crate::theme::MSG_FONT_FAMILY_BOLD.into())
+            FontFamily::Name(crate::theme::FONTS.msg.bold.family.into())
         } else {
-            FontFamily::Name(crate::theme::MSG_FONT_FAMILY.into())
+            FontFamily::Name(crate::theme::FONTS.msg.regular.family.into())
         };
         let mut job = LayoutJob::default();
         job.text = text.to_string();
@@ -2847,10 +2891,10 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                 if paragraph_count > 0 { ui.add_space(6.0); }
                 paragraph_count += 1;
                 heading_size = match level {
-                    pulldown_cmark::HeadingLevel::H1 => FONT_TITLE + 6.0,
-                    pulldown_cmark::HeadingLevel::H2 => FONT_TITLE + 3.0,
-                    pulldown_cmark::HeadingLevel::H3 => FONT_TITLE + 1.0,
-                    _ => FONT_TITLE,
+                    pulldown_cmark::HeadingLevel::H1 => FONTS.msg.bold.size(FONTS.msg.heading_h1),
+                    pulldown_cmark::HeadingLevel::H2 => FONTS.msg.bold.size(FONTS.msg.heading_h2),
+                    pulldown_cmark::HeadingLevel::H3 => FONTS.msg.bold.size(FONTS.msg.heading_h3),
+                    _ => FONTS.msg.body_size(),
                 };
             }
             Event::End(TagEnd::Heading(_)) => {
@@ -2872,7 +2916,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     ui.label(
                         egui::RichText::new(&code_block_lang)
                             .color(ACCENT)
-                            .size(FONT_MICRO)
+                            .size(FONTS.ui.dim_size())
                             .strong(),
                     );
                 }
@@ -2888,7 +2932,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     let mut job = egui::text::LayoutJob::single_section(
                         code_block_text.clone(),
                         egui::text::TextFormat {
-                            font_id: egui::FontId::new(FONT_SMALL, egui::FontFamily::Monospace),
+                            font_id: egui::FontId::new(FONTS.ui.font.size(FONTS.msg.code), egui::FontFamily::Monospace),
                             color: WHITE,
                             background: egui::Color32::TRANSPARENT,
                             italics: false,
@@ -2929,7 +2973,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     &mut sections,
                     None,
                     DIM,
-                    FONT_BODY,
+                    FONTS.msg.body_size(),
                     &prefix,
                 );
             }
@@ -2956,11 +3000,17 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     } else {
                         WHITE
                     };
-                    let size = if heading_size > 0.0 { heading_size } else { FONT_BODY };
+                    let size = if heading_size > 0.0 {
+                        heading_size
+                    } else if in_bold {
+                        FONTS.msg.bold.size(FONTS.msg.inline_bold)
+                    } else {
+                        FONTS.msg.body_size()
+                    };
                     let family: Option<&FontFamily> = if in_bold {
-                        Some(&FontFamily::Name(crate::theme::MSG_FONT_FAMILY_BOLD.into()))
+                        Some(&FontFamily::Name(crate::theme::FONTS.msg.bold.family.into()))
                     } else if in_italic && !in_bold {
-                        Some(&FontFamily::Name(crate::theme::MSG_FONT_FAMILY_ITALIC.into()))
+                        Some(&FontFamily::Name(crate::theme::FONTS.msg.italic.family.into()))
                     } else {
                         None
                     };
@@ -2991,7 +3041,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                         &mut sections,
                         Some(&FontFamily::Monospace),
                         ACCENT,
-                        FONT_BODY,
+                        FONTS.msg.regular.size(FONTS.msg.inline_code),
                         &display,
                     );
                 }
@@ -3008,11 +3058,17 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     }
                 } else {
                     // SoftBreak → space; LayoutJob wraps at word boundaries.
-                    let size = if heading_size > 0.0 { heading_size } else { FONT_BODY };
+                    let size = if heading_size > 0.0 {
+                        heading_size
+                    } else if in_bold {
+                        FONTS.msg.bold.size(FONTS.msg.inline_bold)
+                    } else {
+                        FONTS.msg.body_size()
+                    };
                     let family: Option<&FontFamily> = if in_bold {
-                        Some(&FontFamily::Name(crate::theme::MSG_FONT_FAMILY_BOLD.into()))
+                        Some(&FontFamily::Name(crate::theme::FONTS.msg.bold.family.into()))
                     } else if in_italic && !in_bold {
-                        Some(&FontFamily::Name(crate::theme::MSG_FONT_FAMILY_ITALIC.into()))
+                        Some(&FontFamily::Name(crate::theme::FONTS.msg.italic.family.into()))
                     } else {
                         None
                     };
@@ -3057,7 +3113,7 @@ struct MdStyle {
 
 impl Default for MdStyle {
     fn default() -> Self {
-        Self { size: FONT_BODY, color: WHITE }
+        Self { size: FONTS.msg.body_size(), color: WHITE }
     }
 }
 
@@ -3073,7 +3129,7 @@ mod message_rendering_tests {
     #[test]
     fn test_md_style_default() {
         let s = MdStyle::default();
-        assert_eq!(s.size, FONT_BODY);
+        assert_eq!(s.size, FONTS.msg.body_size());
     }
 }
 

@@ -177,13 +177,7 @@ impl HintBar {
 
                         // `[A]` — key brackets in accent colour
                         let key_color = btn.key_color.unwrap_or(ACCENT);
-                        // Arrow/utility glyphs render at a reduced scale so they
-                        // don't dominate the adjacent label text.
-                        let key_size = if is_glyph_key(btn.key) {
-                            FONT_GLYPH_HINT
-                        } else {
-                            FONT_HINT
-                        };
+                        let key_size = FONTS.hint_bar.key_size();
                         ui.label(
                             egui::RichText::new(format!("[{}]", btn.key))
                                 .color(key_color)
@@ -196,7 +190,7 @@ impl HintBar {
                         ui.label(
                             egui::RichText::new(btn.label)
                                 .color(WHITE)
-                                .size(FONT_HINT),
+                                .size(FONTS.hint_bar.label_size()),
                         );
                     }
                 });

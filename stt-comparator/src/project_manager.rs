@@ -166,6 +166,64 @@ impl ProjectManager {
         let _ = self.save();
     }
 
+    /// Merge directories discovered from PI agent session storage with
+    /// the existing recent projects list.
+    ///
+    /// - Discovered dirs (absolute paths, most recent first) are added
+    ///   to the front of the list if not already present.
+    /// - User-added paths that aren't in the discovered list are kept
+    ///   (the user may have added them manually).
+    /// - The default project (if set) stays at position 0.
+    /// - Truncates to MAX_RECENT and persists.
+    pub fn merge_discovered_dirs(&mut self, discovered: &[String]) {
+        if discovered.is_empty() { return; }
+
+        let default_proj = self.config.default_project.clone();
+
+        // Collect user-added paths (in recent_projects but not in discovered).
+        let discovered_set: std::collections::HashSet<&str> =
+            discovered.iter().map(|s| s.as_str()).collect();
+        let user_added: Vec<String> = self.config.recent_projects.iter()
+            .filter(|p| !discovered_set.contains(p.as_str()))
+            .cloned()
+            .collect();
+
+        // Build new list: discovered first, then user-added.
+        let mut new_list: Vec<String> = discovered.to_vec();
+        for p in user_added {
+            if !new_list.contains(&p) {
+                new_list.push(p);
+            }
+        }
+
+        // If default project is set, ensure it's at position 0.
+        if let Some(ref def) = default_proj {
+            new_list.retain(|p| p != def);
+            new_list.insert(0, def.clone());
+        }
+
+        new_list.truncate(MAX_RECENT);
+        self.config.recent_projects = new_list;
+        let _ = self.save();
+    }
+
+    /// Shorten a path for display by replacing the home directory prefix
+    /// with `~`.  E.g. `/Users/oleg/Projects/foo` → `~/Projects/foo`.
+    pub fn display_path(path: &str) -> String {
+        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+            if path.starts_with(&home) {
+                let rest = &path[home.len()..];
+                if rest.is_empty() {
+                    return "~".to_string();
+                }
+                if rest.starts_with('/') {
+                    return format!("~{}", rest);
+                }
+            }
+        }
+        path.to_string()
+    }
+
     /// Save the selected model as the default for a project path.
     /// `provider` and `model_id` are stored as "provider:model_id".
     pub fn set_model_for_project(&mut self, path: &str, provider: &str, model_id: &str) {
@@ -433,5 +491,69 @@ mod tests {
     fn test_json_escape_path() {
         assert_eq!(json_escape("/home/user/proj"), "/home/user/proj");
         assert_eq!(json_escape(r#"a"b"#), r#"a\"b"#);
+    }
+
+    #[test]
+    fn test_display_path_replaces_home() {
+        // Set HOME for the test
+        std::env::set_var("HOME", "/home/testuser");
+        assert_eq!(
+            ProjectManager::display_path("/home/testuser/Projects/foo"),
+            "~/Projects/foo"
+        );
+        assert_eq!(
+            ProjectManager::display_path("/home/testuser"),
+            "~"
+        );
+        assert_eq!(
+            ProjectManager::display_path("/other/path"),
+            "/other/path"
+        );
+    }
+
+    #[test]
+    fn test_merge_discovered_dirs_adds_new() {
+        let mut pm = ProjectManager::new();
+        // Start with one existing project
+        pm.select_project("/home/user/existing");
+        // Discover two new dirs
+        let discovered = vec![
+            "/home/user/discovered1".to_string(),
+            "/home/user/discovered2".to_string(),
+        ];
+        pm.merge_discovered_dirs(&discovered);
+        let projects = pm.recent_projects();
+        // Default project stays first
+        assert_eq!(projects[0], "/home/user/existing");
+        // Discovered dirs follow
+        assert!(projects.contains(&"/home/user/discovered1".to_string()));
+        assert!(projects.contains(&"/home/user/discovered2".to_string()));
+    }
+
+    #[test]
+    fn test_merge_discovered_dirs_keeps_user_added() {
+        let mut pm = ProjectManager::new();
+        pm.select_project("/home/user/manual");
+        // Discover different dirs (manual is not among them)
+        let discovered = vec!["/home/user/from_sessions".to_string()];
+        pm.merge_discovered_dirs(&discovered);
+        let projects = pm.recent_projects();
+        // User-added path is kept
+        assert!(projects.contains(&"/home/user/manual".to_string()));
+        // Discovered path is added
+        assert!(projects.contains(&"/home/user/from_sessions".to_string()));
+    }
+
+    #[test]
+    fn test_merge_discovered_dirs_no_duplicates() {
+        let mut pm = ProjectManager::new();
+        pm.select_project("/home/user/shared");
+        // Same dir is in discovered list
+        let discovered = vec!["/home/user/shared".to_string()];
+        pm.merge_discovered_dirs(&discovered);
+        let count = pm.recent_projects().iter()
+            .filter(|p| p.as_str() == "/home/user/shared")
+            .count();
+        assert_eq!(count, 1);
     }
 }

@@ -21,7 +21,7 @@ pub const ACCENT_RED: Color32   = Color32::from_rgb(239, 68, 68);
 pub const ACCENT_GREEN: Color32 = Color32::from_rgb(150, 210, 150);
 pub const ACCENT_YELLOW: Color32 = Color32::from_rgb(251, 220, 36);  // warm gold
 pub const ACCENT_PURPLE: Color32 = Color32::from_rgb(200, 150, 200);
-pub const USER_MSG_BG: Color32  = Color32::from_rgb(50, 62, 104);   // bluish tint for user messages
+pub const USER_MSG_BG: Color32  = Color32::from_rgb(6, 120, 150);   // bluish tint for user messages
 
 pub const WHITE: Color32         = Color32::from_rgb(240, 245, 255);  // soft white
 pub const MUTED: Color32         = Color32::from_rgb(148, 163, 184);
@@ -39,256 +39,219 @@ pub const STATUS_DONE: Color32     = Color32::from_rgb(96, 220, 250);    // gree
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Font system
 //
-// Each font family gets its own `base_size` (tuned to the TTF metrics) and
-// is used at a set of "roles", each carrying a *multiplier* off that base.
-// Role multipliers are the same across families so the visual hierarchy is
-// preserved when you swap fonts.
+// Four independent font groups, each with its own font file(s) and scale
+// multipliers.  To swap a font:
+//   1. Replace the TTF in assets/fonts/
+//   2. Update include_bytes! in main.rs
+//   3. If the new font renders larger/smaller, adjust its `base` below
+//   4. Fine-tune per-context scale multipliers if needed
 //
-// To change any font:
-//   1. Drop the TTF into `assets/fonts/`
-//   2. Update the `include_bytes!` in `main.rs` and the `family_name` strings
-//   3. Adjust `base_size` if the font renders at a different visual scale
-//   — all role-derived constants (FONT_BODY, FONT_TITLE, etc.) update automatically.
+// Groups:
+//   msg      — session history (regular/bold/italic + per-message-type scales)
+//   ui       — app chrome (one font, main/dim scales)
+//   header   — screen headers (one font, one scale)
+//   hint_bar — hint bar (one font, key/label scales)
+//
+// Note: code blocks use FontFamily::Monospace which is registered as the
+// UI font, so msg.code scale multiplies ui.font.base (not msg.regular.base).
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-// ── Font roles (multipliers relative to 12.0 reference) ───────────────
-//
-// The old system scaled every size from a single reference base of 12.0
-// (Press Start 2P) and a global `FONT_BASE`.  The new system keeps the
-// same ratios but expresses them as `ref / 12.0` so that each font
-// family can have its own `base_size` and all sizes track automatically.
-//
-// To preserve old pixel values with FONT_BASE = 16.0:
-//   font_title  = 12 * (16/12) = 16.0  →  Role::Title   mult = 1.0
-//   font_body   = 12 * (16/12) = 16.0  →  Role::Body    mult = 1.0
-//   font_small  = 11 * (16/12) = 14.67 →  Role::Small   mult = 11/12
-//   font_hint   = 14 * (16/12) = 18.67 →  Role::Hint    mult = 14/12
-//   font_huge   = 24 * (16/12) = 32.0  →  Role::Huge    mult = 24/12
-//   font_gly_body = 13 * (16/12) = 17.33 → mult = 13/12
-//
-// New: headings use a DIFFERENT font (Ithaca) at HEADING base_size with
-// mult = 18/12 = 1.5, so that font-title = HEADING.base * 1.5.
-
-/// Role = usage context.  `mult()` returns ref / 12.0 for the old font;
-/// headings use the HEADING family with mult = 18/12.
+/// One font file with its tuned base pixel size.
 ///
-/// Where each role is used in the application:
-///
-/// - **Body** — message body (assistant/user/tool/system), model-selector
-///   row labels, dashboard session-title text, code-block text,
-///   glyph small  [font_body, font_glyph_small, msg_font_id(Body)]
-///
-/// - **Small** — session-row font, keyboard special labels (⌫, spc),
-///   hint-bar key size (non-glyph keys like [A], [B]),
-///   tool-result / system-message small text  [font_small, font_keyboard_special,
-///   session_row_font_size, hint_bar key_size]
-///
-/// - **Micro** — muted secondary text (font_micro)
-///
-/// - **Title** — backward-compatible alias for Body; UI-chrome section
-///   titles that keep the same size as body text  [font_title]
-///
-/// - **Heading** — **screen-header titles, dialog titles, model-selector
-///   availability text** — uses HEADING font (Ithaca) at 1.5× base,
-///   yielding 27px  [font_headline, heading_font_id(Heading)]
-///
-/// - **Hint** — hint-bar key label text, keyboard characters,
-///   text-input area text, glyph hint  [font_hint, font_keyboard,
-///   font_text_input, font_glyph_hint, hint_bar key_size]
-///
-/// - **Huge** — the [+] new-session button  [font_huge]
-///
-/// - **Keycap** — keyboard characters (same ratio as Small but keyed
-///   separately so it can be decoupled later)  [font_keyboard_special]
-///
-/// - **KeycapGlyph** — arrow glyph characters in hint-bar keys
-///   (↑↓←→, ❯, ⎾, ★, ▶, ⎾)  [font_glyph_body, hint_bar key_size]
-///
-/// - **InputText** — voice/text input area  [font_text_input]
-///
-/// - **Code** — code-block / inline-code text in session messages
-///   (Monospace family, not affected by FontFamilyDef)
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum FontSizeRole {
-    Body,
-    Small,
-    Micro,
-    Title,
-    Heading,
-    Hint,
-    Huge,
-    Keycap,
-    KeycapGlyph,
-    InputText,
-    Code,
-}
-
-// Reference value 12.0 = Press Start 2P base.  All ratios below preserve
-// the old `scaled()` output exactly when FONT_BASE = 16.0.
-impl FontSizeRole {
-    pub const fn mult(self) -> f32 {
-        match self {
-            // ── UI font (F77 Minecraft, base 16.0) ────────────────
-            FontSizeRole::Body           => 1.0,          // ref 12 → 12/12 · font_body, font_glyph_small
-            FontSizeRole::Small          => 11.0 / 12.0,  // ref 11 · font_small, session_row, kb_special
-            FontSizeRole::Micro          => 10.0 / 12.0,  // ref 10 · font_micro (muted text)
-            FontSizeRole::Title          => 1.0,          // ref 12 · font_title (UI section title)
-            FontSizeRole::Hint           => 14.0 / 12.0,  // ref 14 · font_hint, font_keyboard, glyph_hint
-            FontSizeRole::Huge           => 24.0 / 12.0,  // ref 24 · font_huge ([+] button)
-            FontSizeRole::Keycap         => 11.0 / 12.0,  // ref 11 · font_keyboard_special
-            FontSizeRole::KeycapGlyph    => 13.0 / 12.0,  // ref 13 · font_glyph_body (❯, ↑↓)
-            FontSizeRole::InputText      => 14.0 / 12.0,  // ref 14 · font_text_input
-            FontSizeRole::Code           => 12.0 / 12.0,  // ref 12 · code blocks (Monospace)
-            // ── Heading font (Ithaca, base 18.0) ───────────────────
-            FontSizeRole::Heading        => 18.0 / 12.0,  // ref 18 → 1.5 · font_headline, screen_header
-        }
-    }
-}
-
-/// Represents one registered font family with its own `base_size` and bold
-/// variant.  All derived constants (`BODY`, `TITLE`, etc.) are computed as
-/// `base_size * role_multiplier`.
-pub struct FontFamilyDef {
-    /// Base size for this font (tuned to the TTF: different fonts render
-    /// comfortably at quite different pixel sizes).
-    pub base: f32,
-    /// Registered egui `FontFamily::Name(...)` key.
+/// `base` is the pixel size at which this font looks comfortable at scale=1.0.
+/// When you swap to a font with different glyph metrics (taller/shorter glyphs),
+/// adjust `base` — all sizes that reference this font scale proportionally.
+#[derive(Clone, Copy)]
+pub struct FontSpec {
+    /// egui `FontFamily::Name` key — must match the registration in main.rs.
     pub family: &'static str,
-    /// Name of the bold variant (separate egui family).
-    pub bold: &'static str,
+    /// Base pixel size, tuned so that scale=1.0 looks comfortable.
+    pub base: f32,
 }
 
-impl FontFamilyDef {
-    /// Absolute pixel size for a given role.
-    pub const fn size(self, role: FontSizeRole) -> f32 {
-        self.base * role.mult()
-    }
+impl FontSpec {
+    /// Pixel size at the given scale.
+    pub const fn size(self, scale: f32) -> f32 { self.base * scale }
 
-    /// `FontId` for the regular variant at `role` size.
-    pub fn font_id_at(self, role: FontSizeRole) -> egui::FontId {
-        egui::FontId::new(self.base * role.mult(), egui::FontFamily::Name(self.family.into()))
-    }
-
-    /// `FontId` for the bold variant at `role` size.
-    pub fn bold_font_id_at(self, role: FontSizeRole) -> egui::FontId {
-        egui::FontId::new(self.base * role.mult(), egui::FontFamily::Name(self.bold.into()))
+    /// `FontId` with `FontFamily::Name(self.family)` at the given scale.
+    pub fn font_id(self, scale: f32) -> egui::FontId {
+        egui::FontId::new(self.base * scale, egui::FontFamily::Name(self.family.into()))
     }
 }
 
-// ── UI font family (F77 Minecraft — UI chrome) ─────────────────────────
+// ── Session history fonts ────────────────────────────────────────────────
 //
-//   Used for: hint-bar, dashboard, selector rows, keyboard labels.
-//   Bold variant = default Proportional synthesized bold (no real glyphs).
-pub const UI: FontFamilyDef = FontFamilyDef {
-    base: 16.0,
-    family: "UiFont",
-    bold: "UiFont_bold",
+// regular / bold / italic font files for message text.
+// Each context has its own scale multiplier off regular.base.
+
+pub struct MsgFonts {
+    pub regular: FontSpec,
+    pub bold: FontSpec,
+    /// Falls back to `regular` if no dedicated italic TTF is available.
+    pub italic: FontSpec,
+
+    // Scale multipliers — all × regular.base unless noted otherwise.
+    pub user: f32,           // user message body + ❯ prefix glyph
+    pub assistant: f32,      // assistant markdown body text
+    pub tool: f32,           // tool result text
+    pub system: f32,         // system messages (⚙ tool calls, status text)
+    pub thinking: f32,       // thinking blocks
+    pub table: f32,          // table cells
+    /// × ui.font.base (code blocks use FontFamily::Monospace = UI font).
+    pub code: f32,
+    /// × regular.base — inline code inside paragraphs (e.g. `Spacer()`).
+    /// Monospace = UI font which renders visually larger at the same px,
+    /// so this defaults slightly below 1.0 to compensate.
+    pub inline_code: f32,
+    /// × bold.base — inline bold inside paragraphs (e.g. **bold**).
+    /// Separate from `assistant` so bold can be tuned independently.
+    pub inline_bold: f32,
+    // Markdown heading scales — × bold.base.
+    pub heading_h1: f32,
+    pub heading_h2: f32,
+    pub heading_h3: f32,
+}
+
+impl MsgFonts {
+    /// Regular text FontId at the given scale.
+    pub fn regular_id(&self, scale: f32) -> egui::FontId { self.regular.font_id(scale) }
+    /// Bold text FontId at the given scale.
+    pub fn bold_id(&self, scale: f32) -> egui::FontId { self.bold.font_id(scale) }
+    /// Italic text FontId at the given scale.
+    pub fn italic_id(&self, scale: f32) -> egui::FontId { self.italic.font_id(scale) }
+    /// Body text size for assistant messages (most common message size).
+    pub fn body_size(&self) -> f32 { self.regular.size(self.assistant) }
+}
+
+// ── UI chrome fonts ──────────────────────────────────────────────────────
+//
+// One font, two scales: main (prominent text) and dim (muted/secondary).
+
+pub struct UiFonts {
+    pub font: FontSpec,
+    /// Project names, session names, dialog text, keyboard, [+] button.
+    pub main: f32,
+    /// Paths, muted secondary text, session row dates.
+    pub dim: f32,
+}
+
+impl UiFonts {
+    /// Main text pixel size.
+    pub fn main_size(&self) -> f32 { self.font.size(self.main) }
+    /// Dim text pixel size.
+    pub fn dim_size(&self) -> f32 { self.font.size(self.dim) }
+    /// `FontId::proportional` at main size (Proportional = UI font).
+    pub fn main_font_id(&self) -> egui::FontId {
+        egui::FontId::proportional(self.main_size())
+    }
+    /// `FontId::proportional` at dim size.
+    pub fn dim_font_id(&self) -> egui::FontId {
+        egui::FontId::proportional(self.dim_size())
+    }
+}
+
+// ── Screen header fonts ──────────────────────────────────────────────────
+//
+// One font, one scale.  Headers never switch to bold/italic — whatever
+// font you set here is what all headers render with.
+
+pub struct HeaderFonts {
+    pub font: FontSpec,
+    pub scale: f32,
+}
+
+impl HeaderFonts {
+    /// Header FontId at configured scale.
+    pub fn font_id(&self) -> egui::FontId { self.font.font_id(self.scale) }
+    /// Header pixel size.
+    pub fn size(&self) -> f32 { self.font.size(self.scale) }
+}
+
+// ── HintBar fonts ────────────────────────────────────────────────────────
+//
+// Can use the same font as UI or a completely different one.
+// Two scales: key brackets and label text.
+
+pub struct HintBarFonts {
+    pub font: FontSpec,
+    /// Key brackets: [A], [↑↓], [Enter], etc.
+    pub key: f32,
+    /// Label text: Select, Back, pgUp, etc.
+    pub label: f32,
+}
+
+impl HintBarFonts {
+    /// Key bracket pixel size.
+    pub fn key_size(&self) -> f32 { self.font.size(self.key) }
+    /// Label text pixel size.
+    pub fn label_size(&self) -> f32 { self.font.size(self.label) }
+}
+
+// ── Master config ────────────────────────────────────────────────────────
+
+pub struct FontConfig {
+    pub msg: MsgFonts,
+    pub ui: UiFonts,
+    pub header: HeaderFonts,
+    pub hint_bar: HintBarFonts,
+}
+
+/// Global font configuration — the single place to adjust after changing
+/// font files in main.rs.
+///
+/// Default pixel sizes produced by this config:
+///
+/// | Context                | Formula                    | 
+/// |------------------------|----------------------------|
+/// | Message body (user/asst)| msg.regular.base × K      | 
+/// | Tool / system / thinking| msg.regular.base × k      |
+/// | Code blocks            | ui.font.base × k           |
+/// | Markdown H1            | msg.bold.base × k          |
+/// | Markdown H2            | msg.bold.base × k          |
+/// | Markdown H3            | msg.bold.base × k          |
+/// | UI main                | ui.font.base × k           |
+/// | UI dim                 | ui.font.base × k           |
+/// | Header                 | header.font.base × k       |
+/// | HintBar key/label      | hint_bar.font.base × k     |
+pub const FONTS: FontConfig = FontConfig {
+    msg: MsgFonts {
+        regular: FontSpec { family: "msg_regular", base: 16.0 },
+        bold:    FontSpec { family: "msg_bold",    base: 16.0 },
+        italic:  FontSpec { family: "msg_regular",  base: 16.0 },
+
+        user:       1.5,
+        assistant:  1.5,
+        tool:       1.2,
+        system:     1.2,
+        thinking:   1.2,
+        table:      1.2,
+        code:       1.0,     // × ui.font.base
+        inline_code: 1.1,   // × regular.base (Monospace renders larger visually)
+        inline_bold: 1.5,   // × bold.base (same as regular body by default)
+        heading_h1: 1.4,
+        heading_h2: 1.2,
+        heading_h3: 1.1,
+    },
+    ui: UiFonts {
+        font: FontSpec { family: "UiFont", base: 18.0 },
+        main: 1.0,
+        dim:  0.85,
+    },
+    header: HeaderFonts {
+        font: FontSpec { family: "UiHeadingFont", base: 20.0 },
+        scale: 1.35,
+    },
+    hint_bar: HintBarFonts {
+        font: FontSpec { family: "UiFont", base: 18.0 },
+        key:   1.0,
+        label: 1.0,
+    },
 };
 
-// ── Heading aggregator ─────────────────────────────────────────────────
-//
-//   Heading uses a SEPARATE TTF (Ithaca) with its own base_size so it
-//   renders at the right visual scale when used for large text.
-pub const HEADING: FontFamilyDef = FontFamilyDef {
-    base: 16.0,
-    family: "UiHeadingFont",
-    bold: "UiHeadingFont",      // Ithaca is the bold variant itself
-};
-
-// ── Message font family (HomeVideo — session messages) ──────────────────
-//
-//   Used for: assistant / user / tool / system message body and headings
-//   inside assistant markdown.
-pub const MSG: FontFamilyDef = FontFamilyDef {
-    base: 16.0,
-    family: "msg_regular",
-    bold: "msg_bold",
-};
-
-/// Alias: the message-family heading variant is the same as the message bold.
-pub const MSG_HEADING: FontFamilyDef = FontFamilyDef {
-    base: 16.0,
-    family: "msg_heading",
-    bold: "msg_heading",         // real heading glyphs
-};
-
-// ── Backward-compatible aliases for message font family names ────────────
-//    Used in LayoutJob sections that build `FontFamily::Name(...)` directly.
-//    Prefer `msg_font_id(Role)` / `msg_font_id_bold(Role)` for new code.
-pub const MSG_FONT_FAMILY: &str = MSG.family;
-pub const MSG_FONT_FAMILY_BOLD: &str = MSG.bold;
-pub const MSG_FONT_FAMILY_ITALIC: &str = MSG.family;   // synthesised italic
-pub const MSG_FONT_FAMILY_SYMBOLS: &str = MSG.family;   // symbols = regular
-
-// ── UI font size constants ─────────────────────────────────────────────
-//   All derived from UI.base (16.0) × role mult (preserves old scaled() values).
-//   Old: FONT_BASE = 16.0, REFERENCE_BASE = 12.0, SCALE = 16/12 ≈ 1.333.
-//
-//   FontSizeRole::Body    mult = 1.0   → 16.0
-//   FontSizeRole::Small   mult = 11/12 → 14.667
-//   FontSizeRole::Micro   mult = 10/12 → 13.333
-//   FontSizeRole::Hint    mult = 14/12 → 18.667
-//   FontSizeRole::Huge    mult = 24/12 → 32.0
-//   FontSizeRole::Title   mult = 1.0   → 16.0  (backward compat)
-//   FontSizeRole::Heading mult = 18/12 → 24.0  (screen-header: uses HEADING font)
-//   FontSizeRole::KeycapGlyph mult = 13/12 → 17.333 (glyph body)
-pub const FONT_TITLE: f32             = UI.size(FontSizeRole::Title);          // 16.0
-pub const FONT_BODY: f32              = UI.size(FontSizeRole::Body);           // 16.0
-pub const FONT_SMALL: f32             = UI.size(FontSizeRole::Small);          // 14.667
-pub const FONT_MICRO: f32             = UI.size(FontSizeRole::Micro);          // 13.333
-pub const FONT_HINT: f32              = UI.size(FontSizeRole::Hint);           // 18.667
-pub const FONT_HUGE: f32              = UI.size(FontSizeRole::Huge);           // 32.0
-pub const FONT_TEXT_INPUT: f32        = UI.size(FontSizeRole::InputText);      // 18.667
-pub const FONT_KEYBOARD: f32         = UI.size(FontSizeRole::Hint);           // 18.667
-pub const FONT_KEYBOARD_SPECIAL: f32 = UI.size(FontSizeRole::Small);          // 14.667
-pub const SESSION_ROW_FONT_SIZE: f32  = UI.size(FontSizeRole::Small);          // 14.667
-
-/// Screen-header / dialog title size (uses HEADING font at Heading role).
-/// Heading role mult = 18/12 = 1.5; HEADING.base = 18.0 → 27.0px.
-pub const FONT_HEADLINE: f32 = HEADING.size(FontSizeRole::Heading);  // 27.0
-
-// ── Glyph constants ─────────────────────────────────────────────────────
-pub const FONT_GLYPH_BODY: f32  = UI.size(FontSizeRole::KeycapGlyph);  // 17.333
-pub const FONT_GLYPH_SMALL: f32 = UI.size(FontSizeRole::Body);         // 16.0
-pub const FONT_GLYPH_HINT: f32  = UI.size(FontSizeRole::Hint);        // 18.667
-
-// ── is_glyph_key: detect decorative arrow characters ───────────────────
+/// Detect decorative arrow/glyph characters in key labels.
 pub fn is_glyph_key(s: &str) -> bool {
     s.chars()
         .any(|c| matches!(c, '↑' | '↓' | '←' | '→' | '❯' | '⎾' | '⎿' | '★' | '▶' | '⌫' | '➤'))
-}
-
-// ── FontId helpers (use in LayoutJob / RichText::font) ──────────────────
-
-/// UI-font `FontId` at the given role.
-pub fn ui_font_id(role: FontSizeRole) -> egui::FontId {
-    UI.font_id_at(role)
-}
-
-/// UI-heading-font `FontId` at the given role (Ithaca for headlines).
-pub fn heading_font_id(role: FontSizeRole) -> egui::FontId {
-    HEADING.font_id_at(role)
-}
-
-/// Message regular `FontId` at the given role.
-pub fn msg_font_id(role: FontSizeRole) -> egui::FontId {
-    MSG.font_id_at(role)
-}
-
-/// Message bold `FontId` at the given role.
-pub fn msg_font_id_bold(role: FontSizeRole) -> egui::FontId {
-    MSG.bold_font_id_at(role)
-}
-
-/// Message italic `FontId` at the given role.
-pub fn msg_font_id_italic(role: FontSizeRole) -> egui::FontId {
-    MSG.font_id_at(role) // italic uses the same family, egui synthesises slant
-}
-
-/// Message symbols `FontId` at the given role.
-pub fn msg_font_id_symbols(role: FontSizeRole) -> egui::FontId {
-    MSG.font_id_at(role) // symbols = same family (or could be a separate family)
 }
 
 // ── Grace period after which an STT model is considered stuck.
@@ -541,29 +504,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ui_font_size_roles() {
-        // Size should equal base × mult, computed at compile time
-        // UI.base=16.0, Body mult=1.0 → FONT_BODY=16.0
-        assert!((FONT_BODY - UI.base * FontSizeRole::Body.mult()).abs() < f32::EPSILON);
-        // FONT_TITLE = UI.base * Title mult (1.0) = 16.0
-        assert!((FONT_TITLE - 16.0 * 1.0).abs() < f32::EPSILON);
-        // FONT_HEADLINE = HEADING.base * Heading mult (18/12=1.5) = 24.0
-        assert!((FONT_HEADLINE - 16.0 * 1.5).abs() < f32::EPSILON);
+    fn font_config_sizes() {
+        // msg body = 16.0 * 1.0 = 16.0
+        assert!((FONTS.msg.body_size() - 16.0).abs() < f32::EPSILON);
+        // header = 20.0 * 1.35 = 27.0
+        assert!((FONTS.header.size() - 27.0).abs() < f32::EPSILON);
+        // ui main = 18.0 * 1.0 = 18.0
+        assert!((FONTS.ui.main_size() - 18.0).abs() < f32::EPSILON);
+        // ui dim = 18.0 * 0.85 = 15.3
+        assert!((FONTS.ui.dim_size() - 15.3).abs() < 0.01);
+        // hint bar key = 18.0 * 1.0 = 18.0
+        assert!((FONTS.hint_bar.key_size() - 18.0).abs() < f32::EPSILON);
     }
 
     #[test]
-    fn msg_font_heading_size() {
-        // Headings inside assistant markdown use MSG_HEADING
-        let h1 = MSG_HEADING.size(FontSizeRole::Heading);   // 18 × 1.5 = 27
-        let body = MSG.size(FontSizeRole::Body);             // 16 × 1.0 = 16
-        assert!(h1 > body, "heading ({h1}) must be larger than body ({body})");
-    }
-
-    #[test]
-    fn glyph_sizes_larger_than_body() {
-        // Glyph sizes should be slightly larger than body so arrows are visible
-        assert!(FONT_GLYPH_BODY  >= FONT_BODY,  "glyph body < body");
-        assert!(FONT_GLYPH_HINT  >= FONT_HINT,  "glyph hint < hint");
+    fn heading_sizes_decrease() {
+        let h1 = FONTS.msg.bold.size(FONTS.msg.heading_h1);
+        let h2 = FONTS.msg.bold.size(FONTS.msg.heading_h2);
+        let h3 = FONTS.msg.bold.size(FONTS.msg.heading_h3);
+        let body = FONTS.msg.body_size();
+        assert!(h1 > h2, "H1 ({h1}) must be larger than H2 ({h2})");
+        assert!(h2 > h3, "H2 ({h2}) must be larger than H3 ({h3})");
+        assert!(h3 > body, "H3 ({h3}) must be larger than body ({body})");
     }
 
     #[test]

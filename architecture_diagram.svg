@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" font-family="SF Pro Display, -apple-system, Helvetica, sans-serif">
+  <defs>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="2" stdDeviation="4" flood-opacity="0.15"/>
+    </filter>
+    <marker id="arrow" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#888"/>
+    </marker>
+    <marker id="arrow-blue" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 Z" fill="#007AFF"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="900" height="520" fill="#FAFAFA" rx="12"/>
+
+  <!-- Title -->
+  <text x="450" y="40" text-anchor="middle" font-size="20" font-weight="600" fill="#1D1D1F">PI Link — Architecture</text>
+
+  <!-- Anbernic Device -->
+  <rect x="40" y="90" width="180" height="100" rx="12" fill="#E8F5E9" stroke="#4CAF50" stroke-width="2" filter="url(#shadow)"/>
+  <text x="130" y="125" text-anchor="middle" font-size="13" font-weight="600" fill="#2E7D32">📱 Anbernic</text>
+  <text x="130" y="145" text-anchor="middle" font-size="11" fill="#555">PI Link App</text>
+  <text x="130" y="162" text-anchor="middle" font-size="10" fill="#888">Rust + egui</text>
+  <text x="130" y="178" text-anchor="middle" font-size="10" fill="#888">JSONL over TCP</text>
+
+  <!-- Mac -->
+  <rect x="320" y="90" width="180" height="100" rx="12" fill="#E3F2FD" stroke="#2196F3" stroke-width="2" filter="url(#shadow)"/>
+  <text x="410" y="125" text-anchor="middle" font-size="13" font-weight="600" fill="#1565C0">💻 Mac</text>
+  <text x="410" y="145" text-anchor="middle" font-size="11" fill="#555">Dispatcher</text>
+  <text x="410" y="162" text-anchor="middle" font-size="10" fill="#888">Python, port 9900</text>
+  <text x="410" y="178" text-anchor="middle" font-size="10" fill="#888">Manages harnesses</text>
+
+  <!-- Relay -->
+  <rect x="600" y="90" width="180" height="100" rx="12" fill="#FFF3E0" stroke="#FF9800" stroke-width="2" filter="url(#shadow)"/>
+  <text x="690" y="125" text-anchor="middle" font-size="13" font-weight="600" fill="#E65100">🔀 Relay</text>
+  <text x="690" y="145" text-anchor="middle" font-size="11" fill="#555">PTY ↔ TCP Bridge</text>
+  <text x="690" y="162" text-anchor="middle" font-size="10" fill="#888">Persistent per project</text>
+  <text x="690" y="178" text-anchor="middle" font-size="10" fill="#888">Scans session files</text>
+
+  <!-- PI Agent -->
+  <rect x="600" y="250" width="180" height="100" rx="12" fill="#F3E5F5" stroke="#9C27B0" stroke-width="2" filter="url(#shadow)"/>
+  <text x="690" y="285" text-anchor="middle" font-size="13" font-weight="600" fill="#6A1B9A">🤖 PI Agent</text>
+  <text x="690" y="305" text-anchor="middle" font-size="11" fill="#555">--mode rpc</text>
+  <text x="690" y="322" text-anchor="middle" font-size="10" fill="#888">JSONL on PTY stdin/stdout</text>
+  <text x="690" y="338" text-anchor="middle" font-size="10" fill="#888">LLM provider API</text>
+
+  <!-- Arrows: App → Dispatcher → Relay → PI -->
+  <line x1="220" y1="140" x2="318" y2="140" stroke="#888" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="269" y="133" text-anchor="middle" font-size="9" fill="#888">WiFi/USB</text>
+
+  <line x1="500" y1="140" x2="598" y2="140" stroke="#888" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="549" y="133" text-anchor="middle" font-size="9" fill="#888">TCP</text>
+
+  <line x1="690" y1="190" x2="690" y2="248" stroke="#007AFF" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <text x="705" y="222" font-size="9" fill="#007AFF">PTY</text>
+
+  <!-- Session Files -->
+  <rect x="320" y="250" width="180" height="80" rx="12" fill="#F5F5F5" stroke="#9E9E9E" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="410" y="280" text-anchor="middle" font-size="13" font-weight="600" fill="#424242">📁 Sessions</text>
+  <text x="410" y="298" text-anchor="middle" font-size="10" fill="#888">~/.pi/agent/sessions/</text>
+  <text x="410" y="314" text-anchor="middle" font-size="10" fill="#888">JSONL per project</text>
+
+  <!-- Data flow labels -->
+  <rect x="275" y="380" width="350" height="110" rx="10" fill="#F8F8F8" stroke="#DDD" stroke-width="1"/>
+  <text x="450" y="405" text-anchor="middle" font-size="12" font-weight="600" fill="#333">Data Flow</text>
+  <text x="290" y="428" font-size="10" fill="#555">1. App → Dispatcher: "connect to project"</text>
+  <text x="290" y="446" font-size="10" fill="#555">2. Dispatcher → spawns/finds relay</text>
+  <text x="290" y="464" font-size="10" fill="#555">3. App ↔ Relay: JSONL commands</text>
+  <text x="290" y="482" font-size="10" fill="#555">4. Relay ↔ PI: PTY stdin/stdout</text>
+</svg>

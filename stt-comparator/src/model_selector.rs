@@ -17,7 +17,7 @@ use eframe::egui;
 
 use crate::cursor_list::CursorList;
 use crate::session::Model;
-use crate::theme::{ACCENT, ACCENT_YELLOW, FONT_BODY, FONT_GLYPH_BODY, MODEL_SELECTOR_ROW_GAP, MUTED, WHITE};
+use crate::theme::{ACCENT, ACCENT_YELLOW, FONTS, MODEL_SELECTOR_ROW_GAP, MUTED, WHITE};
 
 // ── Prefix symbols ─────────────────────────────────────────────────────
 const PREFIX_SELECTED_CURSOR: &str = "▶ ";
@@ -96,7 +96,7 @@ impl ModelSelector {
             ui.label(
                 egui::RichText::new("(no models available)")
                     .color(MUTED)
-                    .size(FONT_BODY),
+                    .size(FONTS.ui.main_size()),
             );
             return ModelSelectorAction::None;
         }
@@ -144,14 +144,14 @@ impl ModelSelector {
                         ui.label(
                             egui::RichText::new(prefix)
                                 .color(col)
-                                .size(FONT_GLYPH_BODY)
+                                .size(FONTS.ui.main_size())
                                 .strong(),
                         );
                     }
                     ui.label(
                         egui::RichText::new(&text)
                             .color(col)
-                            .size(FONT_BODY)
+                            .size(FONTS.ui.main_size())
                             .strong(),
                     );
                 });
