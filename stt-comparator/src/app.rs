@@ -2522,7 +2522,7 @@ fn render_message(
                 ui.set_width(inner_w);
                 ui.label(plain_job(
                     msg.content.clone(),
-                    egui::FontId::new(FONTS.ui.font.size(FONTS.msg.code), egui::FontFamily::Monospace),
+                    egui::FontId::new(FONTS.msg.mono.size(FONTS.msg.tool_result), egui::FontFamily::Monospace),
                     text_col,
                     false,
                     inner_w,
@@ -2608,7 +2608,7 @@ fn render_message(
                 ui.set_width(inner_w);
                 ui.label(plain_job(
                     msg.content.clone(),
-                    egui::FontId::new(FONTS.ui.font.size(FONTS.msg.code), egui::FontFamily::Monospace),
+                    egui::FontId::new(FONTS.msg.italic.size(FONTS.msg.thinking), egui::FontFamily::Name(FONTS.msg.italic.family.into())),
                     ACCENT_PURPLE,
                     false,
                     inner_w,
@@ -2932,7 +2932,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     let mut job = egui::text::LayoutJob::single_section(
                         code_block_text.clone(),
                         egui::text::TextFormat {
-                            font_id: egui::FontId::new(FONTS.ui.font.size(FONTS.msg.code), egui::FontFamily::Monospace),
+                            font_id: egui::FontId::new(FONTS.msg.mono.size(FONTS.msg.code), egui::FontFamily::Monospace),
                             color: WHITE,
                             background: egui::Color32::TRANSPARENT,
                             italics: false,
@@ -3041,7 +3041,7 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                         &mut sections,
                         Some(&FontFamily::Monospace),
                         ACCENT,
-                        FONTS.msg.regular.size(FONTS.msg.inline_code),
+                        FONTS.msg.mono.size(FONTS.msg.inline_code),
                         &display,
                     );
                 }

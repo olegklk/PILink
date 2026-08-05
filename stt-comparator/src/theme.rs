@@ -86,14 +86,15 @@ impl FontSpec {
 
 pub struct MsgFonts {
     pub regular: FontSpec,
-    pub bold: FontSpec,
-    /// Falls back to `regular` if no dedicated italic TTF is available.
+    pub bold: FontSpec,    
     pub italic: FontSpec,
+    pub mono: FontSpec,
 
     // Scale multipliers — all × regular.base unless noted otherwise.
     pub user: f32,           // user message body + ❯ prefix glyph
     pub assistant: f32,      // assistant markdown body text
-    pub tool: f32,           // tool result text
+    pub tool: f32,           // tool call text
+    pub tool_result: f32,    // tool result text
     pub system: f32,         // system messages (⚙ tool calls, status text)
     pub thinking: f32,       // thinking blocks
     pub table: f32,          // table cells
@@ -121,6 +122,8 @@ impl MsgFonts {
     pub fn italic_id(&self, scale: f32) -> egui::FontId { self.italic.font_id(scale) }
     /// Body text size for assistant messages (most common message size).
     pub fn body_size(&self) -> f32 { self.regular.size(self.assistant) }
+    /// Mono text size for code blocks.
+    pub fn mono_size(&self) -> f32 { self.mono.size(self.code) }
 }
 
 // ── UI chrome fonts ──────────────────────────────────────────────────────
@@ -193,7 +196,7 @@ pub struct FontConfig {
     pub msg: MsgFonts,
     pub ui: UiFonts,
     pub header: HeaderFonts,
-    pub hint_bar: HintBarFonts,
+    pub hint_bar: HintBarFonts,    
 }
 
 /// Global font configuration — the single place to adjust after changing
@@ -217,20 +220,22 @@ pub const FONTS: FontConfig = FontConfig {
     msg: MsgFonts {
         regular: FontSpec { family: "msg_regular", base: 16.0 },
         bold:    FontSpec { family: "msg_bold",    base: 16.0 },
-        italic:  FontSpec { family: "msg_regular",  base: 16.0 },
+        italic:  FontSpec { family: "msg_italic",  base: 16.0 },
+        mono:  FontSpec { family: "msg_mono",  base: 16.0 },
 
         user:       1.5,
         assistant:  1.5,
-        tool:       1.2,
+        tool:       1.8,
+        tool_result: 1.3,
         system:     1.2,
-        thinking:   1.2,
-        table:      1.2,
-        code:       1.0,     // × ui.font.base
-        inline_code: 1.1,   // × regular.base (Monospace renders larger visually)
+        thinking:   1.3,
+        table:      1.4,
+        code:       1.3,    
+        inline_code: 1.5,   // × regular.base (Monospace renders larger visually)
         inline_bold: 1.5,   // × bold.base (same as regular body by default)
-        heading_h1: 1.4,
-        heading_h2: 1.2,
-        heading_h3: 1.1,
+        heading_h1: 1.9,
+        heading_h2: 1.7,
+        heading_h3: 1.5,
     },
     ui: UiFonts {
         font: FontSpec { family: "UiFont", base: 18.0 },

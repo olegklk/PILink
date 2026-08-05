@@ -57,29 +57,35 @@ fn main() -> eframe::Result {
 
         let ui_bytes      = include_bytes!("../assets/fonts/F77MinecraftRegular-0VYv.ttf");
         let heading_bytes = include_bytes!("../assets/fonts/Ithaca-LVB75.ttf");
-        let msg_bytes     = include_bytes!("../assets/fonts/EpilepsySans-g0P4.ttf");
+        let msg_regular_bytes     = include_bytes!("../assets/fonts/EpilepsySans-g0P4.ttf");
+        let msg_italic_bytes     = include_bytes!("../assets/fonts/CscruisepixelRegularDemo-ov7l4.otf");
         let msg_bold_bytes = include_bytes!("../assets/fonts/EpilepsySansBold-o0W4.ttf");
+        let msg_mono_bytes     = include_bytes!("../assets/fonts/Unifontexmono-lxY45.ttf");
 
         eprintln!("[PI Link] fonts:");
         eprintln!("  ui:       {} ({} bytes, base={})", FONTS.ui.font.family, ui_bytes.len(), FONTS.ui.font.base);
         eprintln!("  heading:  {} ({} bytes, base={})", FONTS.header.font.family, heading_bytes.len(), FONTS.header.font.base);
-        eprintln!("  msg:      {} ({} bytes, base={})", FONTS.msg.regular.family, msg_bytes.len(), FONTS.msg.regular.base);
+        eprintln!("  msg:      {} ({} bytes, base={})", FONTS.msg.regular.family, msg_regular_bytes.len(), FONTS.msg.regular.base);
+        eprintln!("  msg_italic: {} ({} bytes, base={})", FONTS.msg.italic.family, msg_italic_bytes.len(), FONTS.msg.italic.base);
         eprintln!("  msg_bold: {} ({} bytes, base={})", FONTS.msg.bold.family, msg_bold_bytes.len(), FONTS.msg.bold.base);
+        eprintln!("  msg_mono: {} ({} bytes, base={})", FONTS.msg.mono.family, msg_mono_bytes.len(), FONTS.msg.mono.base);
 
         let mut fonts = egui::FontDefinitions::default();
 
         // ── Register font data ───────────────────────────────────────
         fonts.font_data.insert(FONTS.ui.font.family.into(),      egui::FontData::from_static(ui_bytes));
         fonts.font_data.insert(FONTS.header.font.family.into(),   egui::FontData::from_static(heading_bytes));
-        fonts.font_data.insert(FONTS.msg.regular.family.into(),   egui::FontData::from_static(msg_bytes));
+        fonts.font_data.insert(FONTS.msg.regular.family.into(),   egui::FontData::from_static(msg_regular_bytes));
+        fonts.font_data.insert(FONTS.msg.italic.family.into(),   egui::FontData::from_static(msg_italic_bytes));
         fonts.font_data.insert(FONTS.msg.bold.family.into(),      egui::FontData::from_static(msg_bold_bytes));
+        fonts.font_data.insert(FONTS.msg.mono.family.into(),      egui::FontData::from_static(msg_mono_bytes));
 
         // ── Proportional + Monospace = UI font ───────────────────────
         fonts.families.entry(egui::FontFamily::Proportional).or_default().clear();
         fonts.families.entry(egui::FontFamily::Proportional).or_default().push(FONTS.ui.font.family.into());
 
         fonts.families.entry(egui::FontFamily::Monospace).or_default().clear();
-        fonts.families.entry(egui::FontFamily::Monospace).or_default().push(FONTS.ui.font.family.into());
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().push(FONTS.msg.mono.family.into());
 
         // ── Named families ───────────────────────────────────────────
 
@@ -97,9 +103,17 @@ fn main() -> eframe::Result {
         fonts.families.entry(egui::FontFamily::Name(FONTS.msg.regular.family.into())).or_default()
             .push(FONTS.msg.regular.family.into());
 
+        // Message italic
+        fonts.families.entry(egui::FontFamily::Name(FONTS.msg.italic.family.into())).or_default()
+            .push(FONTS.msg.italic.family.into());
+
         // Message bold
         fonts.families.entry(egui::FontFamily::Name(FONTS.msg.bold.family.into())).or_default()
             .push(FONTS.msg.bold.family.into());
+
+        // Message mono
+        fonts.families.entry(egui::FontFamily::Name(FONTS.msg.mono.family.into())).or_default()
+            .push(FONTS.msg.mono.family.into());
 
         eprintln!("[PI Link] font families: {:?}", fonts.families);
         cc.egui_ctx.set_fonts(fonts);
