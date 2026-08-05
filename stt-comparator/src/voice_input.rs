@@ -171,33 +171,32 @@ impl VoiceInput {
             st.full_text()
         };
 
-        frame_panel().show(ui, |ui| {
-            ui.set_height(text_h);
-            ui.set_max_height(text_h);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                let listening = phase == SttPhase::Listening;
-                if listening && !self.user_scrolled && self.max_scroll > 0.0 {
-                    self.scroll = self.max_scroll;
-                }
-                let sa = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .scroll_offset(egui::vec2(0.0, self.scroll));
-                let out = sa.show(ui, |ui| {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                        let has_buffer = !self.text_buffer.is_empty();
-                        let has_engine = !engine_text.is_empty();
+        ui.set_height(text_h);
+        ui.set_max_height(text_h);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let listening = phase == SttPhase::Listening;
+            if listening && !self.user_scrolled && self.max_scroll > 0.0 {
+                self.scroll = self.max_scroll;
+            }
+            let sa = egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .scroll_offset(egui::vec2(0.0, self.scroll));
+            let out = sa.show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    let has_buffer = !self.text_buffer.is_empty();
+                    let has_engine = !engine_text.is_empty();
 
-                        if !has_buffer && !has_engine {
-                            let hint = match &phase {
-                                SttPhase::Loading => "Loading model… (~40 s)",
-                                SttPhase::Listening => "Listening… speak now",
-                                SttPhase::Ready => "Press A to start recording",
-                                SttPhase::Done => "Press A to record more",
-                                SttPhase::Failed(e) => e,
-                            };
-                            ui.label(egui::RichText::new(hint).color(MUTED).size(FONTS.ui.main_size()));
-                        } else {
+                    if !has_buffer && !has_engine {
+                        let hint = match &phase {
+                            SttPhase::Loading => "Loading model… (~40 s)",
+                            SttPhase::Listening => "Listening… speak now",
+                            SttPhase::Ready => "Press A to start recording",
+                            SttPhase::Done => "Press A to record more",
+                            SttPhase::Failed(e) => e,
+                        };
+                        ui.label(egui::RichText::new(hint).color(MUTED).size(FONTS.ui.main_size()));
+                    } else {
                             // Render as one flowing text: buffer (white) + engine (yellow if listening)
                             let mut job = egui::text::LayoutJob::default();
                             job.wrap = egui::text::TextWrapping::wrap_at_width(
@@ -250,7 +249,5 @@ impl VoiceInput {
                     self.user_scrolled = false;
                 }
             });
-        });
-
     }
 }

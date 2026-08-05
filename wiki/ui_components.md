@@ -16,7 +16,7 @@ related: [[ui_dashboard_layout]], [[model_selector_ui]]
 
 | Файл | Компонент | Назначение |
 |---|---|---|
-| `hint_bar.rs` | `HintBar`, `HintButton` | Прижатый книзу bar с подсказками кнопок. Принимает массив кнопок, рисует `[A] Label [B] Back`. Всегда полная ширина, фиксированная высота. |
+| `hint_bar.rs` | `HintBar`, `HintButton` | **Единый** компонент hint bar для всех экранов. Рисует 2px ACCENT-линию-разделитель + тёмный bar с кнопками `[A] Label [B] Back`. Всегда полная ширина, фиксированная высота (HINT_BAR_HEIGHT=36px), всегда прижат к нижнему краю CentralPanel. |
 | `cursor_list.rs` | `CursorList` | Generic scrollable список с wrap-around курсором. Принимает closure для рендера строки. Базовый кирпич для ModelSelector. |
 | `model_selector.rs` | `ModelSelector` | Построен на `CursorList<Model>`. Список моделей с навигацией ↑/↓. Возвращает `ModelSelectorAction` (None, Select, Cancel). |
 | `screen_header.rs` | `ScreenHeader`, `ConnectionDot`, `PulsingDot` | Общий header для всех экранов. Слева — title, справа — connection dot + optional trailing (tokens, status). SessionView header — кастомный: model name (left) + PulsingDot status + tokens + dot (right). |
@@ -77,7 +77,9 @@ pub enum ModelAvailability<'a> {
 
 `PiRpcClient::model_availability()` — точка интеграции с UI.
 
-## Контракт использования
+## Контракт использования (единый паттерн)
+
+Все экраны используют **одинаковый** паттерн рисования HintBar:
 
 ```rust
 egui::CentralPanel::default().show(ctx, |ui| {
@@ -85,9 +87,22 @@ egui::CentralPanel::default().show(ctx, |ui| {
     ui.add_space(6.0);
     let content_h = ui.available_height() - HINT_BAR_RESERVED;
     ui.allocate_ui(vec2(w, content_h), |ui| { /* main content */ });
-    HintBar::show_from_slice(ui, &HINT_NAVIGATE);
+
+    // Push HintBar to panel bottom
+    let remaining = (ui.available_height() - HINT_BAR_RESERVED).max(0.0);
+    if remaining > 0.0 {
+        ui.add_space(remaining);
+    }
+    HintBar::show_from_slice(ui, &buttons);
 });
 ```
+
+HintBar сам рисует 2px ACCENT-линию над собой (внутри HINT_BAR_GAP),
+поэтому вызывающий код не рисует разделитель вручную.
+
+**Экраны**: Dashboard, ModelSelector, SessionsView, SessionView,
+ProjectSelector, KeyboardInput, TextInput, NewSession — все используют
+этот единый паттерн.
 
 ## Метрики
 
@@ -128,6 +143,115 @@ match action {
 - Пункты: **Clear** (очищает буфер), **Send** (отправляет; для FollowUp при работающем агенте делегирует в `SendAsSteerOrFollowUp`).
 - Глобальный флаг `submit` (X) больше не читается на экранах ввода — но остаётся для `Mode::KeyboardInput` (подтверждение пути).
 - `clear` (Y/Backspace) на Mac на экранах ввода игнорируется → Backspace редактирует текст, `y` печатается. На Anbernic `Y` открывает меню.
+
+## SessionView Header — multi-zone layout
+
+> Обновление 2026-08-06. Шапка SessionView переделана из однострочной в многозонную.
+
+### Структура шапки
+
+Три колонки, высота `SESSION_HEADER_H` = 140px:
+
+```
+┌──────────────┬──────────┬──────────────┐
+│ Model Name   │          │ Status   ●   │
+│ (char wrap)  │  125x125 │              │
+├──────────────┤  image   ├──────────────┤
+│ think:med    │          │ tokens/cost  │
+│ [A] change   │          │              │
+└──────────────┴──────────┴──────────────┘
+```
+
+### Зоны
+
+| Зона | Позиция | Интерактивная | Фокус (Tab) | Действие (A) |
+|---|---|---|---|---|
+| Model name | Left-top | Да | 0 | Открывает ModelSelector |
+| Thinking level | Left-bottom | Да | 1 | Вызывает cycle_thinking_level |
+| Status + dot | Right-top | Нет | — | — |
+| Tokens/cost | Right-bottom | Нет | — | — |
+| Status image | Center (square) | Нет | — | — |
+
+### Адаптивный размер шрифта модели
+
+Название модели разбито на два блока:
+- **Provider** (например "openrouter") — серым цветом (DIM), 1 строка
+- **Model name** — белым цветом, до 2 строк
+
+Размеры шрифтов:
+- Provider: `FONTS.ui.dim_size() - 1.0` (~14px)
+- Model: `FONTS.ui.main_size() - 2.0` (~16px)
+
+Оба блока центрированы вертикально в ячейке.
+
+Пример:
+```
+┌──────────────┐
+│  openrouter  │  ← DIM, 14px
+│   qwen-2.5-  │  ← WHITE, 16px
+│    72b-...   │  ← WHITE, 16px (2 строки)
+└──────────────┘
+```
+
+### Стиль зон
+
+- Border: 2px (`SESSION_HEADER_BORDER_W`), цвет ACCENT
+- Focused zone: border цвет ACCENT_YELLOW
+- Rounding: 6px (`SESSION_HEADER_ROUNDING`)
+- Inner padding: 6px (`SESSION_HEADER_PAD`)
+
+### Разделитель над HintBar
+
+2px ACCENT-линия встроена в `HintBar::show_inner` — рисуется автоматически
+над каждым HintBar на всех экранах. Вызывающий код не рисует разделитель вручную.
+
+### ThinkingLevel
+
+```rust
+pub enum ThinkingLevel { Off, Minimal, Low, Medium, High, XHigh, Max }
+// label(): "think:off", "think:min", "think:low", "think:med", "think:high", "think:xhi", "think:max"
+// from_rpc(s): парсит строку из RPC ("off"/"minimal"/"low"/"medium"/"high"/"xhigh"/"max")
+```
+
+Обновляется из двух источников:
+1. `get_state` response → `data.thinkingLevel` (при handshake и смене модели)
+2. `cycle_thinking_level` response → `data.level` (после цикла)
+
+**Подход:** вместо контекстного меню с выбором из списка, используется `cycle_thinking_level` —
+однократное нажатие A переключает на следующий доступный уровень. PI сам знает какие уровни
+поддерживает текущая модель. Не нужно хранить/отображать список вариантов.
+
+**Цвета thinking в UI:**
+| Level | Цвет |
+|---|---|
+| off | DIM (серый) |
+| minimal | rgb(100, 50, 150) (тёмный purple) |
+| low | ACCENT_PURPLE |
+| medium | ACCENT_GREEN |
+| high | ACCENT_YELLOW |
+| xhigh | rgb(255, 165, 0) (orange) |
+| max | ACCENT_RED |
+
+### Status images
+
+Модуль `status_images.rs` загружает PNG из `Images/small_93x124/` через `include_bytes!`:
+
+| Status | Image | Filename |
+|---|---|---|
+| Working | thinking_small.png | `status_working` |
+| WaitingUserInput | waiting_small.png | `status_waiting` |
+| Done | found_it_small.png | `status_done` |
+
+Дополнительные изображения (не привязаны к статусу, для будущего использования):
+idle_thinking, reading, tools, assistant, debug.
+
+### Навигация
+
+- **Tab** — циклический переход между интерактивными зонами (model → thinking → model…)
+- **A** на zone 0 (model) — открывает ModelSelector
+- **A** на zone 1 (thinking) — вызывает `cycle_thinking_level` (следующий доступный уровень)
+- **A** без фокуса — открывает TextInput (follow-up)
+- **B** — снимает фокус (→ zone 0), повторный B — возврат в Dashboard
 
 ## Текстовое поле Mac — чёрный фон, заполнение фрейма
 

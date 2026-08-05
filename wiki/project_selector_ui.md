@@ -45,7 +45,7 @@ related: [[ui_components]], [[ui_dashboard_layout]], [[model_selector_ui]]
 | ↑ / ↓ | Навигация по проектам + [+] (wrap-around) |
 | A | Выбрать проект → Dashboard / [+] → KeyboardInput |
 | Y | Открыть контекстное меню управления проектом (Manage) |
-| Tab | Переключить stop-on-exit lifecycle |
+| Tab / Select | Открыть Settings (global: stop-on-exit toggle, theme, host IP) |
 | B | Выход из приложения (если дефолтный проект уже установлен) |
 
 ### Контекстное меню (Y → Manage)
@@ -57,6 +57,16 @@ related: [[ui_components]], [[ui_dashboard_layout]], [[model_selector_ui]]
 | Stop | enabled только если harness running (●) | Останавливает harness по этому пути |
 | Open | всегда | Подключается к проекту (connect_by_cwd + select_project) → Dashboard |
 | Remove | всегда | Удаляет путь из списка проектов (remove_project) |
+
+### Settings menu (Tab / Select)
+
+Глобальное меню настроек (не привязано к конкретному проекту). Открывается по Tab (Mac) или Select (Anbernic).
+
+| Действие | Условие | Описание |
+|---|---|---|
+| Stop harness on exit | всегда, с чекмарком ✓/☐ | Переключает stop-on-exit lifecycle (persisted). Меню не закрывается чтобы показать новое состояние |
+| Theme | disabled (DIM) | Заглушка — будущая настройка темы |
+| Host IP: <host:port> | disabled (DIM) | Информационный пункт — показывает адрес dispatcher relay |
 
 Компонент: `Dialog::ProjectManage { project_index, cursor }` — центрированное окно egui::Window с курсорной навигацией.
 

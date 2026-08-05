@@ -151,6 +151,22 @@ impl HintBar {
         }
 
         let full_w = ui.available_width().max(0.0);
+        let origin = ui.cursor().min;
+
+        // ── 2px accent separator line ─────────────────────────────────
+        // Drawn at the very top of the reserved area.  The 2px stroke is
+        // centred on (origin.y + 1), covering origin.y … origin.y + 2.
+        // HINT_BAR_GAP (4px) total is advanced below, leaving a 2px visual
+        // gap between the line bottom and the bar frame top.
+        let line_y = origin.y + 1.0;
+        ui.painter().hline(
+            origin.x..=(origin.x + full_w),
+            line_y,
+            egui::Stroke::new(2.0, ACCENT),
+        );
+
+        // Advance past the gap area (line occupies first 2px of this space)
+        ui.add_space(HINT_BAR_GAP);
 
         egui::Frame::default()
             .fill(HINT_BAR_BG)
@@ -279,15 +295,24 @@ pub fn hint_text() -> Vec<HintButton> {
     ]
 }
 
-/// Select / Manage / Toggle-exit / Exit — used by ProjectSelector.
-///   Y      = open context menu (Stop / Open / Remove)
-///   Tab    = toggle stop-harness-on-exit lifecycle (persisted)
-///   B/Esc  = exit (stopping spawned harnesses if the toggle is on)
+/// Menu / Back — Mac text-input only. No pgUp/pgDown because on Mac those
+/// keys (Q/Z) are captured as literal text characters by the TextEdit widget.
+pub fn hint_text_mac() -> Vec<HintButton> {
+    vec![
+        HintButton::new(key_menu(), "Menu"),
+        HintButton::new(key_back(), "Back"),
+    ]
+}
+
+/// Select / Manage / Settings / Exit — used by ProjectSelector.
+///   Y            = open context menu (Stop / Open / Remove)
+///   Tab/Select   = open Settings (stop-on-exit toggle, theme, host IP)
+///   B/Esc        = exit (stopping spawned harnesses if the toggle is on)
 pub fn hint_project() -> Vec<HintButton> {
     vec![
         HintButton::new(key_select(), "Select"),
         HintButton::new(key_clear(), "Manage"),
-        HintButton::new(key_edit(), "ExitTgl"),
+        HintButton::new(key_switch(), "Settings"),
         HintButton::new(key_back(), "Exit"),
     ]
 }

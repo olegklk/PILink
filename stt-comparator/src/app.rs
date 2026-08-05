@@ -14,15 +14,16 @@ use std::time::Instant;
 
 use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
-    hint_select_back, hint_voice, hint_text, hint_session_text, hint_project};
+    hint_select_back, hint_voice, hint_text_mac, hint_session_text, hint_project};
 use crate::model_selector::ModelSelector;
 use crate::context_menu;
-use crate::cursor_list::CursorList;
+
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
-use crate::screen_header::{ScreenHeader, PulsingDot};
+use crate::screen_header::ScreenHeader;
 use crate::session::PiRpcClient;
 use crate::sessions_view::SessionsView;
+use crate::status_images::StatusImages;
 use crate::stt::{SttPhase, kill_stt_server};
 use crate::voice_input::VoiceInput;
 use crate::theme::*;
@@ -69,6 +70,9 @@ enum Dialog {
     /// Opened with Tab on Mac, Y on Anbernic. Holds Clear / Send entries so
     /// the typing keys (X, Y, Backspace) are never hijacked by global actions.
     InputActions { menu: context_menu::ContextMenu, target: InputMenuTarget },
+    /// Global settings menu (Tab on Mac, Select on Anbernic).
+    /// Contains: stop-harness-on-exit toggle, Theme (disabled), Host IP (info).
+    Settings { menu: context_menu::ContextMenu },
 }
 
 /// Which input screen an `InputActions` menu was opened from.
@@ -103,8 +107,8 @@ pub struct App {
     followup_draft: Option<String>,
     /// Model selector component.
     model_selector: ModelSelector,
-    /// Cursor list for SessionsView.
-    sessions_list: CursorList,
+    /// Cursor index in the SessionsView list.
+    session_selector_cursor: usize,
     /// Current dialog overlay.
     dialog: Dialog,
     /// Project manager — tracks recent projects and the current working directory.
@@ -153,6 +157,12 @@ pub struct App {
     /// Whether we have synced discovered project dirs from the dispatcher
     /// (one-shot on first ProjectSelector draw).
     dirs_synced: bool,
+    /// Status images for SessionView header (loaded on first frame).
+    status_images: Option<StatusImages>,
+    /// Which header zone is focused in SessionView (0=model, 1=thinking, 2=none).
+    /// Tab cycles through interactive zones.
+    session_header_focus: usize,
+
 }
 
 impl App {
@@ -174,7 +184,7 @@ impl App {
             draft: None,
             followup_draft: None,
             model_selector: ModelSelector::new(),
-            sessions_list: CursorList::new(),
+            session_selector_cursor: 0,
             dialog: Dialog::None,
             project_manager,
             osk_state: OskState::new(),
@@ -192,6 +202,9 @@ impl App {
             pending_model_restore: None,
             model_selector_from_session: false,
             dirs_synced: false,
+            status_images: None,
+            session_header_focus: 0,
+
         }
     }
 
@@ -283,11 +296,12 @@ impl App {
                 }
 
                 // Up/Down with boundary crossing between sections
+                let history_count = self.rpc.session_history().len();
                 if up {
-                    self.dashboard.focus_up();
+                    self.dashboard.focus_up(history_count);
                 }
                 if down {
-                    self.dashboard.focus_down();
+                    self.dashboard.focus_down(history_count);
                 }
 
                 if toggle {
@@ -300,14 +314,13 @@ impl App {
                             self.mode = Mode::ModelSelector;
                         }
                         DashboardSection::Sessions => {
-                            let sub = self.dashboard.session_sub_cursor();
-                            if sub == 0 {
-                                // "All sessions" → SessionsView
-                                self.sessions_list.set_cursor(0, self.rpc.session_history().len());
-                                self.mode = Mode::SessionsView;
-                            } else {
-                                // "Last session" → load first (most recent) session
-                                if let Some(entry) = self.rpc.session_history().first() {
+                            let cursor = self.dashboard.session_cursor();
+                            let visible_sessions = history_count.min(crate::dashboard::DASHBOARD_MAX_SESSIONS);
+                            let has_all_sessions = history_count > crate::dashboard::DASHBOARD_MAX_SESSIONS;
+
+                            if cursor < visible_sessions {
+                                // Open the selected session
+                                if let Some(entry) = self.rpc.session_history().get(cursor) {
                                     let file_path = entry.file.clone();
                                     let cost = entry.total_cost;
                                     let last_tokens = entry.last_tokens;
@@ -317,13 +330,17 @@ impl App {
                                     self.session_pending_auto_scroll = true;
                                     self.mode = Mode::SessionView;
                                 }
+                            } else if has_all_sessions && cursor == visible_sessions {
+                                // "All Sessions (NN)" → SessionsView
+                                self.session_selector_cursor = 0;
+                                self.mode = Mode::SessionsView;
+                            } else {
+                                // "+New Session"
+                                let text = self.draft.take().unwrap_or_default();
+                                self.new_session_input = Some(VoiceInput::new_with_text(&text));
+                                self.text_input_buffer = Some(text);
+                                self.mode = Mode::NewSession;
                             }
-                        }
-                        DashboardSection::NewSession => {
-                            let text = self.draft.take().unwrap_or_default();
-                            self.new_session_input = Some(VoiceInput::new_with_text(&text));
-                            self.text_input_buffer = Some(text);
-                            self.mode = Mode::NewSession;
                         }
                     }
                 }
@@ -367,22 +384,42 @@ impl App {
                 }
             }
             Mode::SessionsView => {
-                let n = self.rpc.session_history().len();
-                if up { self.sessions_list.focus_up(n); }
-                if down { self.sessions_list.focus_down(n); }
-                if page_up { self.sessions_list.page_up(n); }
-                if page_down { self.sessions_list.page_down(n); }
+                // Calculate total items for cursor bounds
+                let count = self.rpc.session_history().len();
+                let visible_sessions = count.min(crate::sessions_view::MAX_RECENT_SESSIONS);
+                let has_all_sessions = count > crate::sessions_view::MAX_RECENT_SESSIONS;
+                let total_items = visible_sessions + 1 + if has_all_sessions { 1 } else { 0 };
+
+                if up && self.session_selector_cursor > 0 {
+                    self.session_selector_cursor -= 1;
+                }
+                if down && self.session_selector_cursor < total_items.saturating_sub(1) {
+                    self.session_selector_cursor += 1;
+                }
                 if toggle {
-                    // Open the selected session
-                    if let Some(entry) = self.rpc.session_history().get(self.sessions_list.cursor()) {
-                        let file_path = entry.file.clone();
-                        let cost = entry.total_cost;
-                        let last_tokens = entry.last_tokens;
-                        self.rpc.load_session_messages(&file_path);
-                        self.rpc.set_displayed_cost(cost, last_tokens);
-                        self.session_scroll_offset = 0.0;
-                        self.session_pending_auto_scroll = true;
-                        self.mode = Mode::SessionView;
+                    // Handle selection based on cursor position
+                    let cursor = self.session_selector_cursor;
+                    if cursor < visible_sessions {
+                        // Open the selected session
+                        if let Some(entry) = self.rpc.session_history().get(cursor) {
+                            let file_path = entry.file.clone();
+                            let cost = entry.total_cost;
+                            let last_tokens = entry.last_tokens;
+                            self.rpc.load_session_messages(&file_path);
+                            self.rpc.set_displayed_cost(cost, last_tokens);
+                            self.session_scroll_offset = 0.0;
+                            self.session_pending_auto_scroll = true;
+                            self.mode = Mode::SessionView;
+                        }
+                    } else if cursor == visible_sessions {
+                        // "+New Session" selected
+                        let text = self.draft.take().unwrap_or_default();
+                        self.new_session_input = Some(VoiceInput::new_with_text(&text));
+                        self.text_input_buffer = Some(text);
+                        self.mode = Mode::NewSession;
+                    } else if cursor == visible_sessions + 1 && has_all_sessions {
+                        // "All Sessions (NN)" selected — future feature
+                        // For now, do nothing
                     }
                 }
                 if back {
@@ -394,6 +431,8 @@ impl App {
                 // LINE_STEP ≈ one row of message body text; PAGE_STEP is updated in
                 // draw_session_view to match the messages area height.
                 const LINE_STEP: f32 = 18.0;
+
+                // Thinking menu takes priority over normal keys
                 if up {
                     self.session_scroll_offset = (self.session_scroll_offset - LINE_STEP).max(0.0);
                     self.session_auto_scroll_bottom = false;
@@ -404,25 +443,42 @@ impl App {
                     self.session_auto_scroll_bottom = false;
                 }
                 if page_down { self.session_scroll_offset += self.session_page_step; }
-                // Tab = open ModelSelector (change model without leaving session)
+                // Tab = cycle focus through interactive header zones
                 if tab {
-                    self.model_selector.sync_with_current(
-                        self.rpc.available_models(),
-                        self.rpc.current_model(),
-                    );
-                    self.model_selector_from_session = true;
-                    self.mode = Mode::ModelSelector;
+                    self.session_header_focus = (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
                 }
                 if toggle {
-                    // A = open text/voice input for follow-up or new prompt
-                    // Restore draft if exists
-                    let draft_text = self.followup_draft.take().unwrap_or_default();
-                    self.text_input = Some(VoiceInput::new_with_text(&draft_text));
-                    self.text_followup_buffer = Some(draft_text);
-                    self.mode = Mode::TextInput;
+                    // A on focused zone → zone-specific action
+                    match self.session_header_focus {
+                        0 => {
+                            // Model name focused → open ModelSelector
+                            self.model_selector.sync_with_current(
+                                self.rpc.available_models(),
+                                self.rpc.current_model(),
+                            );
+                            self.model_selector_from_session = true;
+                            self.mode = Mode::ModelSelector;
+                        }
+                        1 => {
+                            // Thinking indicator focused → cycle thinking level
+                            self.rpc.cycle_thinking_level();
+                        }
+                        _ => {
+                            // No focus → open text/voice input for follow-up
+                            let draft_text = self.followup_draft.take().unwrap_or_default();
+                            self.text_input = Some(VoiceInput::new_with_text(&draft_text));
+                            self.text_followup_buffer = Some(draft_text);
+                            self.mode = Mode::TextInput;
+                        }
+                    }
                 }
                 if back {
-                    self.mode = Mode::Dashboard;
+                    if self.session_header_focus > 0 {
+                        // B clears focus first
+                        self.session_header_focus = 0;
+                    } else {
+                        self.mode = Mode::Dashboard;
+                    }
                 }
             }
             Mode::NewSession => {
@@ -516,11 +572,12 @@ impl App {
                     }
                 }
 
-                // Tab = toggle stop-on-exit lifecycle (persisted).
+                // Tab = open global Settings menu (stop-on-exit, theme, host IP).
                 if tab {
-                    let on = !self.project_manager.stop_harness_on_exit();
-                    self.project_manager.set_stop_harness_on_exit(on);
-                    eprintln!("[PI Link] stop_harness_on_exit = {}", on);
+                    // Start cursor on the first enabled item (Stop harness on exit).
+                    self.dialog = Dialog::Settings {
+                        menu: context_menu::ContextMenu::with_cursor(0),
+                    };
                 }
 
                 // B = exit (only makes sense if a default project is set).
@@ -727,7 +784,7 @@ impl App {
 
         // Context menus own their cursor state and read keys via ctx.input() inside show().
         // Don't consume the dialog state here — let draw_dialog do it.
-        if matches!(self.dialog, Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. }) {
+        if matches!(self.dialog, Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. } | Dialog::Settings { .. }) {
             return;
         }
 
@@ -789,7 +846,7 @@ impl App {
                     self.mode = Mode::Dashboard;
                 }
             }
-            Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. } => {
+            Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. } | Dialog::Settings { .. } => {
                 // Unreachable — early return above prevents context menus from entering mem::replace.
             }
             Dialog::None => {}
@@ -798,6 +855,10 @@ impl App {
 
     /// Returns true if STT is ready/usable. False if Loading too long or Failed.
     fn voice_is_usable(&self) -> bool {
+        // On Mac, STT is never available
+        if crate::platform::current() == crate::platform::Platform::Mac {
+            return false;
+        }
         if let Some(ref vi) = self.new_session_input {
             let elapsed = vi.born.elapsed().as_secs();
             match vi.phase() {
@@ -812,6 +873,10 @@ impl App {
 
     /// Returns true if STT is ready/usable for TextInput mode.
     fn voice_is_usable_text_input(&self) -> bool {
+        // On Mac, STT is never available
+        if crate::platform::current() == crate::platform::Platform::Mac {
+            return false;
+        }
         if let Some(ref vi) = self.text_input {
             let elapsed = vi.born.elapsed().as_secs();
             match vi.phase() {
@@ -1055,19 +1120,39 @@ impl App {
                                     // Clear
                                     match target {
                                         InputMenuTarget::NewSession => {
-                                            if let Some(ref mut vi) = self.new_session_input {
-                                                vi.clear_all();
-                                            }
-                                            if let Some(ref mut tb) = self.text_input_buffer {
-                                                tb.clear();
+                                            if crate::platform::current() == crate::platform::Platform::Anbernic {
+                                                // Anbernic: switch to voice input
+                                                if let Some(mut vi) = self.new_session_input.take() {
+                                                    vi.kill_server();
+                                                }
+                                                self.new_session_input = Some(VoiceInput::new());
+                                                self.text_input_buffer = None;
+                                            } else {
+                                                // Mac: clear text buffer, stay in text mode
+                                                if let Some(ref mut vi) = self.new_session_input {
+                                                    vi.clear_all();
+                                                }
+                                                if let Some(ref mut tb) = self.text_input_buffer {
+                                                    tb.clear();
+                                                }
                                             }
                                         }
                                         InputMenuTarget::FollowUp => {
-                                            if let Some(ref mut vi) = self.text_input {
-                                                vi.clear_all();
-                                            }
-                                            if let Some(ref mut tb) = self.text_followup_buffer {
-                                                tb.clear();
+                                            if crate::platform::current() == crate::platform::Platform::Anbernic {
+                                                // Anbernic: switch to voice input
+                                                if let Some(mut vi) = self.text_input.take() {
+                                                    vi.kill_server();
+                                                }
+                                                self.text_input = Some(VoiceInput::new());
+                                                self.text_followup_buffer = None;
+                                            } else {
+                                                // Mac: clear text buffer, stay in text mode
+                                                if let Some(ref mut vi) = self.text_input {
+                                                    vi.clear_all();
+                                                }
+                                                if let Some(ref mut tb) = self.text_followup_buffer {
+                                                    tb.clear();
+                                                }
                                             }
                                         }
                                         InputMenuTarget::KeyboardPath => {
@@ -1168,6 +1253,46 @@ impl App {
                                     }
                                 }
                                 _ => {}
+                            }
+                        }
+                        context_menu::MenuAction::None => {}
+                    }
+                }
+            }
+            Dialog::Settings { .. } => {
+                let stop_on_exit = self.project_manager.stop_harness_on_exit();
+                let host_ip = self.rpc.dispatcher_endpoint();
+                let host_ip_label = format!("Host IP: {}", host_ip);
+
+                let items = vec![
+                    context_menu::MenuItem::new("Stop harness on exit", true)
+                        .with_checked(stop_on_exit),
+                    context_menu::MenuItem::new("Theme", false),
+                    context_menu::MenuItem::new(&host_ip_label, false),
+                ];
+
+                if let Dialog::Settings { ref mut menu } = self.dialog {
+                    let action = menu.show(ctx, "Settings", &items, ACCENT, 340.0);
+
+                    match action {
+                        context_menu::MenuAction::Cancelled => {
+                            self.dialog = Dialog::None;
+                        }
+                        context_menu::MenuAction::Selected(idx) => {
+                            match idx {
+                                0 => {
+                                    // Toggle stop-harness-on-exit lifecycle (persisted).
+                                    // Keep the menu open so user can see the new checkmark state.
+                                    let on = !self.project_manager.stop_harness_on_exit();
+                                    self.project_manager.set_stop_harness_on_exit(on);
+                                    eprintln!("[PI Link] stop_harness_on_exit = {}", on);
+                                    // Don't close the dialog — user sees updated checkmark.
+                                }
+                                _ => {
+                                    // Theme / Host IP are disabled — shouldn't be selectable,
+                                    // but close the menu just in case.
+                                    self.dialog = Dialog::None;
+                                }
                             }
                         }
                         context_menu::MenuAction::None => {}
@@ -1322,11 +1447,18 @@ impl App {
                     }),
             )
             .show(ctx, |ui| {
-                // Header: model name (left, like Dashboard) + session status + tokens + dot (right)
+                // ── Multi-zone header ─────────────────────────────────────
+                //
+                // Layout:  [Left: model + thinking] [Center: 125x125 image] [Right: status + tokens]
+                //
+                // Left and right columns are each split vertically into two zones.
+                // All zones have 2px border with rounded corners.
+                // Interactive zones (left column) can be focused with Tab.
                 let model_text = self.rpc.current_model()
                     .map(|m| m.display_name())
                     .unwrap_or_else(|| "\u{2026}".to_string());
-                let tokens_text = self.rpc.token_usage().display_short();
+                let tokens_text = self.rpc.token_usage().display_tokens();
+                let cost_text = self.rpc.token_usage().display_cost();
                 let (status_text, status_col) = match session.status {
                     crate::session::SessionStatus::Working =>
                         ("Working", STATUS_WORKING),
@@ -1335,46 +1467,252 @@ impl App {
                     crate::session::SessionStatus::Done =>
                         ("Done", STATUS_DONE),
                 };
+                let thinking_text = self.rpc.thinking_level().label();
 
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                let header_w = ui.available_width().max(0.0);
+                let header_h = SESSION_HEADER_H;
+                let img_size = header_h; // square: width = height
+                let gap = SESSION_HEADER_GAP;
+                let side_w = ((header_w - img_size - gap * 2.0) / 2.0).max(60.0);
+                let half_h = (header_h - gap) / 2.0;
+                let border_w = SESSION_HEADER_BORDER_W;
+                let rounding = egui::Rounding::same(SESSION_HEADER_ROUNDING);
+                let pad = SESSION_HEADER_PAD;
+                let focus = self.session_header_focus;
 
-                    // Left: model name (same style as Dashboard header)
-                    ui.label(
-                        egui::RichText::new(&model_text)
-                            .color(WHITE)
-                            .font(FONTS.header.font_id()),
-                    );
+                // Allocate the full header area
+                let (header_rect, _) = ui.allocate_exact_size(
+                    egui::vec2(header_w, header_h),
+                    egui::Sense::hover(),
+                );
+                let painter = ui.painter();
 
-                    // Right: status + tokens + connection dot
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        crate::screen_header::ConnectionDot::show(ui, &self.rpc);
-                        ui.label(
-                            egui::RichText::new(&tokens_text)
-                                .color(WHITE)
-                                .font(FONTS.header.font_id()),
-                        );
-                        // Session status with pulsing dot for Working/Waiting
-                        match session.status {
-                            crate::session::SessionStatus::Working => {
-                                PulsingDot::new(STATUS_WORKING, " Working")
-                                    .show(ui, ctx);
-                            }
-                            crate::session::SessionStatus::WaitingUserInput => {
-                                PulsingDot::new(STATUS_WAITING, " Waiting Input")
-                                    .show(ui, ctx);
-                            }
-                            crate::session::SessionStatus::Done => {
-                                ui.label(
-                                    egui::RichText::new(status_text)
-                                        .color(status_col)
-                                        .font(FONTS.header.font_id()),
-                                );
-                            }
-                        }
+                // Column X positions
+                let left_x = header_rect.min.x;
+                let center_x = left_x + side_w + gap;
+                let right_x = center_x + img_size + gap;
+
+                // ── Left-top: Model name (focus zone 0) ────────────────
+                let lt_rect = egui::Rect::from_min_size(
+                    egui::pos2(left_x, header_rect.min.y),
+                    egui::vec2(side_w, half_h),
+                );
+                let lt_border_col = if focus == 0 { ACCENT_YELLOW } else { ACCENT };
+                painter.rect_stroke(lt_rect, rounding, egui::Stroke::new(border_w, lt_border_col));
+                // Model name: provider (gray, 1 line) + model name (white, max 2 lines)
+                {
+                    let text_rect = lt_rect.shrink(pad);
+                    // Split model_text into provider and model_name
+                    let (provider, model_name) = if let Some(slash_pos) = model_text.find('/') {
+                        (&model_text[..slash_pos], &model_text[slash_pos + 1..])
+                    } else {
+                        ("", model_text.as_str())
+                    };
+                    // Font sizes: smaller for better fit
+                    let provider_size = FONTS.ui.dim_size() - 1.0; // ~14px
+                    let model_size = FONTS.ui.main_size() - 2.0; // ~16px
+                    let provider_font = egui::FontId::proportional(provider_size);
+                    let model_font = egui::FontId::proportional(model_size);
+                    // Layout provider (gray, 1 line)
+                    let provider_galley = if !provider.is_empty() {
+                        Some(ui.fonts(|f| {
+                            f.layout_no_wrap(provider.to_string(), provider_font.clone(), DIM)
+                        }))
+                    } else {
+                        None
+                    };
+                    // Layout model name (white, max 2 lines)
+                    let model_galley = ui.fonts(|f| {
+                        let job = egui::text::LayoutJob {
+                            sections: vec![egui::text::LayoutSection {
+                                leading_space: 0.0,
+                                byte_range: (0..model_name.len()).into(),
+                                format: egui::text::TextFormat {
+                                    font_id: model_font.clone(),
+                                    color: WHITE,
+                                    ..Default::default()
+                                },
+                            }],
+                            text: model_name.to_string(),
+                            wrap: egui::text::TextWrapping {
+                                max_width: text_rect.width().max(20.0),
+                                max_rows: 2,
+                                break_anywhere: true,
+                                overflow_character: Some('\u{2026}'),
+                            },
+                            first_row_min_height: 0.0,
+                            halign: egui::Align::Min,
+                            justify: false,
+                            break_on_newline: true,
+                            round_output_size_to_nearest_ui_point: true,
+                        };
+                        f.layout_job(job)
                     });
-                });
+                    // Calculate total height for vertical centering
+                    let line_spacing = 2.0;
+                    let provider_h = provider_galley.as_ref().map(|g| g.size().y).unwrap_or(0.0);
+                    let model_h = model_galley.size().y;
+                    let total_h = if provider_galley.is_some() {
+                        provider_h + line_spacing + model_h
+                    } else {
+                        model_h
+                    };
+                    // Draw centered vertically
+                    let mut y = text_rect.center().y - total_h / 2.0;
+                    // Provider line (gray)
+                    if let Some(ref pg) = provider_galley {
+                        let pg_x = text_rect.center().x - pg.size().x / 2.0;
+                        painter.galley(egui::pos2(pg_x, y), pg.clone(), DIM);
+                        y += provider_h + line_spacing;
+                    }
+                    // Model name line(s) (white)
+                    let mg_x = text_rect.center().x - model_galley.size().x / 2.0;
+                    painter.galley(egui::pos2(mg_x, y), model_galley, WHITE);
+                }
+
+                // ── Left-bottom: Thinking indicator (focus zone 1) ─────
+                let lb_rect = egui::Rect::from_min_size(
+                    egui::pos2(left_x, lt_rect.max.y + gap),
+                    egui::vec2(side_w, half_h),
+                );
+                let lb_border_col = if focus == 1 { ACCENT_YELLOW } else { ACCENT };
+                painter.rect_stroke(lb_rect, rounding, egui::Stroke::new(border_w, lb_border_col));
+                // Thinking level text, centered, color by level
+                {
+                    let text_rect = lb_rect.shrink(pad);
+                    // Font: main size + 2pt for emphasis
+                    let think_font = egui::FontId::proportional(FONTS.ui.main_size() + 2.0);
+                    // Color based on thinking level
+                    let think_col = match self.rpc.thinking_level() {
+                        crate::session::ThinkingLevel::Off => DIM,
+                        crate::session::ThinkingLevel::Minimal => egui::Color32::from_rgb(180, 100, 255), // bright purple
+                        crate::session::ThinkingLevel::Low => ACCENT_PURPLE,
+                        crate::session::ThinkingLevel::Medium => ACCENT_GREEN,
+                        crate::session::ThinkingLevel::High => ACCENT_YELLOW,
+                        crate::session::ThinkingLevel::XHigh => egui::Color32::from_rgb(255, 165, 0), // orange
+                        crate::session::ThinkingLevel::Max => ACCENT_RED,
+                    };
+                    painter.text(
+                        text_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        thinking_text,
+                        think_font,
+                        think_col,
+                    );
+                    // Hint: [A] cycle (when focused)
+                    if focus == 1 {
+                        let hint_font = FONTS.ui.dim_font_id();
+                        painter.text(
+                            egui::pos2(text_rect.center().x, text_rect.max.y - 2.0),
+                            egui::Align2::CENTER_BOTTOM,
+                            "[A] cycle",
+                            hint_font,
+                            DIM,
+                        );
+                    }
+                }
+
+                // ── Center: Status image (125x125 square, vertically centered) ─
+                let center_rect = egui::Rect::from_min_size(
+                    egui::pos2(center_x, header_rect.center().y - img_size / 2.0),
+                    egui::vec2(img_size, img_size),
+                );
+                painter.rect_stroke(
+                    center_rect, rounding,
+                    egui::Stroke::new(border_w, ACCENT),
+                );
+                // Draw status image centered in the square
+                if let Some(ref images) = self.status_images {
+                    let tex = images.for_status(&session.status);
+                    let tex_size = tex.size_vec2();
+                    let avail = egui::vec2(img_size - pad * 2.0, img_size - pad * 2.0);
+                    let scale = (avail.x / tex_size.x).min(avail.y / tex_size.y).min(1.0);
+                    let draw_size = egui::vec2(tex_size.x * scale, tex_size.y * scale);
+                    let draw_pos = egui::pos2(
+                        center_rect.center().x - draw_size.x / 2.0,
+                        center_rect.center().y - draw_size.y / 2.0,
+                    );
+                    let draw_rect = egui::Rect::from_min_size(draw_pos, draw_size);
+                    painter.image(tex.id(), draw_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                }
+
+                // ── Right-top: Status + connection dot ─────────────────
+                let rt_rect = egui::Rect::from_min_size(
+                    egui::pos2(right_x, header_rect.min.y),
+                    egui::vec2(side_w, half_h),
+                );
+                painter.rect_stroke(
+                    rt_rect, rounding,
+                    egui::Stroke::new(border_w, ACCENT),
+                );
+                // Status text + connection dot, centered
+                {
+                    let text_rect = rt_rect.shrink(pad);
+                    let status_font = FONTS.ui.main_font_id();
+                    // Connection dot (right side)
+                    let dot_col = match self.rpc.state() {
+                        crate::session::RpcState::Connected => STATUS_DONE,
+                        crate::session::RpcState::Connecting => ACCENT_YELLOW,
+                        crate::session::RpcState::Error(_) => egui::Color32::from_rgb(220, 50, 50),
+                        crate::session::RpcState::Disconnected => MUTED,
+                    };
+                    let dot_glyph = match self.rpc.state() {
+                        crate::session::RpcState::Connected => "\u{25cf}",
+                        crate::session::RpcState::Connecting => "\u{25cc}",
+                        crate::session::RpcState::Error(_) => "\u{2717}",
+                        crate::session::RpcState::Disconnected => "\u{25cb}",
+                    };
+                    let dot_font = FONTS.ui.dim_font_id();
+                    // Status label centered
+                    painter.text(
+                        text_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        status_text,
+                        status_font,
+                        status_col,
+                    );
+                    // Connection dot at right edge, vertically centered
+                    painter.text(
+                        egui::pos2(text_rect.max.x, text_rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        dot_glyph,
+                        dot_font,
+                        dot_col,
+                    );
+                }
+
+                // ── Right-bottom: Tokens / cost ────────────────────────
+                let rb_rect = egui::Rect::from_min_size(
+                    egui::pos2(right_x, rt_rect.max.y + gap),
+                    egui::vec2(side_w, half_h),
+                );
+                painter.rect_stroke(
+                    rb_rect, rounding,
+                    egui::Stroke::new(border_w, ACCENT),
+                );
+                {
+                    let text_rect = rb_rect.shrink(pad);
+                    // Line 1: tokens "41k/1M (4%)" — white, centered
+                    let tok_font = FONTS.ui.main_font_id();
+                    painter.text(
+                        egui::pos2(text_rect.center().x, text_rect.center().y - 6.0),
+                        egui::Align2::CENTER_BOTTOM,
+                        &tokens_text,
+                        tok_font,
+                        WHITE,
+                    );
+                    // Line 2: cost "$0.03" — larger, ACCENT_YELLOW, centered
+                    if !cost_text.is_empty() {
+                        let cost_font = FONTS.header.font_id();
+                        painter.text(
+                            egui::pos2(text_rect.center().x, text_rect.center().y + 6.0),
+                            egui::Align2::CENTER_TOP,
+                            &cost_text,
+                            cost_font,
+                            ACCENT_YELLOW,
+                        );
+                    }
+                }
 
                 ui.add_space(SECTION_SPACING_Y);
 
@@ -1391,25 +1729,14 @@ impl App {
                 let avail_h = ui.available_height().max(0.0);
 
                 if avail_h > 0.0 {
-                    // Allocate the messages area and draw the rounded border.
-                    let border_color = ACCENT;
-                    let border_width = 2.0;
-                    let corner_r = 8.0;
+                    // Allocate the messages area.
                     let pad = 6.0;
 
-                    // Border stops above the hintbar area so the bar sits
-                    // visually below the frame, not underneath it.
+                    // Content area for messages.
                     let border_h = (avail_h - HINT_BAR_RESERVED).max(0.0);
                     let border_rect = egui::Rect::from_min_size(
                         egui::pos2(ui.cursor().min.x, ui.cursor().min.y),
                         egui::vec2(avail_w, border_h),
-                    );
-
-                    // Paint the rounded frame border.
-                    ui.painter().rect_stroke(
-                        border_rect,
-                        corner_r,
-                        egui::Stroke::new(border_width, border_color),
                     );
 
                     // Content area shrunk by the border padding.
@@ -1424,12 +1751,24 @@ impl App {
                         ),
                     );
 
-                    // Allocate a child UI inside the content rect and put
+                    // ScrollArea rect: extend past the panel margin so the
+                    // scrollbar sits SCROLLBAR_MARGIN from the screen edge.
+                    // border_rect.max.x = screen_edge - PANEL_MARGIN_H, so
+                    // we add PANEL_MARGIN_H back to reach the screen edge.
+                    let scroll_rect = egui::Rect::from_min_max(
+                        content_rect.min,
+                        egui::pos2(
+                            border_rect.max.x + PANEL_MARGIN_H - SCROLLBAR_MARGIN,
+                            content_rect.max.y,
+                        ),
+                    );
+
+                    // Allocate a child UI inside the scroll rect and put
                     // a ScrollArea there.
                     let scroll_in = self.session_scroll_offset;
                     let page_step = content_rect.height();
                     let scroll_result = ui.allocate_new_ui(
-                        egui::UiBuilder::new().max_rect(content_rect),
+                        egui::UiBuilder::new().max_rect(scroll_rect),
                         |ui| {
                             // ─ Wrap width: capture BEFORE running children ──
                     //
@@ -1485,28 +1824,18 @@ impl App {
                     }
                     self.session_page_step = page_step;
 
-                    // ── Bottom hint bar — below the frame ───────────────
-                    let hint_rect = egui::Rect::from_min_max(
-                        egui::pos2(
-                            border_rect.min.x + pad,
-                            border_rect.max.y + HINT_BAR_GAP,
-                        ),
-                        egui::pos2(
-                            border_rect.max.x - pad,
-                            border_rect.max.y + HINT_BAR_GAP + HINT_BAR_HEIGHT,
-                        ),
-                    );
-                    ui.allocate_new_ui(
-                        egui::UiBuilder::new().max_rect(hint_rect),
-                        |ui| {
-                            HintBar::show_from_slice(ui, &hint_session_text());
-                        },
-                    );
+                    // Advance cursor past the messages area so the
+                    // standard HintBar pattern can push to the bottom.
+                    ui.advance_cursor_after_rect(border_rect);
 
-                    // Advance cursor past both the frame and the hintbar
-                    // so the parent panel doesn't try to place anything below.
-                    let total_rect = border_rect.union(hint_rect);
-                    ui.advance_cursor_after_rect(total_rect);
+                    // Push HintBar to panel bottom
+                    let remaining = (ui.available_height() - HINT_BAR_RESERVED).max(0.0);
+                    if remaining > 0.0 {
+                        ui.add_space(remaining);
+                    }
+
+                    // Bottom hint bar (separator line drawn by the widget)
+                    HintBar::show_from_slice(ui, &hint_session_text());
                 }
             });
     }
@@ -1561,14 +1890,7 @@ impl App {
                     }),
             )
             .show(ctx, |ui| {
-                let stop_on_exit = self.project_manager.stop_harness_on_exit();
-                let (stop_lbl, stop_col) = if stop_on_exit {
-                    ("exit:stop", ACCENT_PURPLE)
-                } else {
-                    ("exit:keep", MUTED)
-                };
                 ScreenHeader::new("Select Project")
-                    .trailing_text(stop_lbl, stop_col)
                     .draw(ui, &self.rpc);
                 ui.add_space(SECTION_SPACING_Y);
 
@@ -1632,19 +1954,20 @@ impl App {
                 }
 
                 // Reserve space for the hint bar at the bottom.
-                // list_frame has inner_margin 8px top+bottom = 16px total.
-                let list_frame_margin = 16.0;
-                let list_max_h = (ui.available_height() - HINT_BAR_RESERVED - list_frame_margin).max(40.0);
+                let list_max_h = (ui.available_height() - HINT_BAR_RESERVED).max(40.0);
 
-                let list_frame = egui::Frame::default()
-                    .fill(SECTION_BG)
-                    .stroke(egui::Stroke::new(1.0, ACCENT))
-                    .rounding(egui::Rounding::same(6.0))
-                    .inner_margin(egui::Margin::same(8.0));
+                // Extend ScrollArea rect to the right so the scrollbar sits
+                // SCROLLBAR_MARGIN from the screen edge.
+                let avail_w = ui.available_width().max(0.0);
+                let scroll_w = avail_w + PANEL_MARGIN_H - SCROLLBAR_MARGIN;
+                let scroll_rect = egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(scroll_w, list_max_h),
+                );
 
-                list_frame.show(ui, |ui| {
-                    ui.set_width(ui.available_width().max(0.0));
-
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new().max_rect(scroll_rect),
+                    |ui| {
                     egui::ScrollArea::vertical()
                         .max_height(list_max_h)
                         .show(ui, |ui| {
@@ -1797,7 +2120,7 @@ impl App {
                             }
                         }
                     }); // ScrollArea
-                }); // list_frame
+                }); // allocate_new_ui
 
                 // Push remaining space to pin HintBar to panel bottom.
                 // After list_frame, available_height should be ~HINT_BAR_RESERVED
@@ -2146,7 +2469,7 @@ impl App {
                 let buttons: Vec<HintButton> = if use_voice {
                     hint_voice()
                 } else {
-                    hint_text()
+                    hint_text_mac()
                 };
                 HintBar::show_from_slice(ui, &buttons);
             });
@@ -2162,44 +2485,43 @@ fn key_back_str() -> &'static str {
 }
 
 /// Draw the Mac text-input field so it fills the whole available area:
-/// solid black background, white text, frame stretched to full height.
+/// solid black background, white text, scrollable, filling to the bottom.
 ///
-/// Replaces the old fixed-`desired_rows` layout that left the TextEdit
-/// occupying only a small strip at the top of the frame.  Rows are derived
-/// from the live available height so the field always reaches the bottom of
-/// the frame regardless of window size.
+/// Font size is controlled by `FONTS.ui.text_input` (scale × main base).
+/// The TextEdit is wrapped in a ScrollArea so long text scrolls vertically
+/// instead of overflowing past the HintBar.
 fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &str) {
-    let avail_h = ui.available_height();
-    // `frame_panel()` uses an inner margin of 10px on every side → 20px of
-    // vertical chrome. Size the content to the remainder so the outer frame
-    // ends up exactly `avail_h` tall.
-    let inner_h = (avail_h - 20.0).max(1.0);
-    let row_h = ui.text_style_height(&egui::TextStyle::Body).max(1.0);
-    let rows = ((inner_h / row_h).floor() as usize).max(1);
+    let avail_h = ui.available_height().max(1.0);
+    let font_size = FONTS.ui.text_input_size();
+    let row_h = font_size * 1.4; // line height ≈ font_size × 1.4
+    let rows = ((avail_h / row_h).floor() as usize).max(1);
 
-    frame_panel().show(ui, |ui| {
-        ui.set_min_height(inner_h);
-        ui.set_max_height(inner_h);
-        ui.set_width(ui.available_width());
-        // egui 0.29's TextEdit has no per-widget background setter, so drive
-        // it through the visuals: `extreme_bg_color` is the deep background
-        // of an active text field, and the widget fills come from the
-        // inactive/active/hovered `bg_fill` / `weak_bg_fill`. Pin them all to
-        // black so the field reads as a solid console input.
-        ui.visuals_mut().extreme_bg_color = TEXT_INPUT_BG;
-        ui.visuals_mut().widgets.inactive.bg_fill = TEXT_INPUT_BG;
-        ui.visuals_mut().widgets.inactive.weak_bg_fill = TEXT_INPUT_BG;
-        ui.visuals_mut().widgets.active.bg_fill = TEXT_INPUT_BG;
-        ui.visuals_mut().widgets.hovered.bg_fill = TEXT_INPUT_BG;
-        if let Some(text) = buffer.as_mut() {
-            egui::TextEdit::multiline(text)
-                .hint_text(hint)
-                .desired_width(f32::INFINITY)
-                .desired_rows(rows)
-                .text_color(WHITE)
-                .show(ui);
-        }
-    });
+    // egui 0.29's TextEdit has no per-widget background setter, so drive
+    // it through the visuals: `extreme_bg_color` is the deep background
+    // of an active text field, and the widget fills come from the
+    // inactive/active/hovered `bg_fill` / `weak_bg_fill`. Pin them all to
+    // black so the field reads as a solid console input.
+    ui.visuals_mut().extreme_bg_color = TEXT_INPUT_BG;
+    ui.visuals_mut().widgets.inactive.bg_fill = TEXT_INPUT_BG;
+    ui.visuals_mut().widgets.inactive.weak_bg_fill = TEXT_INPUT_BG;
+    ui.visuals_mut().widgets.active.bg_fill = TEXT_INPUT_BG;
+    ui.visuals_mut().widgets.hovered.bg_fill = TEXT_INPUT_BG;
+
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .max_height(avail_h)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if let Some(text) = buffer.as_mut() {
+                egui::TextEdit::multiline(text)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(rows)
+                    .font(egui::FontId::proportional(font_size))
+                    .text_color(WHITE)
+                    .show(ui);
+            }
+        });
 }
 
 /// Read menu navigation keys (up/down/yes/no) directly from egui context.
@@ -2233,6 +2555,11 @@ fn read_menu_keys(ctx: &egui::Context) -> (bool, bool, bool, bool) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Lazy-load status images on first frame (needs egui context).
+        if self.status_images.is_none() {
+            self.status_images = Some(StatusImages::load(ctx));
+        }
+
         // Poll RPC
         self.rpc.poll();
 
@@ -2273,7 +2600,7 @@ impl eframe::App for App {
             }
             Mode::SessionsView => {
                 // Render the sessions view
-                SessionsView::draw(&mut self.sessions_list, ctx, &self.rpc);
+                SessionsView::draw(&mut self.session_selector_cursor, ctx, &self.rpc);
             }
             Mode::SessionView => {
                 self.draw_session_view(ctx);
@@ -2329,7 +2656,7 @@ impl eframe::App for App {
                         let buttons: Vec<HintButton> = if use_voice {
                             hint_voice()
                         } else {
-                            hint_text()
+                            hint_text_mac()
                         };
                         HintBar::show_from_slice(ui, &buttons);
                     });

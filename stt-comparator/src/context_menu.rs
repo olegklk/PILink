@@ -11,14 +11,23 @@ use eframe::egui;
 use crate::theme::*;
 
 /// One menu item: label + whether it's enabled (selectable).
+/// Optional `checked` renders a checkmark (✓) before the label to
+/// indicate a toggled-on state (used for boolean settings).
 pub struct MenuItem<'a> {
     pub label: &'a str,
     pub enabled: bool,
+    pub checked: Option<bool>,
 }
 
 impl<'a> MenuItem<'a> {
     pub const fn new(label: &'a str, enabled: bool) -> Self {
-        Self { label, enabled }
+        Self { label, enabled, checked: None }
+    }
+
+    /// Attach a checked/unchecked indicator (renders ✓ / ☐).
+    pub const fn with_checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self
     }
 }
 
@@ -140,6 +149,12 @@ impl ContextMenu {
                         } else {
                             WHITE
                         };
+                        // Checkmark indicator for toggle items
+                        let check_str = match item.checked {
+                            Some(true) => "✓ ",
+                            Some(false) => "☐ ",
+                            None => "",
+                        };
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 0.0;
                             ui.label(
@@ -148,6 +163,14 @@ impl ContextMenu {
                                     .size(FONTS.ui.main_size())
                                     .strong(),
                             );
+                            if !check_str.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(check_str)
+                                        .color(col)
+                                        .size(FONTS.ui.main_size())
+                                        .strong(),
+                                );
+                            }
                             ui.label(
                                 egui::RichText::new(item.label)
                                     .color(col)

@@ -35,6 +35,56 @@ impl fmt::Display for Model {
     }
 }
 
+// ── Thinking level ─────────────────────────────────────────────────────
+
+/// Thinking budget level for the current model.
+/// Queried via `get_state` (field `thinkingLevel`), cycled via `cycle_thinking_level`.
+/// Available levels depend on the model — some only support off/low/medium/high,
+/// others also expose xhigh/max. We store whatever PI returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThinkingLevel {
+    Off,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    XHigh,
+    Max,
+}
+
+impl ThinkingLevel {
+    /// Short label shown in the UI header.
+    pub fn label(&self) -> &'static str {
+        match self {
+            ThinkingLevel::Off      => "think:off",
+            ThinkingLevel::Minimal  => "think:min",
+            ThinkingLevel::Low      => "think:low",
+            ThinkingLevel::Medium   => "think:med",
+            ThinkingLevel::High     => "think:high",
+            ThinkingLevel::XHigh    => "think:xhi",
+            ThinkingLevel::Max      => "think:max",
+        }
+    }
+
+    /// Parse from the RPC string (get_state `thinkingLevel` or cycle_thinking_level `level`).
+    pub fn from_rpc(s: &str) -> Self {
+        match s {
+            "off"      => ThinkingLevel::Off,
+            "minimal"  => ThinkingLevel::Minimal,
+            "low"      => ThinkingLevel::Low,
+            "medium"   => ThinkingLevel::Medium,
+            "high"     => ThinkingLevel::High,
+            "xhigh"    => ThinkingLevel::XHigh,
+            "max"      => ThinkingLevel::Max,
+            _          => ThinkingLevel::Off,
+        }
+    }
+}
+
+impl Default for ThinkingLevel {
+    fn default() -> Self { ThinkingLevel::Medium }
+}
+
 // ── Token usage ─────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug, Default)]
@@ -45,6 +95,51 @@ pub struct TokenUsage {
 }
 
 impl TokenUsage {
+    /// Token part: "41k/1M (4%)" or "178k/1M (17%)"
+    pub fn display_tokens(&self) -> String {
+        if self.limit == 0 && self.used == 0 {
+            return "\u{2014}".to_string(); // —
+        }
+        if self.limit > 0 && self.used > 0 {
+            let pct = self.used as f64 / self.limit as f64 * 100.0;
+            let used_str = if self.used >= 1_000_000 {
+                format!("{:.1}M", self.used as f64 / 1_000_000.0)
+            } else {
+                format!("{:.0}k", self.used as f64 / 1000.0)
+            };
+            let limit_str = if self.limit >= 1_000_000 {
+                format!("{}M", self.limit / 1_000_000)
+            } else {
+                format!("{:.0}k", self.limit as f64 / 1000.0)
+            };
+            format!("{}/{} ({:.0}%)", used_str, limit_str, pct)
+        } else if self.used > 0 {
+            let used_str = if self.used >= 1_000_000 {
+                format!("{:.1}M", self.used as f64 / 1_000_000.0)
+            } else {
+                format!("{:.0}k", self.used as f64 / 1000.0)
+            };
+            used_str
+        } else if self.limit > 0 {
+            if self.limit >= 1_000_000 {
+                format!("{}M", self.limit / 1_000_000)
+            } else {
+                format!("{:.0}k", self.limit as f64 / 1000.0)
+            }
+        } else {
+            "\u{2014}".to_string()
+        }
+    }
+
+    /// Cost part: "$0.03" or empty if no cost.
+    pub fn display_cost(&self) -> String {
+        if self.cost_usd > 0.0 {
+            format!("${:.2}", self.cost_usd)
+        } else {
+            String::new()
+        }
+    }
+
     pub fn display_short(&self) -> String {
         if self.limit == 0 && self.cost_usd == 0.0 && self.used == 0 {
             return "\u{2014}".to_string(); // — (no data yet)
@@ -294,6 +389,7 @@ pub struct PiRpcClient {
     current_model: Option<Model>,
     available_models: Vec<Model>,
     token_usage: TokenUsage,
+    thinking_level: ThinkingLevel,
     current_session: Option<Session>,
 
     // TCP connection
@@ -386,6 +482,7 @@ impl PiRpcClient {
             current_model: None,
             available_models: Self::default_models(),
             token_usage: TokenUsage::default(),
+            thinking_level: ThinkingLevel::default(),
             current_session: None,
             stream: None,
             read_buf: Vec::with_capacity(8192),
@@ -444,6 +541,26 @@ impl PiRpcClient {
     pub fn current_model(&self) -> Option<&Model> { self.current_model.as_ref() }
     pub fn available_models(&self) -> &[Model] { &self.available_models }
     pub fn token_usage(&self) -> &TokenUsage { &self.token_usage }
+    pub fn thinking_level(&self) -> ThinkingLevel { self.thinking_level }
+
+    /// Cycle thinking level — sends `cycle_thinking_level` command.
+    /// PI returns the new level in the response: {"data":{"level":"high"}}.
+    /// We do NOT update self.thinking_level here — it's updated when the
+    /// response arrives and is parsed in handle_response.
+    pub fn cycle_thinking_level(&mut self) {
+        if self.state == RpcState::Connected {
+            let cmd = format!(
+                r#"{{"id":"req-{}","type":"cycle_thinking_level"}}"#,
+                self.next_req_id()
+            );
+            self.send_raw(&cmd);
+        }
+    }
+
+    /// Dispatcher endpoint as `host:port` (for display in Settings UI).
+    pub fn dispatcher_endpoint(&self) -> String {
+        format!("{}:{}", self.dispatcher_host, self.dispatcher_port)
+    }
 
     /// Set the displayed cost when loading a historical session.
     /// `get_session_stats` only returns data for the ACTIVE session, so when
@@ -1542,26 +1659,45 @@ impl PiRpcClient {
 
         match command.as_deref() {
             Some("get_state") => {
-                // Extract model info and update current model
+                // Extract model info and update current model.
+                // Only update model from init-state (handshake), not from model-refresh
+                // (which comes after set_model and may return stale data).
+                let is_init = id.as_deref() == Some("init-state");
                 if let Some(data) = json_extract_object(json, "data") {
                     if let Some(model_obj) = json_extract_object(&data, "model") {
                         let provider = json_str_field(&model_obj, "provider")
                             .unwrap_or_else(|| "".to_string());
                         let model_id = json_str_field(&model_obj, "id")
                             .unwrap_or_else(|| "".to_string());
-                        if !provider.is_empty() && !model_id.is_empty() {
+                        // Only update model from init-state handshake
+                        if is_init && !provider.is_empty() && !model_id.is_empty() {
                             self.current_model = Some(Model::new(&provider, &model_id));
-                                self.models_handshake_done = true;
+                            self.models_handshake_done = true;
                         }
 
+                        // Always update context window
                         if let Some(cw) = json_num_field(&model_obj, "contextWindow") {
                             self.token_usage.limit = cw;
                         }
+                    }
+                    // Parse thinking level from get_state response
+                    if let Some(tl) = json_str_field(&data, "thinkingLevel") {
+                        self.thinking_level = ThinkingLevel::from_rpc(&tl);
+                        eprintln!("[pi-rpc @{}ms] thinking level: {}", self.elapsed_ms(), self.thinking_level.label());
                     }
                 }
                 eprintln!("[pi-rpc @{}ms] Current model: {}", 
                     self.elapsed_ms(),
                     self.current_model.as_ref().map(|m| m.display_name()).unwrap_or_else(|| "(none)".into()));
+            }
+            Some("cycle_thinking_level") => {
+                // PI returns the new level: {"data":{"level":"high"}}
+                if let Some(data) = json_extract_object(json, "data") {
+                    if let Some(level_str) = json_str_field(&data, "level") {
+                        self.thinking_level = ThinkingLevel::from_rpc(&level_str);
+                        eprintln!("[pi-rpc @{}ms] cycle_thinking_level → {}", self.elapsed_ms(), self.thinking_level.label());
+                    }
+                }
             }
             Some("get_available_models") => {
                 // Parse array of model objects
@@ -1619,8 +1755,34 @@ impl PiRpcClient {
                     self.pending_session_load = None;
                 }
             }
+            Some("set_model") => {
+                // PI confirmed model change — update current model from response.
+                // The response contains the full Model object in data.
+                if let Some(data) = json_extract_object(json, "data") {
+                    let provider = json_str_field(&data, "provider")
+                        .unwrap_or_else(|| "".to_string());
+                    let model_id = json_str_field(&data, "id")
+                        .unwrap_or_else(|| "".to_string());
+                    if !provider.is_empty() && !model_id.is_empty() {
+                        self.current_model = Some(Model::new(&provider, &model_id));
+                        eprintln!("[pi-rpc @{}ms] set_model confirmed: {}", 
+                            self.elapsed_ms(),
+                            self.current_model.as_ref().map(|m| m.display_name()).unwrap_or_else(|| "(none)".into()));
+                    }
+                    // Also update context window if present
+                    if let Some(cw) = json_num_field(&data, "contextWindow") {
+                        self.token_usage.limit = cw;
+                    }
+                }
+                // Also parse thinking level if present
+                if let Some(data) = json_extract_object(json, "data") {
+                    if let Some(tl) = json_str_field(&data, "thinkingLevel") {
+                        self.thinking_level = ThinkingLevel::from_rpc(&tl);
+                    }
+                }
+            }
             _ => {
-                // Other responses (set_model, prompt ack) — log but ignore
+                // Other responses (prompt ack) — log but ignore
                 if let Some(ref cmd) = command {
                     eprintln!("[pi-rpc @{}ms] response: {} (id: {:?})", self.elapsed_ms(), cmd, id);
                 }

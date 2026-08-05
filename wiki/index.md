@@ -67,7 +67,7 @@
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-08-03** (SessionView header = Dashboard header + per-project model persistence)
+- Последнее обновление: **2026-08-06** (SessionView multi-zone header: model + thinking + status image + tokens)
 
 ---
 

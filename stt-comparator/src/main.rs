@@ -23,6 +23,7 @@ mod project_manager;
 mod screen_header;
 mod session;
 mod sessions_view;
+mod status_images;
 mod stt;
 mod theme;
 mod voice_input;

@@ -52,6 +52,7 @@
 //   - Wrap-around      → scrollY jumps in one step.
 
 use eframe::egui;
+use crate::theme::{PANEL_MARGIN_H, SCROLLBAR_MARGIN};
 
 // ── CursorList ──────────────────────────────────────────────────────────
 
@@ -244,8 +245,17 @@ impl CursorList {
         self.last_viewport_h = content_h;
         self.last_row_spacing = row_spacing;
 
-        ui.allocate_ui(
-            egui::vec2(ui.available_width().max(0.0), content_h),
+        // Extend the ScrollArea rect to the right so the scrollbar sits
+        // SCROLLBAR_MARGIN from the screen edge instead of PANEL_MARGIN_H.
+        let avail_w = ui.available_width().max(0.0);
+        let scroll_w = avail_w + PANEL_MARGIN_H - SCROLLBAR_MARGIN;
+        let scroll_rect = egui::Rect::from_min_size(
+            ui.cursor().min,
+            egui::vec2(scroll_w, content_h),
+        );
+
+        ui.allocate_new_ui(
+            egui::UiBuilder::new().max_rect(scroll_rect),
             |ui| {
                 if n == 0 {
                     return;
@@ -282,10 +292,11 @@ impl CursorList {
                     .scroll_offset(egui::vec2(0.0, scroll_offset));
 
                 // ── Single render pass ────────────────────────────────────
-                // No per-row measurement needed — pitch is derived from
-                // `content_size.y` which egui computes authoritatively.
+                // Content width stays at avail_w; the extra rect width is
+                // consumed by the scrollbar only.
                 let output = sa.show(ui, |ui| {
                     ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                        ui.set_width(avail_w);
                         ui.spacing_mut().item_spacing.y = row_spacing;
 
                         for (i, item) in items.iter().enumerate() {

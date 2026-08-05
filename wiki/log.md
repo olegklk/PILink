@@ -13,6 +13,254 @@ tags: [log, meta]
 ---
 
 
+## [2026-08-07] refactor(ui): Dashboard — последние 5 сессий + All Sessions + New Session
+
+**Изменения:**
+1. `dashboard.rs`: переписан с sub_cursor на cursor-based навигацию
+2. Убран DashboardSection::NewSession — "+New Session" теперь часть Sessions section
+3. Структура списка:
+   - Последние 5 сессий (новые сверху)
+   - "All Sessions (NN)" — если сессий больше 5
+   - "+New Session" — внизу списка
+4. Указатель → (стрелка) вместо brackets [ ]
+5. Отступ на размер указателя — строки не прыгают при перемещении
+6. Длинные названия обрезаются с "..."
+7. Вторая строка (cost + date):
+   - Выделенная строка: ACCENT_YELLOW
+   - Невыделенная: DIM
+8. `app.rs`: обновлена навигация для нового API Dashboard
+
+**Файлы:** dashboard.rs, app.rs
+
+---
+
+
+## [2026-08-07] refactor(ui): SessionsView — по аналогии с ProjectSelector
+
+**Изменения:**
+1. `sessions_view.rs`: переписан с использованием CursorList на простой usize cursor
+2. Указатель в виде стрелки → (как в ProjectSelector) вместо brackets [ ]
+3. Показывает максимум 5 последних сессий (новые сверху)
+4. Если больше 5 — пункт "All Sessions (NN)"
+5. Следующий элемент — "+New Session" вместо "[+]"
+6. Убраны brackets, используется стрелка → для фокуса
+7. Добавлен enum SessionAction (Open/NewSession/AllSessions)
+
+**Файлы:** sessions_view.rs, app.rs
+
+---
+
+
+## [2026-08-07] fix(ui): Mac text input — без pgUp/pgDown + Clear остаётся в текстовом режиме
+
+**Изменения:**
+1. `hint_bar.rs`: добавлена `hint_text_mac()` — только Menu + Back, без pgUp/pgDown (на Mac клавиши Q/Z перехватываются TextEdit как символы)
+2. `app.rs`: оба call site (NewSession, TextInput) используют `hint_text_mac()` вместо `hint_text()` в текстовом режиме
+3. `app.rs`: Clear в контекстном меню (InputActions):
+   - **Anbernic**: переключает на голосовой ввод (kill_server + VoiceInput::new())
+   - **Mac**: просто очищает буфер, остаётся в текстовом режиме
+4. `app.rs`: `voice_is_usable()` и `voice_is_usable_text_input()` теперь возвращают `false` на Mac (STT никогда не доступен)
+
+**Файлы:** hint_bar.rs, app.rs
+
+---
+
+
+## [2026-08-07] fix(ui): VoiceInput без рамки + text_input шрифт через theme + скролл
+
+**Изменения:**
+1. `theme.rs`: добавлен `UiFonts::text_input` (scale = 1.5, т.е. 18 × 1.5 = 27px) с методами `text_input_size()` и `text_input_font_id()`. Вынесен в theme.rs вместо захардкоженного `main_size() * 2.0`.
+2. `voice_input.rs`: убрана рамка `frame_panel()` вокруг текстовой области — текст на чёрном фоне без border
+3. `app.rs` `draw_text_edit_fill`: убрана рамка `frame_panel()`, шрифт через `FONTS.ui.text_input_size()`, TextEdit обёрнут в `ScrollArea::vertical()` — длинный текст скроллится вертикально, HintBar остаётся закреплённым у нижнего края
+
+**Файлы:** theme.rs, voice_input.rs, app.rs
+
+---
+
+
+## [2026-08-07] fix(ui): Скроллбар у края экрана + ProjectSelector без рамки
+
+**Изменения:**
+1. Скроллбар на всех экранах сдвинут к правому краю экрана (4px вместо 12px):
+   - Добавлен `SCROLLBAR_MARGIN = 4.0` в theme.rs
+   - CursorList (ModelSelector, SessionsView): ScrollArea rect расширен на `PANEL_MARGIN_H - SCROLLBAR_MARGIN`
+   - SessionView: scroll_rect расширен до `border_rect.max.x - SCROLLBAR_MARGIN`
+   - ProjectSelector: ScrollArea rect расширен аналогично
+2. ProjectSelector: убрана рамка (border + grey fill + inner_margin), список теперь на чёрном фоне
+
+**Файлы:** theme.rs, cursor_list.rs, app.rs
+
+---
+
+
+## [2026-08-07] refactor(ui): Единый HintBar — централизованный компонент
+
+**Проблема:** HintBar рисовался по-разному на каждом экране:
+- Dashboard — через `TopBottomPanel::bottom` (другой panel, другие отступы)
+- SessionView — кастомный rect + ручная рисовка разделительной линии
+- SessionsView — резервировал место, но вообще не рисовал HintBar
+- Остальные — inline flow, но без разделительной линии
+
+**Решение:**
+1. `HintBar::show_inner` теперь сам рисует 2px ACCENT-линию-разделитель над bar
+2. Все 8 экранов используют единый паттерн: `add_space(remaining)` → `HintBar::show_from_slice`
+3. Dashboard переделан с TopBottomPanel на inline CentralPanel
+4. SessionView упрощен — убран кастомный rect, используется стандартный паттерн
+5. SessionsView починен — добавлен отсутствующий HintBar
+
+**Файлы:** hint_bar.rs, app.rs, dashboard.rs, sessions_view.rs
+
+---
+
+
+## [2026-08-06] feat(ui): Двухстрочное отображение модели (provider + name)
+
+**Изменения:**
+1. Название модели разбито на два блока:
+   - Provider (например "openrouter") — серым цветом (DIM), 1 строка
+   - Model name — белым цветом, до 2 строк
+2. Уменьшены шрифты:
+   - Provider: `dim_size() - 1.0` (~14px)
+   - Model: `main_size() - 2.0` (~16px)
+3. Оба блока центрированы вертикально в ячейке
+
+**Пример:**
+```
+┌──────────────┐
+│  openrouter  │  ← DIM, 14px
+│   qwen-2.5-  │  ← WHITE, 16px
+│    72b-...   │  ← WHITE, 16px (2 строки)
+└──────────────┘
+```
+
+**Файлы:** `app.rs` (draw_session_view)
+
+---
+
+
+## [2026-08-06] fix(rpc): Модель меняется только со второй попытки
+
+**Проблема:** При выборе модели в ModelSelector, модель менялась только со второй попытки.
+
+**Причина:** Race condition между `set_model` и `get_state`:
+1. Пользователь выбирает модель → `set_model()` обновляет `current_model` локально
+2. `set_model()` также отправляет `get_state` для обновления contextWindow
+3. PI отвечает на `get_state` ДО обработки `set_model`
+4. `get_state` response handler перезаписывает `current_model` СТАРОЙ моделью
+5. UI показывает старую модель
+
+**Решение:**
+1. Добавлен обработчик `set_model` response — обновляет модель из `data` (full Model object)
+2. `get_state` handler теперь обновляет модель ТОЛЬКО если `id == "init-state"` (handshake)
+3. `model-refresh` (после set_model) больше не перезаписывает модель
+
+**Файлы:** `session.rs` (handle_response)
+
+---
+
+
+## [2026-08-06] feat(ui): Адаптивный размер шрифта модели + разделитель над HintBar
+
+**Изменения:**
+1. Название модели теперь адаптивное: базовый размер 18px, если не помещается → 16px → 14px
+2. Вместо рамки вокруг HintBar — горизонтальная линия 2px (ACCENT) над ним
+3. Линия отделяет контент от hint bar визуально
+
+**Логика адаптивности:**
+```rust
+let base_size = FONTS.ui.main_size(); // 18px
+// Если текст не помещается в 2 строки при базовом размере:
+if (too wide) → try base_size - 2.0 (16px)
+if (still too wide) → try base_size - 4.0 (14px)
+```
+
+**Разделитель:**
+```rust
+let line_y = hint_rect.min.y - 2.0;
+ui.painter().hline(
+    hint_rect.min.x..=hint_rect.max.x,
+    line_y,
+    egui::Stroke::new(2.0, ACCENT),
+);
+```
+
+**Файлы:** `app.rs` (draw_session_view)
+
+---
+
+
+## [2026-08-06] feat(ui): SessionView header — квадратная картинка, рамка вокруг hint bar
+
+**Изменения:**
+1. Центральная ячейка с картинкой теперь квадратная (140×140), ширина = высоте
+2. Рамка вокруг messages area закомментирована
+3. Вместо этого добавлена рамка вокруг hint bar (2px, ACCENT, rounding 8px)
+
+**Файлы:** `app.rs` (draw_session_view)
+
+---
+
+
+## [2026-08-06] feat(rpc): cycle_thinking_level + полный справочник RPC
+
+**Проблема:** Ранее thinking level переключался через контекстное меню с выбором из списка.
+Это требовало помнить какие варианты доступны для конкретной модели.
+
+**Решение:** Переключились на `cycle_thinking_level` — одна команда PI сам cycling через
+доступные уровни и возвращает новое значение в ответе. ThinkingLevel enum расширен до 7
+вариантов (off/minimal/low/medium/high/xhigh/max) с парсером из RPC строки.
+
+**Обновление уровня:** из двух источников:
+1. `get_state` response → `data.thinkingLevel` (при handshake и смене модели)
+2. `cycle_thinking_level` response → `data.level` (после цикла)
+
+**Wiki:** `pi_rpc_protocol.md` переписан как полный справочник — все 30+ команд,
+все события, Extension UI протокол, типы сообщений.
+
+**Файлы:** `session.rs` (ThinkingLevel, cycle_thinking_level, parse get_state),
+`app.rs` (убран context menu → простой cycle вызов)
+
+---
+
+
+## [2026-08-06] feat(ui): SessionView multi-zone header with status images
+
+**Проблема:** Шапка SessionView была однострочной (model + status + tokens в одну линию), неинформативной.
+
+**Решение:** Переделана в многозонную 140px шапку с тремя колонками:
+- Left-top: model name (char wrap) — интерактивная, Tab→A открывает ModelSelector
+- Left-bottom: thinking level indicator — интерактивная, Tab→A открывает ContextMenu (No/Low/Med/High)
+- Center: 125x125 статусная картинка (PNG из `Images/small_93x124/`)
+- Right-top: status label + connection dot
+- Right-bottom: tokens/cost
+
+**Файлы:** `app.rs` (draw_session_view), `session.rs` (ThinkingLevel), `status_images.rs` (новый модуль), `theme.rs` (константы)
+
+**Теги:** `ui, header, session-view, thinking-level, status-images`
+
+---
+
+
+## [2026-08-06] feat(ui): Settings menu — global settings dialog (Tab/Select)
+
+**Проблема:** `stop_harness_on_exit` — глобальная настройка (применяется ко всем harness всех проектов), но была в контекстном меню конкретного проекта (семантически неверно).
+
+**Решение:** Создан отдельный `Dialog::Settings` который открывается по Tab (Mac) / Select (Anbernic). Содержит:
+- ✓ Stop harness on exit — toggle с чекмарком, меню не закрывается при переключении
+- ☐ Theme — disabled (заглушка)
+- Host IP: <host:port> — disabled, информационный пункт (показывает `dispatcher_endpoint()`)
+
+Убран `exit:stop`/`exit:keep` trailing text из ScreenHeader (теперь в Settings).
+Убран `stop_harness_on_exit` из контекстного меню проекта (Y → Manage).
+
+**Файлы:** `session.rs` (добавлен `dispatcher_endpoint()`), `hint_bar.rs` (добавлен Settings в `hint_project()`), `app.rs` (`Dialog::Settings`, Tab → open, render, toggle logic).
+
+## [2026-08-06] feat(ui): stop_harness_on_exit toggle moved from HintBar to context menu
+
+**Изменение:** Tab-тоггл `stop_harness_on_exit` убран из HintBar (и из `hint_project()`) и перенесён в контекстное меню ProjectSelector (Y → Manage). Пункт «Stop harness on exit» показывает чекмарк ✓/☐ текущего состояния. Меню не закрывается после переключения, чтобы пользователь видел обновлённый чекмарк.
+
+**Файлы:** `context_menu.rs` (добавлен `checked` field + `with_checked()` + рендер ✓/☐), `hint_bar.rs` (убран ExitTgl из `hint_project()`), `app.rs` (убран Tab-тоггл, добавлен пункт меню idx=3 с `keep_menu_open`).
+
 ## [2026-08-05] feat(font): Font system v2 — per-context scales вместо FontSizeRole
 
 **Проблема:** старая система (`FontSizeRole` × `FontFamilyDef`) была слишком сложной — 11 ролей, 4 семейства, FONT_* константы разбросаны по коду. При смене шрифта нужно было подбирать base_size и надеяться что все derived sizes корректны. Нет раздельного контроля для session history vs UI vs headers vs HintBar.

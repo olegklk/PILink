@@ -139,6 +139,8 @@ pub struct UiFonts {
     pub main: f32,
     /// Paths, muted secondary text, session row dates.
     pub dim: f32,
+    /// Mac text-input field (TextEdit multiline). Scaled relative to main.
+    pub text_input: f32,
 }
 
 impl UiFonts {
@@ -146,6 +148,8 @@ impl UiFonts {
     pub fn main_size(&self) -> f32 { self.font.size(self.main) }
     /// Dim text pixel size.
     pub fn dim_size(&self) -> f32 { self.font.size(self.dim) }
+    /// Text-input field pixel size.
+    pub fn text_input_size(&self) -> f32 { self.font.size(self.text_input) }
     /// `FontId::proportional` at main size (Proportional = UI font).
     pub fn main_font_id(&self) -> egui::FontId {
         egui::FontId::proportional(self.main_size())
@@ -153,6 +157,10 @@ impl UiFonts {
     /// `FontId::proportional` at dim size.
     pub fn dim_font_id(&self) -> egui::FontId {
         egui::FontId::proportional(self.dim_size())
+    }
+    /// `FontId::proportional` at text-input size.
+    pub fn text_input_font_id(&self) -> egui::FontId {
+        egui::FontId::proportional(self.text_input_size())
     }
 }
 
@@ -219,6 +227,7 @@ pub struct FontConfig {
 /// | UI dim                 | ui.font.base × k           |
 /// | Header                 | header.font.base × k       |
 /// | HintBar key/label      | hint_bar.font.base × k     |
+/// | Text-input field (Mac) | ui.font.base × k           |
 pub const FONTS: FontConfig = FontConfig {
     msg: MsgFonts {
         regular: FontSpec { family: "msg_regular", base: 16.0 },
@@ -237,18 +246,19 @@ pub const FONTS: FontConfig = FontConfig {
         code:       1.3,    
         inline_code: 1.5,   // × regular.base (Monospace renders larger visually)
         inline_bold: 1.5,   // × bold.base (same as regular body by default)
-        heading_h1: 1.9,
-        heading_h2: 1.7,
-        heading_h3: 1.5,
+        heading_h1: 2.0,
+        heading_h2: 1.8,
+        heading_h3: 1.6,
     },
     ui: UiFonts {
         font: FontSpec { family: "UiFont", base: 18.0 },
         main: 1.0,
         dim:  0.85,
+        text_input: 1.2,   // Mac text-input field 
     },
     header: HeaderFonts {
         font: FontSpec { family: "UiHeadingFont", base: 20.0 },
-        scale: 1.35,
+        scale: 1.3,
     },
     hint_bar: HintBarFonts {
         font: FontSpec { family: "UiFont", base: 18.0 },
@@ -305,6 +315,11 @@ pub const HINT_BAR_BUTTON_GAP: f32 = 14.0;
 pub const HINT_BAR_KEY_LABEL_GAP: f32 = 4.0;
 
 // ── Dashboard / central-panel frame ─────────────────────────────────────
+
+/// Distance from the right screen edge to the scrollbar.
+/// ScrollArea rects are extended past the content area so the
+/// scrollbar sits this many pixels from the panel/screen edge.
+pub const SCROLLBAR_MARGIN: f32 = 4.0;
 
 /// Panel margin: left & right.
 pub const PANEL_MARGIN_H: f32 = 12.0;
@@ -405,6 +420,23 @@ pub const SPINNER_FPS: f64 = 8.0;
 pub const SESSION_PAGE_SIZE: usize = 4;
 /// Vertical spacing between messages.
 pub const MESSAGE_SPACING_Y: f32 = 8.0;
+
+// ── SessionView header zones ──────────────────────────────────────────
+
+/// Total height of the SessionView multi-zone header.
+pub const SESSION_HEADER_H: f32 = 140.0;
+/// Size of the center status image (square).
+pub const SESSION_HEADER_IMG_SIZE: f32 = 125.0;
+/// Border width for header zone rectangles.
+pub const SESSION_HEADER_BORDER_W: f32 = 2.0;
+/// Corner rounding for header zone rectangles.
+pub const SESSION_HEADER_ROUNDING: f32 = 6.0;
+/// Inner padding inside header zone rectangles.
+pub const SESSION_HEADER_PAD: f32 = 6.0;
+/// Gap between the three header columns.
+pub const SESSION_HEADER_GAP: f32 = 4.0;
+/// Number of focusable zones in the session header (model, thinking, none).
+pub const SESSION_HEADER_FOCUS_COUNT: usize = 3;
 
 // ── Dialog / overlay ────────────────────────────────────────────────────
 
