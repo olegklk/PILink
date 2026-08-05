@@ -79,6 +79,7 @@ fn main() -> eframe::Result {
         fonts.font_data.insert(FONTS.msg.italic.family.into(),   egui::FontData::from_static(msg_italic_bytes));
         fonts.font_data.insert(FONTS.msg.bold.family.into(),      egui::FontData::from_static(msg_bold_bytes));
         fonts.font_data.insert(FONTS.msg.mono.family.into(),      egui::FontData::from_static(msg_mono_bytes));
+        fonts.font_data.insert(FONTS.msg.heading.family.into(),      egui::FontData::from_static(heading_bytes));
 
         // ── Proportional + Monospace = UI font ───────────────────────
         fonts.families.entry(egui::FontFamily::Proportional).or_default().clear();
@@ -114,6 +115,10 @@ fn main() -> eframe::Result {
         // Message mono
         fonts.families.entry(egui::FontFamily::Name(FONTS.msg.mono.family.into())).or_default()
             .push(FONTS.msg.mono.family.into());
+
+        // Message heading
+        fonts.families.entry(egui::FontFamily::Name(FONTS.msg.heading.family.into())).or_default()
+            .push(FONTS.msg.heading.family.into());
 
         eprintln!("[PI Link] font families: {:?}", fonts.families);
         cc.egui_ctx.set_fonts(fonts);

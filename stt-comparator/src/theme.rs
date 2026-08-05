@@ -89,6 +89,7 @@ pub struct MsgFonts {
     pub bold: FontSpec,    
     pub italic: FontSpec,
     pub mono: FontSpec,
+    pub heading: FontSpec,
 
     // Scale multipliers — all × regular.base unless noted otherwise.
     pub user: f32,           // user message body + ❯ prefix glyph
@@ -124,6 +125,8 @@ impl MsgFonts {
     pub fn body_size(&self) -> f32 { self.regular.size(self.assistant) }
     /// Mono text size for code blocks.
     pub fn mono_size(&self) -> f32 { self.mono.size(self.code) }
+    /// Heading text size for H1, H2, H3 in markdown.
+    pub fn heading_size(&self) -> f32 { self.heading.size(self.code) }
 }
 
 // ── UI chrome fonts ──────────────────────────────────────────────────────
@@ -222,6 +225,7 @@ pub const FONTS: FontConfig = FontConfig {
         bold:    FontSpec { family: "msg_bold",    base: 16.0 },
         italic:  FontSpec { family: "msg_italic",  base: 16.0 },
         mono:  FontSpec { family: "msg_mono",  base: 16.0 },
+        heading:  FontSpec { family: "msg_heading",  base: 16.0 },
 
         user:       1.5,
         assistant:  1.5,

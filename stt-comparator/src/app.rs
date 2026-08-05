@@ -2672,6 +2672,8 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
     let mut paragraph_count = 0;
     // Active heading size (0 when not in a heading).
     let mut heading_size: f32 = 0.0;
+    // Active heading font family (None when not in a heading).
+    let mut heading_family: Option<FontFamily> = None;
     // ─ Table accumulator ──────────────────────────────────────────
     let mut in_table = false;
     let mut table_rows: Vec<Vec<String>> = Vec::new();
@@ -2891,15 +2893,17 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                 if paragraph_count > 0 { ui.add_space(6.0); }
                 paragraph_count += 1;
                 heading_size = match level {
-                    pulldown_cmark::HeadingLevel::H1 => FONTS.msg.bold.size(FONTS.msg.heading_h1),
-                    pulldown_cmark::HeadingLevel::H2 => FONTS.msg.bold.size(FONTS.msg.heading_h2),
-                    pulldown_cmark::HeadingLevel::H3 => FONTS.msg.bold.size(FONTS.msg.heading_h3),
+                    pulldown_cmark::HeadingLevel::H1 => FONTS.msg.heading.size(FONTS.msg.heading_h1),
+                    pulldown_cmark::HeadingLevel::H2 => FONTS.msg.heading.size(FONTS.msg.heading_h2),
+                    pulldown_cmark::HeadingLevel::H3 => FONTS.msg.heading.size(FONTS.msg.heading_h3),
                     _ => FONTS.msg.body_size(),
                 };
+                heading_family = Some(FontFamily::Name(FONTS.msg.heading.family.into()));
             }
             Event::End(TagEnd::Heading(_)) => {
                 md_flush_paragraph(ui, &mut paragraph_text, &mut sections, wrap_width);
                 heading_size = 0.0;
+                heading_family = None;
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 in_code_block = true;
@@ -3011,8 +3015,10 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                         Some(&FontFamily::Name(crate::theme::FONTS.msg.bold.family.into()))
                     } else if in_italic && !in_bold {
                         Some(&FontFamily::Name(crate::theme::FONTS.msg.italic.family.into()))
+                    } else if heading_size > 0.0 {
+                        heading_family.as_ref()
                     } else {
-                        None
+                        None 
                     };
                     md_push(
                         &mut paragraph_text,
@@ -3069,8 +3075,10 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                         Some(&FontFamily::Name(crate::theme::FONTS.msg.bold.family.into()))
                     } else if in_italic && !in_bold {
                         Some(&FontFamily::Name(crate::theme::FONTS.msg.italic.family.into()))
+                    } else if heading_size > 0.0 {
+                        heading_family.as_ref()
                     } else {
-                        None
+                        None 
                     };
                     md_push(
                         &mut paragraph_text,
