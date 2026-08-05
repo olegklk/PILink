@@ -292,84 +292,79 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     let avail_w = ui.available_width().max(0.0);
     let name_max_w = (avail_w - arrow_width).max(40.0);
 
-    let row1_resp = ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
+    // Allocate rect for the row
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(avail_w, FONTS.ui.main_size() * 2.5),
+        egui::Sense::hover(),
+    );
 
-        // Arrow indicator (always reserve space)
-        if is_cursor {
-            ui.label(
-                egui::RichText::new("→ ")
-                    .color(ACCENT)
-                    .size(FONTS.ui.main_size())
-                    .strong(),
-            );
-        } else {
-            // Reserve same space with invisible text
-            ui.label(
-                egui::RichText::new("  ")
-                    .size(FONTS.ui.main_size()),
-            );
-        }
+    let painter = ui.painter();
 
-        // Session name with ellipsis overflow
-        let name_font = FONTS.ui.main_font_id();
-        let name_job = egui::text::LayoutJob::simple(
-            name.to_string(),
-            name_font,
-            name_color,
-            name_max_w,
+    // Draw arrow indicator
+    if is_cursor {
+        painter.text(
+            egui::pos2(rect.min.x, rect.min.y + 2.0),
+            egui::Align2::LEFT_TOP,
+            "→ ",
+            egui::FontId::proportional(FONTS.ui.main_size()),
+            ACCENT,
         );
-        let name_job = egui::text::LayoutJob {
-            wrap: egui::text::TextWrapping {
-                max_width: name_max_w,
-                max_rows: 1,
-                break_anywhere: true,
-                overflow_character: Some('…'),
-            },
-            first_row_min_height: 0.0,
-            ..name_job
-        };
-        let name_galley = ui.fonts(|f| f.layout_job(name_job));
-        ui.label(egui::RichText::new(name).color(name_color).size(FONTS.ui.main_size()).strong());
-        // Hide the actual label, use galley for proper truncation
-        let _ = name_galley;
-    });
+    }
 
-    // --- Line 2: cost + date (indented, colored based on focus) ---
+    // Session name with ellipsis overflow
+    let name_font = FONTS.ui.main_font_id();
+    let name_job = egui::text::LayoutJob::simple(
+        name.to_string(),
+        name_font,
+        name_color,
+        name_max_w,
+    );
+    let name_job = egui::text::LayoutJob {
+        wrap: egui::text::TextWrapping {
+            max_width: name_max_w,
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('…'),
+        },
+        first_row_min_height: 0.0,
+        ..name_job
+    };
+    let name_galley = ui.fonts(|f| f.layout_job(name_job));
+    let name_x = rect.min.x + arrow_width;
+    painter.galley(egui::pos2(name_x, rect.min.y + 2.0), name_galley, name_color);
+
+    // --- Line 2: cost + date (colored based on focus) ---
     let secondary_color = if is_cursor { ACCENT_YELLOW } else { DIM };
+    let line2_y = rect.min.y + FONTS.ui.main_size() * 1.5;
 
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
+    // Cost (left side)
+    let cost_str = if entry.total_cost > 0.0 {
+        format!("${:.2}", entry.total_cost)
+    } else {
+        String::new()
+    };
+    if !cost_str.is_empty() {
+        painter.text(
+            egui::pos2(rect.min.x + arrow_width, line2_y),
+            egui::Align2::LEFT_TOP,
+            &cost_str,
+            egui::FontId::proportional(FONTS.ui.dim_size()),
+            secondary_color,
+        );
+    }
 
-        // Indent to align with name (after arrow)
-        ui.add_space(arrow_width);
+    // Date (right side)
+    let date_str = entry.short_date();
+    painter.text(
+        egui::pos2(rect.max.x, line2_y),
+        egui::Align2::RIGHT_TOP,
+        &date_str,
+        egui::FontId::proportional(FONTS.ui.dim_size()),
+        secondary_color,
+    );
 
-        // Cost (left side)
-        let cost_str = if entry.total_cost > 0.0 {
-            format!("${:.2}", entry.total_cost)
-        } else {
-            String::new()
-        };
-        if !cost_str.is_empty() {
-            ui.label(
-                egui::RichText::new(&cost_str)
-                    .color(secondary_color)
-                    .size(FONTS.ui.dim_size()),
-            );
-        }
-
-        // Push date to the right
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let date_str = entry.short_date();
-            ui.label(
-                egui::RichText::new(date_str)
-                    .color(secondary_color)
-                    .size(FONTS.ui.dim_size()),
-            );
-        });
-    });
-
-    row1_resp.response
+    // Return a response for scroll-to-me
+    ui.allocate_ui(egui::vec2(0.0, 0.0), |ui| ui.allocate_rect(rect, egui::Sense::hover())).inner
 }
 
 /// Render the "+New Session" row.

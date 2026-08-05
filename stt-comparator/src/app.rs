@@ -17,6 +17,7 @@ use crate::hint_bar::{HintBar, HintButton,
     hint_select_back, hint_voice, hint_text_mac, hint_session_text, hint_project};
 use crate::model_selector::ModelSelector;
 use crate::context_menu;
+use crate::cursor_list::CursorList;
 
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
@@ -107,8 +108,8 @@ pub struct App {
     followup_draft: Option<String>,
     /// Model selector component.
     model_selector: ModelSelector,
-    /// Cursor index in the SessionsView list.
-    session_selector_cursor: usize,
+    /// Cursor list for SessionsView.
+    sessions_list: CursorList,
     /// Current dialog overlay.
     dialog: Dialog,
     /// Project manager — tracks recent projects and the current working directory.
@@ -184,7 +185,7 @@ impl App {
             draft: None,
             followup_draft: None,
             model_selector: ModelSelector::new(),
-            session_selector_cursor: 0,
+            sessions_list: CursorList::new(),
             dialog: Dialog::None,
             project_manager,
             osk_state: OskState::new(),
@@ -332,7 +333,7 @@ impl App {
                                 }
                             } else if has_all_sessions && cursor == visible_sessions {
                                 // "All Sessions (NN)" → SessionsView
-                                self.session_selector_cursor = 0;
+                                self.sessions_list.set_cursor(0, self.rpc.session_history().len());
                                 self.mode = Mode::SessionsView;
                             } else {
                                 // "+New Session"
@@ -384,42 +385,22 @@ impl App {
                 }
             }
             Mode::SessionsView => {
-                // Calculate total items for cursor bounds
-                let count = self.rpc.session_history().len();
-                let visible_sessions = count.min(crate::sessions_view::MAX_RECENT_SESSIONS);
-                let has_all_sessions = count > crate::sessions_view::MAX_RECENT_SESSIONS;
-                let total_items = visible_sessions + 1 + if has_all_sessions { 1 } else { 0 };
-
-                if up && self.session_selector_cursor > 0 {
-                    self.session_selector_cursor -= 1;
-                }
-                if down && self.session_selector_cursor < total_items.saturating_sub(1) {
-                    self.session_selector_cursor += 1;
-                }
+                let n = self.rpc.session_history().len();
+                if up { self.sessions_list.focus_up(n); }
+                if down { self.sessions_list.focus_down(n); }
+                if page_up { self.sessions_list.page_up(n); }
+                if page_down { self.sessions_list.page_down(n); }
                 if toggle {
-                    // Handle selection based on cursor position
-                    let cursor = self.session_selector_cursor;
-                    if cursor < visible_sessions {
-                        // Open the selected session
-                        if let Some(entry) = self.rpc.session_history().get(cursor) {
-                            let file_path = entry.file.clone();
-                            let cost = entry.total_cost;
-                            let last_tokens = entry.last_tokens;
-                            self.rpc.load_session_messages(&file_path);
-                            self.rpc.set_displayed_cost(cost, last_tokens);
-                            self.session_scroll_offset = 0.0;
-                            self.session_pending_auto_scroll = true;
-                            self.mode = Mode::SessionView;
-                        }
-                    } else if cursor == visible_sessions {
-                        // "+New Session" selected
-                        let text = self.draft.take().unwrap_or_default();
-                        self.new_session_input = Some(VoiceInput::new_with_text(&text));
-                        self.text_input_buffer = Some(text);
-                        self.mode = Mode::NewSession;
-                    } else if cursor == visible_sessions + 1 && has_all_sessions {
-                        // "All Sessions (NN)" selected — future feature
-                        // For now, do nothing
+                    // Open the selected session
+                    if let Some(entry) = self.rpc.session_history().get(self.sessions_list.cursor()) {
+                        let file_path = entry.file.clone();
+                        let cost = entry.total_cost;
+                        let last_tokens = entry.last_tokens;
+                        self.rpc.load_session_messages(&file_path);
+                        self.rpc.set_displayed_cost(cost, last_tokens);
+                        self.session_scroll_offset = 0.0;
+                        self.session_pending_auto_scroll = true;
+                        self.mode = Mode::SessionView;
                     }
                 }
                 if back {
@@ -2600,7 +2581,7 @@ impl eframe::App for App {
             }
             Mode::SessionsView => {
                 // Render the sessions view
-                SessionsView::draw(&mut self.session_selector_cursor, ctx, &self.rpc);
+                SessionsView::draw(&mut self.sessions_list, ctx, &self.rpc);
             }
             Mode::SessionView => {
                 self.draw_session_view(ctx);
