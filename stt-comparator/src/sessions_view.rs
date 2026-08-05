@@ -99,8 +99,13 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     let name_max_w = (avail_w - arrow_width).max(40.0);
 
     // Use painter.galley() for proper ellipsis truncation
+    // Row height: top_padding + line1 (main_size) + gap + line2 (dim_size) + bottom_padding
+    let top_pad = 4.0;
+    let line_gap = 4.0;
+    let bottom_pad = 4.0;
+    let row_h = top_pad + FONTS.ui.main_size() + line_gap + FONTS.ui.dim_size() + bottom_pad;
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(avail_w, FONTS.ui.main_size() * 1.5),
+        egui::vec2(avail_w, row_h),
         egui::Sense::hover(),
     );
 
@@ -109,7 +114,7 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     // Draw arrow indicator
     if is_cursor {
         painter.text(
-            egui::pos2(rect.min.x, rect.min.y + 2.0),
+            egui::pos2(rect.min.x, rect.min.y + top_pad),
             egui::Align2::LEFT_TOP,
             "→ ",
             egui::FontId::proportional(FONTS.ui.main_size()),
@@ -137,11 +142,11 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     };
     let name_galley = ui.fonts(|f| f.layout_job(name_job));
     let name_x = rect.min.x + arrow_width;
-    painter.galley(egui::pos2(name_x, rect.min.y + 2.0), name_galley, name_color);
+    painter.galley(egui::pos2(name_x, rect.min.y + top_pad), name_galley, name_color);
 
     // --- Line 2: cost + date (colored based on focus) ---
     let secondary_color = if is_cursor { ACCENT_YELLOW } else { DIM };
-    let line2_y = rect.min.y + FONTS.ui.main_size() * 1.5;
+    let line2_y = rect.min.y + top_pad + FONTS.ui.main_size() + line_gap;
 
     // Cost (left side)
     let cost_str = if entry.total_cost > 0.0 {
