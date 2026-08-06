@@ -102,6 +102,8 @@ pub struct App {
     new_session_input: Option<VoiceInput>,
     /// Fallback text buffer when VoiceInput (STT) is not available (e.g. on Mac).
     text_input_buffer: Option<String>,
+    /// Whether text edit should request focus on next frame.
+    text_edit_needs_focus: bool,
     /// Draft text (saved when exiting NewSession with unsent text).
     draft: Option<String>,
     /// Draft text for follow-up input (saved when exiting TextInput without sending).
@@ -182,6 +184,7 @@ impl App {
             text_input_buffer: None,
             text_input: None,
             text_followup_buffer: None,
+            text_edit_needs_focus: false,
             draft: None,
             followup_draft: None,
             model_selector: ModelSelector::new(),
@@ -340,6 +343,7 @@ impl App {
                                 let text = self.draft.take().unwrap_or_default();
                                 self.new_session_input = Some(VoiceInput::new_with_text(&text));
                                 self.text_input_buffer = Some(text);
+                                self.text_edit_needs_focus = true;
                                 self.mode = Mode::NewSession;
                             }
                         }
@@ -449,6 +453,7 @@ impl App {
                             let draft_text = self.followup_draft.take().unwrap_or_default();
                             self.text_input = Some(VoiceInput::new_with_text(&draft_text));
                             self.text_followup_buffer = Some(draft_text);
+                            self.text_edit_needs_focus = true;
                             self.mode = Mode::TextInput;
                         }
                     }
@@ -754,6 +759,7 @@ impl App {
                         vi.kill_server();
                     }
                     self.text_followup_buffer = None;
+                    self.text_edit_needs_focus = false;
                     self.mode = Mode::SessionView;
                 }
             }
@@ -816,6 +822,7 @@ impl App {
                         vi.kill_server();
                     }
                     self.text_input_buffer = None;
+                    self.text_edit_needs_focus = false;
                     self.mode = Mode::Dashboard;
                 }
                 if no {
@@ -824,6 +831,7 @@ impl App {
                         vi.kill_server();
                     }
                     self.text_input_buffer = None;
+                    self.text_edit_needs_focus = false;
                     self.mode = Mode::Dashboard;
                 }
             }
@@ -1029,6 +1037,7 @@ impl App {
                         // Return to TextInput so user can edit or discard
                         self.text_input = Some(VoiceInput::new_with_text(&pending_text));
                         self.text_followup_buffer = Some(pending_text);
+                        self.text_edit_needs_focus = true;
                         self.mode = Mode::TextInput;
                         self.dialog = Dialog::None;
                     }
@@ -1038,6 +1047,7 @@ impl App {
                             vi.kill_server();
                         }
                         self.text_followup_buffer = None;
+                        self.text_edit_needs_focus = false;
 
                         match idx {
                             0 => {
@@ -2452,7 +2462,7 @@ impl App {
                                 .trailing_text("Follow-up", ACCENT_PURPLE)
                                 .draw(ui, &self.rpc);
                             ui.add_space(VOICE_TEXT_PADDING);
-                            draw_text_edit_fill(ui, &mut self.text_followup_buffer, "Type your message…");
+                            draw_text_edit_fill(ui, &mut self.text_followup_buffer, "Type your message…", &mut self.text_edit_needs_focus);
                         }
                     },
                 );
@@ -2482,11 +2492,22 @@ fn key_back_str() -> &'static str {
 /// Font size is controlled by `FONTS.ui.text_input` (scale × main base).
 /// The TextEdit is wrapped in a ScrollArea so long text scrolls vertically
 /// instead of overflowing past the HintBar.
-fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &str) {
+fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &str, needs_focus: &mut bool) {
     let avail_h = ui.available_height().max(1.0);
     let font_size = FONTS.ui.text_input_size();
-    let row_h = font_size * 1.4; // line height ≈ font_size × 1.4
-    let rows = ((avail_h / row_h).floor() as usize).max(1);
+    let font_id = egui::FontId::proportional(font_size);
+
+    // Use egui's REAL row height (not an approximation like font_size * 1.4)
+    // so that desired_rows maps to the exact pixel height egui will allocate.
+    // TextEdit also adds a default margin of Margin::symmetric(4.0, 2.0) = 4px
+    // vertically (2 top + 2 bottom), which we subtract from the available height.
+    let row_height = ui.fonts(|f| f.row_height(&font_id));
+    let margin_v = 4.0; // TextEdit default vertical margin
+    // +1 compensates for floor() rounding loss and the margin so the field
+    // fills all the way to the bottom. max_height on the ScrollArea prevents
+    // overflow past the HintBar.
+    let avail_for_rows = avail_h.max(row_height);
+    let rows = (((avail_for_rows - margin_v) / row_height).ceil() as usize).max(1);
 
     // egui 0.29's TextEdit has no per-widget background setter, so drive
     // it through the visuals: `extreme_bg_color` is the deep background
@@ -2505,13 +2526,26 @@ fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &st
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             if let Some(text) = buffer.as_mut() {
-                egui::TextEdit::multiline(text)
+                let id = egui::Id::new("text_edit_fill");
+                let response = egui::TextEdit::multiline(text)
                     .hint_text(hint)
                     .desired_width(f32::INFINITY)
                     .desired_rows(rows)
-                    .font(egui::FontId::proportional(font_size))
+                    .font(font_id)
                     .text_color(WHITE)
+                    .id(id)
                     .show(ui);
+
+                // Request focus on first frame if needed
+                if *needs_focus && !ui.memory(|mem| mem.has_focus(id)) {
+                    ui.memory_mut(|mem| mem.request_focus(id));
+                    *needs_focus = false;
+                }
+
+                response.response
+            } else {
+                ui.allocate_space(egui::vec2(ui.available_width(), avail_h));
+                ui.response()
             }
         });
 }
@@ -2639,7 +2673,7 @@ impl eframe::App for App {
                                     // ── Text input fallback (Mac, or STT failed) ──
                                     ScreenHeader::new("✎ Text Input").draw(ui, &self.rpc);
                                     ui.add_space(VOICE_TEXT_PADDING);
-                                    draw_text_edit_fill(ui, &mut self.text_input_buffer, "Type your prompt here…");
+                                    draw_text_edit_fill(ui, &mut self.text_input_buffer, "Type your prompt here…", &mut self.text_edit_needs_focus);
                                 }
                             },
                         );
