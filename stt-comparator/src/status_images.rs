@@ -23,6 +23,23 @@ const IMG_TOOLS: &[u8]    = include_bytes!("../../Images/small_93x124/tools_smal
 const IMG_ASSISTANT: &[u8] = include_bytes!("../../Images/small_93x124/assistant_small.png");
 const IMG_DEBUG: &[u8]    = include_bytes!("../../Images/small_93x124/debug_small.png");
 
+/// Talking animation frames (300x400 pixel art, nearest-neighbor scaled).
+/// Played in a loop when assistant text is streaming (DisplayState::AssistantText).
+const TALKING_FRAMES: &[&[u8]] = &[
+    include_bytes!("../../Images/animations/talking/frame0.png"),
+    include_bytes!("../../Images/animations/talking/frame1.png"),
+    include_bytes!("../../Images/animations/talking/frame2.png"),
+    include_bytes!("../../Images/animations/talking/frame3.png"),
+    include_bytes!("../../Images/animations/talking/frame4.png"),
+    include_bytes!("../../Images/animations/talking/frame5.png"),
+    include_bytes!("../../Images/animations/talking/frame6.png"),
+    include_bytes!("../../Images/animations/talking/frame7.png"),
+    include_bytes!("../../Images/animations/talking/frame8.png"),
+];
+
+/// Frames per second for the talking animation loop.
+const TALKING_FPS: f64 = 12.0;
+
 /// Broader display state — tracks real-time streaming activity, not just
 /// the coarse SessionStatus (Working/WaitingInput/Done).
 ///
@@ -134,12 +151,20 @@ pub struct StatusImages {
     pub tools: egui::TextureHandle,
     pub assistant: egui::TextureHandle,
     pub debug: egui::TextureHandle,
+    /// Talking animation frames (looped during AssistantText streaming).
+    pub talking_frames: Vec<egui::TextureHandle>,
 }
 
 impl StatusImages {
     /// Load all status images from embedded PNG bytes.
     /// Must be called after egui context is available (in App::new or first frame).
     pub fn load(ctx: &egui::Context) -> Self {
+        let talking_frames = TALKING_FRAMES
+            .iter()
+            .enumerate()
+            .map(|(i, bytes)| load_png_nearest(ctx, bytes, &format!("talking_frame{}", i)))
+            .collect();
+
         Self {
             idle:      load_png(ctx, IMG_IDLE, "status_idle"),
             working:   load_png(ctx, IMG_WORKING, "status_working"),
@@ -149,6 +174,7 @@ impl StatusImages {
             tools:     load_png(ctx, IMG_TOOLS, "status_tools"),
             assistant: load_png(ctx, IMG_ASSISTANT, "status_assistant"),
             debug:     load_png(ctx, IMG_DEBUG, "status_debug"),
+            talking_frames,
         }
     }
 
@@ -156,6 +182,9 @@ impl StatusImages {
     ///
     /// This is the primary lookup — takes a DisplayState (which already
     /// accounts for system-level overrides) and returns the right image.
+    ///
+    /// For AssistantText this returns the static fallback; use
+    /// `talking_frame(time)` to get the animated frame instead.
     pub fn for_display_state(&self, state: &DisplayState) -> &egui::TextureHandle {
         match state {
             DisplayState::Thinking => &self.working,
@@ -168,6 +197,16 @@ impl StatusImages {
             DisplayState::Cancelled => &self.debug,
             DisplayState::LoadingHistory => &self.assistant,
         }
+    }
+
+    /// Get the current talking animation frame for a given time.
+    /// Returns the static assistant image if no frames are loaded.
+    pub fn talking_frame(&self, time: f64) -> &egui::TextureHandle {
+        if self.talking_frames.is_empty() {
+            return &self.assistant;
+        }
+        let idx = ((time * TALKING_FPS) as usize) % self.talking_frames.len();
+        &self.talking_frames[idx]
     }
 }
 
@@ -182,4 +221,19 @@ fn load_png(ctx: &egui::Context, bytes: &[u8], name: &str) -> egui::TextureHandl
         img.as_raw(),
     );
     ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR)
+}
+
+/// Decode a PNG from embedded bytes and create an egui texture with
+/// NEAREST-neighbor filtering.  Used for pixel-art animation frames where
+/// linear interpolation would blur the pixels.
+fn load_png_nearest(ctx: &egui::Context, bytes: &[u8], name: &str) -> egui::TextureHandle {
+    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .expect("Failed to decode talking animation PNG")
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    let color_image = egui::ColorImage::from_rgba_unmultiplied(
+        [w as usize, h as usize],
+        img.as_raw(),
+    );
+    ctx.load_texture(name, color_image, egui::TextureOptions::NEAREST)
 }

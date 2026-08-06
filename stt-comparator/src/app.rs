@@ -1606,9 +1606,16 @@ impl App {
                     center_rect, rounding,
                     egui::Stroke::new(border_w, ACCENT),
                 );
-                // Draw status image centered in the square
+                // Draw status image centered in the square.
+                // For AssistantText we use the talking animation (looped frames)
+                // instead of the static assistant image.
                 if let Some(ref images) = self.status_images {
-                    let tex = images.for_display_state(&display_state);
+                    let time = ctx.input(|i| i.time);
+                    let tex = if display_state == DisplayState::AssistantText {
+                        images.talking_frame(time)
+                    } else {
+                        images.for_display_state(&display_state)
+                    };
                     let tex_size = tex.size_vec2();
                     let avail = egui::vec2(img_size - pad * 2.0, img_size - pad * 2.0);
                     let scale = (avail.x / tex_size.x).min(avail.y / tex_size.y).min(1.0);
