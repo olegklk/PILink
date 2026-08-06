@@ -241,7 +241,7 @@ pub const FONTS: FontConfig = FontConfig {
         tool:       1.8,
         tool_result: 1.3,
         system:     1.2,
-        thinking:   1.3,
+        thinking:   1.4,
         table:      1.4,
         code:       1.3,    
         inline_code: 1.5,   // × regular.base (Monospace renders larger visually)

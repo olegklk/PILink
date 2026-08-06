@@ -59,7 +59,7 @@ fn main() -> eframe::Result {
         let ui_bytes      = include_bytes!("../assets/fonts/F77MinecraftRegular-0VYv.ttf");
         let heading_bytes = include_bytes!("../assets/fonts/Ithaca-LVB75.ttf");
         let msg_regular_bytes     = include_bytes!("../assets/fonts/EpilepsySans-g0P4.ttf");
-        let msg_italic_bytes     = include_bytes!("../assets/fonts/CscruisepixelRegularDemo-ov7l4.otf");
+        let msg_italic_bytes     = include_bytes!("../assets/fonts/FairfaxSerif-vaxE.ttf");
         let msg_bold_bytes = include_bytes!("../assets/fonts/EpilepsySansBold-o0W4.ttf");
         let msg_mono_bytes     = include_bytes!("../assets/fonts/Unifontexmono-lxY45.ttf");
 
