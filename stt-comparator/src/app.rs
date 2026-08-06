@@ -24,7 +24,7 @@ use crate::project_manager::ProjectManager;
 use crate::screen_header::ScreenHeader;
 use crate::session::PiRpcClient;
 use crate::sessions_view::SessionsView;
-use crate::status_images::StatusImages;
+use crate::status_images::{DisplayState, StatusImages};
 use crate::stt::{SttPhase, kill_stt_server};
 use crate::voice_input::VoiceInput;
 use crate::theme::*;
@@ -1440,13 +1440,17 @@ impl App {
                     .unwrap_or_else(|| "\u{2026}".to_string());
                 let tokens_text = self.rpc.token_usage().display_tokens();
                 let cost_text = self.rpc.token_usage().display_cost();
-                let (status_text, status_col) = match session.status {
-                    crate::session::SessionStatus::Working =>
-                        ("Working", STATUS_WORKING),
-                    crate::session::SessionStatus::WaitingUserInput =>
-                        ("Waiting Input", STATUS_WAITING),
-                    crate::session::SessionStatus::Done =>
-                        ("Done", STATUS_DONE),
+                // Resolve display state: system override (loading_history) wins,
+                // otherwise use the real-time tracked state from streaming events.
+                let display_state = DisplayState::resolve(
+                    self.rpc.display_state(),
+                    self.rpc.is_loading_history(),
+                );
+                use crate::status_images::StatusColorKind;
+                let (status_text, status_col) = match display_state.status_color_kind() {
+                    StatusColorKind::Working => (display_state.label(), STATUS_WORKING),
+                    StatusColorKind::Waiting => (display_state.label(), STATUS_WAITING),
+                    StatusColorKind::Done => (display_state.label(), STATUS_DONE),
                 };
                 let thinking_text = self.rpc.thinking_level().label();
 
@@ -1604,7 +1608,7 @@ impl App {
                 );
                 // Draw status image centered in the square
                 if let Some(ref images) = self.status_images {
-                    let tex = images.for_status(&session.status);
+                    let tex = images.for_display_state(&display_state);
                     let tex_size = tex.size_vec2();
                     let avail = egui::vec2(img_size - pad * 2.0, img_size - pad * 2.0);
                     let scale = (avail.x / tex_size.x).min(avail.y / tex_size.y).min(1.0);
@@ -3113,6 +3117,9 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                 } else {
                     wrap_width
                 };
+                // Each cell's Frame has inner_margin=4 (8px total padding).
+                // Text max_width = col_w - 8 (the inner area of the Frame).
+                let cell_text_w = (col_w - 8.0).max(40.0);
                 // Wrap in a constrained-width layout to prevent Grid from
                 // expanding content_width and polluting subsequent renders.
                 let grid_id = ui.id().with(("md_table", msg_idx, table_count));
@@ -3134,15 +3141,13 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                                 } else {
                                     egui::Color32::from_rgb(20, 23, 32)
                                 };
-                                // Constrain each cell's width explicitly.
-                                let cell_w = (col_w - 16.0).max(40.0);
                                 // First pass: lay out every cell in the row to
                                 // find the tallest galley — frames must stretch
                                 // to ROW height, not to their own content.
                                 let galleys: Vec<_> = row
                                     .iter()
                                     .map(|cell| {
-                                        let job = build_cell_job(cell, (cell_w - 10.0).max(30.0), bold);
+                                        let job = build_cell_job(cell, cell_text_w, bold);
                                         // Galley (not Label): egui 0.29 Label
                                         // overwrites job.wrap.max_width with the
                                         // cell's huge available width.
@@ -3157,15 +3162,16 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                                     // Frame per cell (not a widget inside Grid,
                                     // so it can't shift columns): thin border +
                                     // zebra fill + inner padding.
+                                    // Frame outer = col_w, inner = col_w - 8 (margin 4*2).
                                     egui::Frame::default()
                                         .fill(fill)
                                         .stroke(egui::Stroke::new(1.0, DIM))
                                         .rounding(egui::Rounding::same(2.0))
                                         .inner_margin(egui::Margin::same(4.0))
                                         .show(ui, |ui| {
-                                            // Fill the whole cell so the frame
-                                            // box wraps the CELL, not the text.
-                                            ui.set_width(cell_w - 10.0);
+                                            // Set inner width so Frame outer = col_w
+                                            // (inner + 2*margin = col_w - 8 + 8 = col_w).
+                                            ui.set_width(cell_text_w);
                                             ui.set_min_height(row_h);
                                             ui.add(egui::Label::new(galley.clone()));
                                         });

@@ -1,10 +1,16 @@
 // PI Link — status images for SessionView header.
 //
 // Loads PNG images at startup and stores them as egui TextureHandles.
-// Each image maps to a SessionStatus variant for the header indicator.
+// The visual state (DisplayState) is broader than just agent status
+// (SessionStatus) — it encompasses system-level states like loading
+// history, connecting, etc.  System states override agent states so
+// the user always sees the most relevant visual feedback.
+//
+// For example, when session messages are loading we show assistant_small.png
+// (the fish holding a list) instead of the agent's SessionStatus image,
+// because the dominant user-facing activity is "reading the session history".
 
 use eframe::egui;
-use crate::session::SessionStatus;
 
 /// Paths to status images (relative to crate root via include_bytes!).
 /// All images are in Images/small_93x124/ directory.
@@ -16,6 +22,107 @@ const IMG_READING: &[u8]  = include_bytes!("../../Images/small_93x124/reading_sm
 const IMG_TOOLS: &[u8]    = include_bytes!("../../Images/small_93x124/tools_small.png");
 const IMG_ASSISTANT: &[u8] = include_bytes!("../../Images/small_93x124/assistant_small.png");
 const IMG_DEBUG: &[u8]    = include_bytes!("../../Images/small_93x124/debug_small.png");
+
+/// Broader display state — tracks real-time streaming activity, not just
+/// the coarse SessionStatus (Working/WaitingInput/Done).
+///
+/// The state is updated by PiRpcClient as streaming events arrive:
+///   - thinking_start  → Thinking
+///   - text_start      → AssistantText
+///   - toolcall_start  → ToolRead | ToolBash | ToolOther  (by tool name)
+///   - agent_end       → Done
+///
+/// The state persists until a *different* block type or tool call starts.
+/// Consecutive calls of the same tool keep the same image (e.g. two
+/// `read` calls in a row stay as ToolRead throughout).
+///
+/// System states (LoadingHistory) override streaming states.
+///
+/// Image mapping:
+///   Thinking       → thinking_small     (streaming thinking block)
+///   AssistantText  → assistant_small    (streaming assistant text / reading messages)
+///   ToolRead       → reading_small      (read tool call + results)
+///   ToolBash       → debug_small        (bash tool call)
+///   ToolOther      → tools_small        (other tool calls)
+///   WaitingInput   → waiting_small      (waiting for user input)
+///   Done           → found_it_small     (final result)
+///   LoadingHistory → assistant_small    (loading session messages)
+#[derive(Clone, Debug, PartialEq)]
+pub enum DisplayState {
+    // ── Streaming states (updated in real-time from events) ──
+    /// Streaming a thinking block (thinking_start → thinking_end).
+    Thinking,
+    /// Streaming assistant text (text_start → text_end).
+    AssistantText,
+    /// Tool `read` call (toolcall_start name="read" → next block change).
+    ToolRead,
+    /// Tool `bash` call (toolcall_start name="bash" → next block change).
+    ToolBash,
+    /// Other tool call (toolcall_start name=anything_else → next block change).
+    ToolOther,
+    // ── Terminal / stable states ──
+    /// Waiting for user input (SessionStatus::WaitingUserInput).
+    WaitingInput,
+    /// Agent finished — final result delivered.
+    Done,
+    /// Session was cancelled by the user (abort).
+    Cancelled,
+    // ── System states (override streaming states when active) ──
+    /// Loading session messages from relay (switch_session + get_messages).
+    LoadingHistory,
+}
+
+impl DisplayState {
+    /// Resolve the final display state, applying system overrides.
+    ///
+    /// The `tracked` state comes from PiRpcClient (updated by streaming events).
+    /// System states like `loading_history` override it.
+    pub fn resolve(tracked: &DisplayState, loading_history: bool) -> Self {
+        if loading_history {
+            DisplayState::LoadingHistory
+        } else {
+            tracked.clone()
+        }
+    }
+
+    /// Human-readable label for the status text zone in the header.
+    pub fn label(&self) -> &str {
+        match self {
+            DisplayState::Thinking => "Thinking",
+            DisplayState::AssistantText => "Responding",
+            DisplayState::ToolRead => "Reading",
+            DisplayState::ToolBash => "Debug",
+            DisplayState::ToolOther => "Tools",
+            DisplayState::WaitingInput => "Waiting Input",
+            DisplayState::Done => "Done",
+            DisplayState::Cancelled => "Cancelled",
+            DisplayState::LoadingHistory => "Loading…",
+        }
+    }
+
+    /// Status text color category — maps to the same color scheme as before.
+    pub fn status_color_kind(&self) -> StatusColorKind {
+        match self {
+            DisplayState::Thinking
+            | DisplayState::AssistantText
+            | DisplayState::ToolRead
+            | DisplayState::ToolBash
+            | DisplayState::ToolOther
+            | DisplayState::LoadingHistory => StatusColorKind::Working,
+            DisplayState::WaitingInput => StatusColorKind::Waiting,
+            DisplayState::Done => StatusColorKind::Done,
+            DisplayState::Cancelled => StatusColorKind::Done,
+        }
+    }
+}
+
+/// Coarse color category for the status text zone.
+/// Maps to the existing STATUS_WORKING / STATUS_WAITING / STATUS_DONE colors.
+pub enum StatusColorKind {
+    Working,
+    Waiting,
+    Done,
+}
 
 /// Manages loaded status image textures.
 pub struct StatusImages {
@@ -45,12 +152,21 @@ impl StatusImages {
         }
     }
 
-    /// Get the texture for a given session status.
-    pub fn for_status(&self, status: &SessionStatus) -> &egui::TextureHandle {
-        match status {
-            SessionStatus::Working => &self.working,
-            SessionStatus::WaitingUserInput => &self.waiting,
-            SessionStatus::Done => &self.done,
+    /// Get the texture for a given display state.
+    ///
+    /// This is the primary lookup — takes a DisplayState (which already
+    /// accounts for system-level overrides) and returns the right image.
+    pub fn for_display_state(&self, state: &DisplayState) -> &egui::TextureHandle {
+        match state {
+            DisplayState::Thinking => &self.working,
+            DisplayState::AssistantText => &self.assistant,
+            DisplayState::ToolRead => &self.reading,
+            DisplayState::ToolBash => &self.debug,
+            DisplayState::ToolOther => &self.tools,
+            DisplayState::WaitingInput => &self.waiting,
+            DisplayState::Done => &self.done,
+            DisplayState::Cancelled => &self.debug,
+            DisplayState::LoadingHistory => &self.assistant,
         }
     }
 }

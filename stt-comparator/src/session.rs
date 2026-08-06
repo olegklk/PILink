@@ -11,6 +11,8 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
+use crate::status_images::DisplayState;
+
 // ── Models ──────────────────────────────────────────────────────────────
 
 #[derive(Clone, Debug, PartialEq)]
@@ -469,6 +471,11 @@ pub struct PiRpcClient {
     /// harness while the client is connected causes an infinite
     /// "Connection refused" retry loop.
     harness_stopped_for: Option<String>,
+
+    /// Real-time display state — updated as streaming events arrive.
+    /// Reflects what the agent is currently doing (thinking, reading, bash, etc.)
+    /// rather than just the coarse SessionStatus.
+    display_state: DisplayState,
 }
 
 impl PiRpcClient {
@@ -505,6 +512,7 @@ impl PiRpcClient {
             dispatcher_host,
             dispatcher_port,
             harness_stopped_for: None,
+            display_state: DisplayState::Done,
         }
     }
 
@@ -587,6 +595,10 @@ impl PiRpcClient {
     /// True while historical session messages are being loaded from relay.
     pub fn is_loading_history(&self) -> bool { self.loading_history }
 
+    /// Real-time display state — reflects what the agent is currently doing
+    /// (thinking, reading, bash, etc.) based on streaming events.
+    pub fn display_state(&self) -> &DisplayState { &self.display_state }
+
     /// Load session messages from file via relay (relay reads .jsonl directly).
     /// Used in "view mode" — fast, no PI involvement, but no accurate
     /// token/cost data (only relay-computed totals from the JSONL file).
@@ -599,6 +611,7 @@ impl PiRpcClient {
         self.view_mode = true;
 
         self.pending_session_load = Some(file_path.to_string());
+        self.display_state = DisplayState::LoadingHistory;
 
         self.session_counter += 1;
         let id = format!("sess-{:04}", self.session_counter);
@@ -647,6 +660,7 @@ impl PiRpcClient {
         // Stash path so the response handler knows to follow up.
         self.pending_session_load = Some(session_path.to_string());
         self.loading_history = true;
+        self.display_state = DisplayState::LoadingHistory;
 
         // Placeholder
         self.session_counter += 1;
@@ -737,6 +751,7 @@ impl PiRpcClient {
         self.streaming_text.clear();
         self.streaming_active = false;
         self.assistant_msg_idx = Some(1); // index of the assistant message we'll append to
+        self.display_state = DisplayState::Thinking; // agent is about to start working
 
         // Send prompt command
         let escaped = json_escape(prompt);
@@ -835,6 +850,7 @@ impl PiRpcClient {
 
         self.streaming_text.clear();
         self.streaming_active = false;
+        self.display_state = DisplayState::Thinking; // new turn starting
 
         let escaped = json_escape(content);
         let cmd = format!(
@@ -899,6 +915,7 @@ impl PiRpcClient {
             self.send_raw(r#"{"type":"abort"}"#);
         }
         self.finalize_streaming();
+        self.display_state = DisplayState::Cancelled;
         if let Some(ref mut session) = self.current_session {
             session.status = SessionStatus::Done;
         }
@@ -1509,6 +1526,7 @@ impl PiRpcClient {
                 }
                 self.streaming_text.clear();
                 self.streaming_active = true;
+                self.display_state = DisplayState::Thinking;
                 // Remove the empty assistant placeholder if it was never filled.
                 // (start_session / send_message push an empty Assistant that stays
                 // empty when thinking arrives before any text.)
@@ -1547,6 +1565,7 @@ impl PiRpcClient {
                 }
                 self.streaming_text.clear();
                 self.streaming_active = true;
+                self.display_state = DisplayState::AssistantText;
                 // Push a new Assistant placeholder message for the text block.
                 if let Some(ref mut session) = self.current_session {
                     session.messages.push(Message {
@@ -1579,7 +1598,15 @@ impl PiRpcClient {
                 }
                 let tool_name = json_nested_str(json, "assistantMessageEvent", "name")
                     .or_else(|| json_nested_str(json, "toolCall", "name"));
+                // Update display state based on tool name.
+                // Consecutive calls of the same tool keep the same state;
+                // a different tool changes the image.
                 if let Some(name) = tool_name {
+                    self.display_state = match name.as_str() {
+                        "read" => DisplayState::ToolRead,
+                        "bash" => DisplayState::ToolBash,
+                        _ => DisplayState::ToolOther,
+                    };
                     if let Some(ref mut s) = self.current_session {
                         s.messages.push(Message {
                             role: MessageRole::System,
@@ -1632,6 +1659,7 @@ impl PiRpcClient {
 
     fn handle_agent_settled(&mut self) {
         self.finalize_streaming();
+        self.display_state = DisplayState::Done;
         if let Some(ref mut session) = self.current_session {
             session.status = SessionStatus::Done;
         }
@@ -1644,6 +1672,7 @@ impl PiRpcClient {
         let will_retry = json_bool_field(json, "willRetry");
         if !will_retry {
             self.finalize_streaming();
+            self.display_state = DisplayState::Done;
             if let Some(ref mut session) = self.current_session {
                 session.status = SessionStatus::Done;
             }
@@ -1930,6 +1959,8 @@ impl PiRpcClient {
         }
 
         if let Some(ref mut session) = self.current_session {
+            // Historical sessions are always complete
+            self.display_state = DisplayState::Done;
             session.messages = parsed;
             session.title = title;
             session.status = SessionStatus::Done;
@@ -2042,6 +2073,7 @@ impl PiRpcClient {
             Some("select") | Some("confirm") => {
                 if let Some(ref mut s) = self.current_session {
                     s.status = SessionStatus::WaitingUserInput;
+                    self.display_state = DisplayState::WaitingInput;
                     s.messages.push(Message {
                         role: MessageRole::System,
                         content: format!("❓ {}", title),

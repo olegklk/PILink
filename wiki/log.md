@@ -13,6 +13,70 @@ tags: [log, meta]
 ---
 
 
+## [2026-08-07] fix(ui): Таблицы markdown занимают всю ширину экрана
+
+**Баг**: таблицы в теле сообщений не растягивались на всю ширину — справа
+оставался большой зазор (~36px при 2 колонках).
+
+**Причина**: тройное вычитание ширины ячейки:
+```
+cell_w = col_w - 16          // ← вычитание 1 (непонятно откуда)
+ui.set_width(cell_w - 10)    // ← вычитание 2
+Frame inner_margin = 4*2 = 8 // ← добавляет padding к outer
+```
+Итого: Frame outer = col_w - 16 - 10 + 8 = col_w - 18. Потеря 18px на колонку.
+
+**Фикс**: одна переменная `cell_text_w = col_w - 8` (только inner_margin),
+`ui.set_width(cell_text_w)` → Frame outer = col_w, таблица занимает wrap_width.
+
+---
+
+## [2026-08-07] fix(ui): DisplayState — историческая сессия → Done, cancel → Cancelled
+
+**Баги:**
+1. После загрузки исторической сессии статус показывал "Responding" вместо "Done".
+   Причина: `from_last_message()` видел Assistant как последнее сообщение и возвращал
+   `AssistantText`. Но историческая сессия по определению завершена.
+   **Фикс**: убрал `from_last_message()`, при загрузке истории ставим `Done` напрямую.
+2. Cancel показывал "Done" вместо отдельного статуса.
+   **Фикс**: добавлен `DisplayState::Cancelled` → `debug_small.png`, `cancel()` ставит его.
+
+---
+
+## [2026-08-07] feat(ui): DisplayState — streaming-aware статусные картинки
+
+**Изменения:**
+1. `status_images.rs`: `DisplayState` расширен streaming-вариантами:
+   - Thinking (thinking_start), AssistantText (text_start)
+   - ToolRead (toolcall name="read"), ToolBash ("bash"), ToolOther (остальные)
+   - WaitingInput, Done, LoadingHistory
+2. `session.rs`: `PiRpcClient` хранит `display_state: DisplayState`, обновляется
+   в handle_message_update, handle_agent_end, start_session, send_prompt, cancel
+3. После `get_messages` — `DisplayState::from_last_message()` выводит состояние
+   из последнего сообщения загруженной сессии
+4. `app.rs`: использует `DisplayState::resolve(rpc.display_state(), loading_history)`
+5. Правило «последовательных вызовов»: подряд идущие вызовы одного инструмента
+   не меняют картинку — смена только при появлении другого типа блока/tool call
+
+**Принцип**: статусная картинка отражает real-time активность агента
+(thinking/reading/bash/tools/responding), а не только грубый SessionStatus.
+
+---
+
+## [2026-08-07] refactor(ui): Status images — DisplayState (системные состояния)
+
+**Изменения:**
+1. `status_images.rs`: добавлен `DisplayState` enum — более широкий чем `SessionStatus`
+2. Системные состояния (loading_history) имеют приоритет над состоянием агента
+3. `LoadingHistory` → `assistant_small.png` (рыбка читает список сообщений)
+4. `for_display_state()` вместо `for_status()` — принимает `DisplayState`
+5. `app.rs`: `DisplayState::resolve(session_status, is_loading_history())` — единая точка резолва
+6. Статус-текст тоже учитывает DisplayState: "Loading…" при подгрузке истории
+
+**Принцип**: статусная картинка отражает не только состояние агента, но и состояние системы в целом.
+
+---
+
 ## [2026-08-07] refactor(ui): Dashboard — последние 5 сессий + All Sessions + New Session
 
 **Изменения:**

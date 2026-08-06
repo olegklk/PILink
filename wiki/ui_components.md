@@ -232,18 +232,52 @@ pub enum ThinkingLevel { Off, Minimal, Low, Medium, High, XHigh, Max }
 | xhigh | rgb(255, 165, 0) (orange) |
 | max | ACCENT_RED |
 
-### Status images
+### Status images — DisplayState (streaming-aware)
 
-Модуль `status_images.rs` загружает PNG из `Images/small_93x124/` через `include_bytes!`:
+Модуль `status_images.rs` загружает PNG из `Images/small_93x124/` через `include_bytes!`.
 
-| Status | Image | Filename |
-|---|---|---|
-| Working | thinking_small.png | `status_working` |
-| WaitingUserInput | waiting_small.png | `status_waiting` |
-| Done | found_it_small.png | `status_done` |
+**Архитектура**: `DisplayState` — real-time enum, обновляется по streaming-событиям.
+Отражает не только SessionStatus, но и текущий тип активности агента:
 
-Дополнительные изображения (не привязаны к статусу, для будущего использования):
-idle_thinking, reading, tools, assistant, debug.
+```rust
+// Обновляется в handle_message_update:
+thinking_start  → Thinking        (thinking_small.png)
+text_start      → AssistantText   (assistant_small.png)
+toolcall_start("read")  → ToolRead   (reading_small.png)
+toolcall_start("bash")  → ToolBash   (debug_small.png)
+toolcall_start(other)   → ToolOther  (tools_small.png)
+
+// Terminal states:
+agent_end       → Done            (found_it_small.png)
+WaitingUserInput → WaitingInput   (waiting_small.png)
+
+// System override:
+load_session    → LoadingHistory  (assistant_small.png)
+```
+
+**Правило «последовательных вызовов»**: если подряд идут несколько вызовов
+одного инструмента (например read → read), статус не меняется — остаётся
+ToolRead. Смена наступает только при появлении блока другого типа или
+dругого tool call.
+
+| DisplayState | Image | Label | Color |
+|---|---|---|---|
+| Thinking | thinking_small | "Thinking" | STATUS_WORKING |
+| AssistantText | assistant_small | "Responding" | STATUS_WORKING |
+| ToolRead | reading_small | "Reading" | STATUS_WORKING |
+| ToolBash | debug_small | "Debug" | STATUS_WORKING |
+| ToolOther | tools_small | "Tools" | STATUS_WORKING |
+| WaitingInput | waiting_small | "Waiting Input" | STATUS_WAITING |
+| Done | found_it_small | "Done" | STATUS_DONE |
+| **Cancelled** | **debug_small** | **"Cancelled"** | STATUS_DONE |
+| LoadingHistory | assistant_small | "Loading…" | STATUS_WORKING |
+
+**Треккинг**: `PiRpcClient` хранит `display_state: DisplayState`, обновляет
+в streaming-обработчиках. Call site в `app.rs` вызывает
+`DisplayState::resolve(rpc.display_state(), rpc.is_loading_history())`.
+
+**After loading**: после `get_messages` response, `display_state` выводится
+из последнего сообщения через `DisplayState::from_last_message()`.
 
 ### Навигация
 
