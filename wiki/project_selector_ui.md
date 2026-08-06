@@ -249,6 +249,14 @@ ProjectManager::display_path(path)      → String   // replace $HOME with ~
 
 При выборе модели в Dashboard/SessionView → `set_model_for_project()`. При подключении к проекту → `model_for_project()` → `pending_model_restore` → `set_model()` после handshake.
 
+### ⚡ Fast-path: повторный выбор того же проекта
+
+> Добавлено 2026-08-07.
+
+Если пользователь вернулся из Dashboard в ProjectSelector и выбрал **тот же** проект, `connect_by_cwd` пропускает переподключение (fast-path). Проверка: `project_path == cwd && state == Connected`. Существующее TCP-соединение с реле и история сессий сохраняются — переход в Dashboard мгновенный.
+
+Если соединение в состоянии Error/Disconnected — срабатывает полный reconnect как раньше.
+
 ### ⚠ Смена проекта = переподключение к релею
 
 Релей `pi_relay.py` — **one-connection-per-PI-process**: `accept()` → одно `init` (с `cwd`) → один PI в этом cwd → `scan_and_send_sessions` один раз → relay до закрытия TCP. Поэтому смена проекта **требует обрыва TCP**, иначе релей живёт со старым PI/старым cwd и `init_sessions` для нового проекта не приходит (баг «No Sessions» после переключения, фикс 2026-07-30).

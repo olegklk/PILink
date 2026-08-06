@@ -1193,6 +1193,19 @@ impl PiRpcClient {
     pub fn connect_by_cwd(&mut self, cwd: &str) {
         let cwd = Self::expand_tilde(cwd);
 
+        // Fast path: if we're already connected to this exact project,
+        // skip the entire reconnect cycle (dispatcher query + TCP teardown
+        // + reconnect).  This avoids a multi-second UI freeze when the user
+        // returns to ProjectSelector and re-selects the same project — the
+        // existing relay link is still alive and the session history is
+        // already populated.
+        if self.project_path.as_deref() == Some(cwd.as_str())
+            && matches!(self.state, RpcState::Connected)
+        {
+            eprintln!("[harness] already connected to {}, skipping reconnect", cwd);
+            return;
+        }
+
         // 1. Ask the dispatcher for a harness port (it spawns one if needed).
         let (port, host) = match self.dispatcher_harness_request(&cwd) {
             Some((p, status)) => {

@@ -7,6 +7,11 @@ tags: [log, meta]
 
 > Хронология событий wiki: ingest, query, lint, commit.
 > Append-only, новые записи — сверху.
+
+## 2026-08-07 — Fix: повторный выбор проекта больше не зависает
+- **Проблема**: при возврате из Dashboard в ProjectSelector и повторном выборе того же проекта приложение зависало на несколько секунд.
+- **Причина**: `connect_by_cwd` без проверки рвал рабочую TCP-связь с реле (`stream = None`), запускал `dispatcher_harness_request` (блокирующий TCP) и `TcpStream::connect_timeout` (5s timeout) на UI-потоке. Реле успевало обнаружить разрыв, обработать stale-подключение от `port_listening` (dispatcher) и заново сканировать сессии — всё это блокировало UI.
+- **Фикс**: добавлен fast-path в `connect_by_cwd` — если `project_path` совпадает и `state == Connected`, переподключение пропускается. Существующая связь + история сессий используются без изменений.
 >
 > Формат: `## [YYYY-MM-DD] event | subject`
 
