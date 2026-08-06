@@ -163,7 +163,8 @@ pub struct App {
     /// Status images for SessionView header (loaded on first frame).
     status_images: Option<StatusImages>,
     /// Which header zone is focused in SessionView (0=model, 1=thinking, 2=none).
-    /// Tab cycles through interactive zones.
+    /// Tab cycles through interactive zones. Default is "none" — no cell is
+    /// pre-highlighted when entering SessionView.
     session_header_focus: usize,
 
 }
@@ -207,7 +208,7 @@ impl App {
             model_selector_from_session: false,
             dirs_synced: false,
             status_images: None,
-            session_header_focus: 0,
+            session_header_focus: SESSION_HEADER_FOCUS_NONE,
 
         }
     }
@@ -215,6 +216,14 @@ impl App {
     /// Check if warmup period has elapsed (ignore keys during warmup).
     fn warmed_up(&self) -> bool {
         self.born.elapsed().as_secs_f32() >= WARMUP_SECS
+    }
+
+    /// Transition into SessionView with the header focus reset to "none"
+    /// (no cell pre-highlighted). All entry points into SessionView go
+    /// through here so the default is always no-focus, not the model cell.
+    fn enter_session_view(&mut self) {
+        self.session_header_focus = SESSION_HEADER_FOCUS_NONE;
+        self.mode = Mode::SessionView;
     }
 
     /// After `connect_by_cwd`, look up the saved model for the current project
@@ -332,7 +341,7 @@ impl App {
                                     self.rpc.set_displayed_cost(cost, last_tokens);
                                     self.session_scroll_offset = 0.0;
                                     self.session_pending_auto_scroll = true;
-                                    self.mode = Mode::SessionView;
+                                    self.enter_session_view();
                                 }
                             } else if has_all_sessions && cursor == visible_sessions {
                                 // "All Sessions (NN)" → SessionsView
@@ -374,7 +383,7 @@ impl App {
                     // Return to the screen we came from
                     if self.model_selector_from_session {
                         self.model_selector_from_session = false;
-                        self.mode = Mode::SessionView;
+                        self.enter_session_view();
                     } else {
                         self.mode = Mode::Dashboard;
                     }
@@ -382,7 +391,7 @@ impl App {
                 if back {
                     if self.model_selector_from_session {
                         self.model_selector_from_session = false;
-                        self.mode = Mode::SessionView;
+                        self.enter_session_view();
                     } else {
                         self.mode = Mode::Dashboard;
                     }
@@ -404,7 +413,7 @@ impl App {
                         self.rpc.set_displayed_cost(cost, last_tokens);
                         self.session_scroll_offset = 0.0;
                         self.session_pending_auto_scroll = true;
-                        self.mode = Mode::SessionView;
+                        self.enter_session_view();
                     }
                 }
                 if back {
@@ -459,9 +468,9 @@ impl App {
                     }
                 }
                 if back {
-                    if self.session_header_focus > 0 {
-                        // B clears focus first
-                        self.session_header_focus = 0;
+                    if self.session_header_focus != SESSION_HEADER_FOCUS_NONE {
+                        // B clears focus to "none" first
+                        self.session_header_focus = SESSION_HEADER_FOCUS_NONE;
                     } else {
                         self.mode = Mode::Dashboard;
                     }
@@ -760,7 +769,7 @@ impl App {
                     }
                     self.text_followup_buffer = None;
                     self.text_edit_needs_focus = false;
-                    self.mode = Mode::SessionView;
+                    self.enter_session_view();
                 }
             }
         }
@@ -1061,7 +1070,7 @@ impl App {
                                 self.rpc.send_steer(&pending_text);
                                 self.session_scroll_offset = 0.0;
                                 self.session_auto_scroll_bottom = true;
-                                self.mode = Mode::SessionView;
+                                self.enter_session_view();
                             }
                             1 => {
                                 // Follow-up — queue for after agent finishes
@@ -1074,12 +1083,12 @@ impl App {
                                 self.rpc.send_message(&pending_text);
                                 self.session_scroll_offset = 0.0;
                                 self.session_auto_scroll_bottom = true;
-                                self.mode = Mode::SessionView;
+                                self.enter_session_view();
                             }
                             2 => {
                                 // Save As Draft — save text and return to SessionView
                                 self.followup_draft = Some(pending_text);
-                                self.mode = Mode::SessionView;
+                                self.enter_session_view();
                             }
                             _ => {}
                         }
@@ -1165,7 +1174,7 @@ impl App {
                                                 self.rpc.start_session(&current_text);
                                                 self.session_scroll_offset = 0.0;
                                                 self.session_auto_scroll_bottom = true;
-                                                self.mode = Mode::SessionView;
+                                                self.enter_session_view();
                                             }
                                         }
                                         InputMenuTarget::FollowUp => {
@@ -1194,7 +1203,7 @@ impl App {
                                                     self.rpc.send_message_smart(&current_text);
                                                     self.session_scroll_offset = 0.0;
                                                     self.session_auto_scroll_bottom = true;
-                                                    self.mode = Mode::SessionView;
+                                                    self.enter_session_view();
                                                 }
                                             }
                                         }
@@ -2494,8 +2503,8 @@ fn key_back_str() -> &'static str {
 /// instead of overflowing past the HintBar.
 fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &str, needs_focus: &mut bool) {
     let avail_h = ui.available_height().max(1.0);
-    let font_size = FONTS.ui.text_input_size();
-    let font_id = egui::FontId::proportional(font_size);
+    let font_size = FONTS.msg.text_input_size();    
+    let font_id = egui::FontId::new(font_size, egui::FontFamily::Name(FONTS.msg.regular.family.into()));
 
     // Use egui's REAL row height (not an approximation like font_size * 1.4)
     // so that desired_rows maps to the exact pixel height egui will allocate.
@@ -2503,11 +2512,15 @@ fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &st
     // vertically (2 top + 2 bottom), which we subtract from the available height.
     let row_height = ui.fonts(|f| f.row_height(&font_id));
     let margin_v = 4.0; // TextEdit default vertical margin
-    // +1 compensates for floor() rounding loss and the margin so the field
-    // fills all the way to the bottom. max_height on the ScrollArea prevents
-    // overflow past the HintBar.
-    let avail_for_rows = avail_h.max(row_height);
-    let rows = (((avail_for_rows - margin_v) / row_height).ceil() as usize).max(1);
+    // Extra top padding to prevent hint_text from being clipped at the top
+    // by the ScrollArea. The hint_text galley can be slightly taller than
+    // row_height (e.g. due to fallback font metrics for characters like '…'),
+    // causing the top pixels to extend above the visible area. After typing
+    // the first character the actual text galley replaces the hint and the
+    // layout stabilises — this padding ensures it starts correctly.
+    let top_pad = 2.0;
+    let avail_for_rows = (avail_h - top_pad).max(row_height);
+    let rows = (((avail_for_rows - margin_v) / row_height).floor() as usize).max(1);
 
     // egui 0.29's TextEdit has no per-widget background setter, so drive
     // it through the visuals: `extreme_bg_color` is the deep background
@@ -2525,6 +2538,7 @@ fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &st
         .max_height(avail_h)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.add_space(top_pad);
             if let Some(text) = buffer.as_mut() {
                 let id = egui::Id::new("text_edit_fill");
                 let response = egui::TextEdit::multiline(text)

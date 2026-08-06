@@ -452,6 +452,13 @@ pub struct PiRpcClient {
     /// is replaced by old messages.
     pending_prompt: Option<String>,
 
+    /// A prompt stashed while `new_session` is being processed by PI.
+    /// `start_session` sends `new_session` first (to create a fresh PI session),
+    /// then waits for the response before sending the actual `prompt`.
+    /// Without this, `prompt` would land as a new turn in the **existing**
+    /// PI session instead of a brand-new one.
+    pending_new_session_prompt: Option<String>,
+
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
@@ -507,6 +514,7 @@ impl PiRpcClient {
             pending_session_load: None,
             view_mode: false,
             pending_prompt: None,
+            pending_new_session_prompt: None,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
             dispatcher_host,
@@ -695,6 +703,12 @@ impl PiRpcClient {
     }
 
     /// Start a new session with the given prompt.
+    ///
+    /// Sends `new_session` first (so PI creates a fresh session file), then
+    /// stashes the prompt in `pending_new_session_prompt`. When PI responds
+    /// to `new_session`, `handle_response` picks up the stashed prompt and
+    /// sends it as `prompt` — which then lands in the **new** session, not
+    /// the previous one.
     pub fn start_session(&mut self, prompt: &str) {
         // Starting a live session cancels any pending historical-session load.
         self.pending_session_load = None;
@@ -753,12 +767,17 @@ impl PiRpcClient {
         self.assistant_msg_idx = Some(1); // index of the assistant message we'll append to
         self.display_state = DisplayState::Thinking; // agent is about to start working
 
-        // Send prompt command
-        let escaped = json_escape(prompt);
+        // Send `new_session` first — PI must create a fresh session file
+        // before we send the `prompt`.  The prompt is stashed in
+        // `pending_new_session_prompt` and dispatched by `handle_response`
+        // once PI confirms the new session.
+        self.pending_new_session_prompt = Some(prompt.to_string());
         let cmd = format!(
-            r#"{{"id":"req-{}","type":"prompt","message":"{}"}}"#,
-            self.next_req_id(), escaped
+            r#"{{"id":"req-{}","type":"new_session"}}"#,
+            self.next_req_id()
         );
+        eprintln!("[pi-rpc @{}ms] start_session: sending new_session (prompt={} chars)",
+                  self.elapsed_ms(), prompt.len());
         self.send_raw(&cmd);
     }
 
@@ -1795,6 +1814,40 @@ impl PiRpcClient {
                     eprintln!("[pi-rpc @{}ms] switch_session cancelled by extension", self.elapsed_ms());
                     self.loading_history = false;
                     self.pending_session_load = None;
+                }
+            }
+            Some("new_session") => {
+                // PI created a new session file — now send the stashed prompt.
+                // `start_session` sends `new_session` first, then waits for
+                // this response before dispatching the actual `prompt`.
+                let cancelled = json_extract_object(json, "data")
+                    .map(|d| json_bool_field(&d, "cancelled"))
+                    .unwrap_or(false);
+                if !cancelled {
+                    if let Some(prompt) = self.pending_new_session_prompt.take() {
+                        let escaped = json_escape(&prompt);
+                        let cmd = format!(
+                            r#"{{"id":"req-{}","type":"prompt","message":"{}"}}"#,
+                            self.next_req_id(), escaped
+                        );
+                        eprintln!("[pi-rpc @{}ms] new_session OK — sending prompt ({} chars)",
+                                  self.elapsed_ms(), prompt.len());
+                        self.send_raw(&cmd);
+                    } else {
+                        eprintln!("[pi-rpc @{}ms] new_session OK — no pending prompt", self.elapsed_ms());
+                    }
+                } else {
+                    eprintln!("[pi-rpc @{}ms] new_session cancelled by extension — prompt dropped", self.elapsed_ms());
+                    self.pending_new_session_prompt = None;
+                    // Mark the local session as done with an error message
+                    if let Some(ref mut session) = self.current_session {
+                        session.status = SessionStatus::Done;
+                        session.messages.push(Message {
+                            role: MessageRole::System,
+                            content: "New session cancelled by extension.".into(),
+                        });
+                    }
+                    self.display_state = DisplayState::Done;
                 }
             }
             Some("set_model") => {

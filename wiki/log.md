@@ -8,6 +8,25 @@ tags: [log, meta]
 > Хронология событий wiki: ingest, query, lint, commit.
 > Append-only, новые записи — сверху.
 
+## 2026-08-07 — Fix: +New Session создавал follow-up в старой сессии вместо новой
+- **Проблема**: при выборе +New Session в Dashboard и вводе промпта, промпт отправлялся как follow-up в последнюю сессию, а не в новую.
+- **Причина**: `start_session()` отправлял только `prompt` (type: "prompt"), но по RPC протоколу PI для создания новой сессии нужна сначала команда `new_session`. Без неё `prompt` интерпретируется как новый turn в текущей сессии.
+- **Фикс**:
+  - `session.rs`: добавлено поле `pending_new_session_prompt: Option<String>`.
+  - `session.rs`: `start_session()` теперь отправляет `new_session` и сохраняет промпт в pending.
+  - `session.rs`: в `handle_response` добавлен обработчик `new_session` — при успешном ответе отправляет сохранённый `prompt`; при отмене extension — показывает ошибку.
+  - `wiki/pi_rpc_protocol.md`: обновлён маппинг `start_session` → `new_session` → `prompt`.
+- **Файлы:** src/session.rs, wiki/pi_rpc_protocol.md
+
+## 2026-08-07 — Fix: SessionView default header focus = none (не model name)
+- **Проблема**: при входе в SessionView по умолчанию фокус стоял на ячейке model name в header (жёлтая рамка), хотя пользователь хочет нейтральное состояние.
+- **Фикс**: 
+  - `theme.rs`: добавлена константа `SESSION_HEADER_FOCUS_NONE: usize = 2`.
+  - `app.rs`: начальное `session_header_focus` = `SESSION_HEADER_FOCUS_NONE` (было `0` = model).
+  - `app.rs`: новый хелпер `enter_session_view()`, сбрасывающий фокус в «none» и выставляющий `Mode::SessionView`. Все переходы в SessionView (из Dashboard, ModelSelector, SessionsView, TextInput и др.) заменены на хелпер — каждое посещение сессии начинается без подсветки.
+  - `app.rs`: B/Back в SessionView теперь сбрасывает фокус в «none» (было в `0` = model), а уже из «none» B → Dashboard.
+- **Файлы:** src/app.rs, src/theme.rs
+
 ## 2026-08-07 — Fix: повторный выбор проекта больше не зависает
 - **Проблема**: при возврате из Dashboard в ProjectSelector и повторном выборе того же проекта приложение зависало на несколько секунд.
 - **Причина**: `connect_by_cwd` без проверки рвал рабочую TCP-связь с реле (`stream = None`), запускал `dispatcher_harness_request` (блокирующий TCP) и `TcpStream::connect_timeout` (5s timeout) на UI-потоке. Реле успевало обнаружить разрыв, обработать stale-подключение от `port_listening` (dispatcher) и заново сканировать сессии — всё это блокировало UI.

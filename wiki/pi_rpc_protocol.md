@@ -444,7 +444,7 @@ Relay читает init (3s timeout), извлекает `cwd` и `pi_cmd`, за
 | PiRpcClient метод | RPC команда | Комментарий |
 |---|---|---|
 | `new()` | TCP connect | Инициализация |
-| `start_session(prompt)` | `prompt` | + events до `agent_settled` |
+| `start_session(prompt)` | `new_session` → `prompt` | Сначала `new_session`, после response — `prompt` |
 | `send_prompt(content)` | `prompt` | Новый turn в существующей сессии |
 | `send_message(content)` | `follow_up` | Только если агент работает |
 | `poll()` | Читать stdout lines | text_delta → append, agent_settled → Done |

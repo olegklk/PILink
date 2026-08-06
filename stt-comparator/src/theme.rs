@@ -108,6 +108,8 @@ pub struct MsgFonts {
     /// × bold.base — inline bold inside paragraphs (e.g. **bold**).
     /// Separate from `assistant` so bold can be tuned independently.
     pub inline_bold: f32,
+    /// Mac text-input field (TextEdit multiline). Scaled relative to main.
+    pub text_input: f32,
     // Markdown heading scales — × bold.base.
     pub heading_h1: f32,
     pub heading_h2: f32,
@@ -125,6 +127,8 @@ impl MsgFonts {
     pub fn body_size(&self) -> f32 { self.regular.size(self.assistant) }
     /// Mono text size for code blocks.
     pub fn mono_size(&self) -> f32 { self.mono.size(self.code) }
+    /// Text Input size.
+    pub fn text_input_size(&self) -> f32 { self.regular.size(self.text_input) }
     /// Heading text size for H1, H2, H3 in markdown.
     pub fn heading_size(&self) -> f32 { self.heading.size(self.code) }
 }
@@ -246,6 +250,7 @@ pub const FONTS: FontConfig = FontConfig {
         code:       1.3,    
         inline_code: 1.5,   // × regular.base (Monospace renders larger visually)
         inline_bold: 1.5,   // × bold.base (same as regular body by default)
+        text_input: 1.8,   // × bold.base (same as regular body by default)
         heading_h1: 2.0,
         heading_h2: 1.8,
         heading_h3: 1.6,
@@ -437,6 +442,9 @@ pub const SESSION_HEADER_PAD: f32 = 6.0;
 pub const SESSION_HEADER_GAP: f32 = 4.0;
 /// Number of focusable zones in the session header (model, thinking, none).
 pub const SESSION_HEADER_FOCUS_COUNT: usize = 3;
+/// Index of the "no focus" zone — no header cell is highlighted.
+/// Used as the default whenever SessionView is entered.
+pub const SESSION_HEADER_FOCUS_NONE: usize = 2;
 
 // ── Dialog / overlay ────────────────────────────────────────────────────
 
