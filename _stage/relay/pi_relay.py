@@ -401,7 +401,7 @@ def _flush_leftover_and_scan(pty_master, sock, init_leftover, pi_cwd):
             print(f"[relay] Session scan failed: {e}")
 
 
-def _bridge_loop(pty_master, sock, pid):
+def _bridge_loop(pty_master, sock, pid, pi_cwd=None):
     """Select-loop bridging PTY master ↔ socket. Returns when the TCP client
     disconnects or PI exits. Returns True if PI is still alive afterwards.
 
@@ -461,6 +461,26 @@ def _bridge_loop(pty_master, sock, pid):
                             # Check if this is a relay-handled command
                             try:
                                 cmd = json.loads(line.strip())
+                                if cmd.get('type') == 'refresh_sessions':
+                                    # Client requests a fresh session list —
+                                    # rescan the session dir and send init_sessions.
+                                    req_id = cmd.get('id', '')
+                                    print(f"[relay] refresh_sessions request (id={req_id}) — rescanning")
+                                    if pi_cwd:
+                                        try:
+                                            sock.setblocking(True)
+                                            scan_and_send_sessions(sock, pi_cwd)
+                                        finally:
+                                            sock.setblocking(False)
+                                    else:
+                                        # No cwd — send empty list
+                                        msg = json.dumps({"type": "init_sessions", "entries": []}) + '\n'
+                                        sock.setblocking(True)
+                                        try:
+                                            sock.sendall(msg.encode())
+                                        finally:
+                                            sock.setblocking(False)
+                                    continue  # skip — don't forward to PI
                                 if cmd.get('type') == 'session_messages':
                                     # Handle locally — read session file and respond
                                     file_path = cmd.get('file', '')
@@ -559,7 +579,7 @@ def relay_with_pty(pty_master, pty_slave_fd, sock, pi_cmd_parts, pi_cwd=None):
     sock.setblocking(True)
     _flush_leftover_and_scan(pty_master, sock, init_leftover, pi_cwd)
     sock.setblocking(False)
-    child_alive = _bridge_loop(pty_master, sock, pid)
+    child_alive = _bridge_loop(pty_master, sock, pid, pi_cwd)
     _reap_pi(pid, child_alive)
 
 
@@ -712,7 +732,7 @@ def main():
                     conn.setblocking(True)
                     _flush_leftover_and_scan(master_fd, conn, init_leftover, scan_cwd)
                     conn.setblocking(False)
-                    child_alive = _bridge_loop(master_fd, conn, pid)
+                    child_alive = _bridge_loop(master_fd, conn, pid, scan_cwd)
                     if child_alive:
                         print(f"[relay] Connection #{client_no} closed; PI kept warm")
                     else:

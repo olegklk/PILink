@@ -8,15 +8,77 @@ tags: [log, meta]
 > Хронология событий wiki: ingest, query, lint, commit.
 > Append-only, новые записи — сверху.
 
+## 2026-08-07 — Fix: ES сервис называется `essway`, не `emulationstation`
+
+**Проблема**: `systemctl restart emulationstation` → `Unit emulationstation.service not found`
+**Решение**: правильный сервис — `essway.service` (EmulationStation-with-Sway). Обновлены все wiki-страницы и `pi-deploy`.
+
+Также выяснено: ES показывает `cover.png` (из `gameinfo.xml`), а не `screenshot.png`. Добавлено `cp screenshot.png → cover.png` в deploy-скрипт.
+
+## 2026-08-07 — Improve: pi-deploy авто-детект USB/WiFi транспорта
+
+**Изменение**: `pi-deploy` превращён из алиаса в shell-функцию с авто-определением транспорта.
+- `ping -c 1 -W 1 192.168.44.2` → USB (CDC-NCM через `en13`), быстрее и стабильнее
+- Fallback → WiFi (`192.168.1.209`)
+- Также обновлён порт-конфиг (README, port.json, gameinfo.xml, gamelist.xml, screenshot.png)
+- Также применён hardlinks fix (2 файла вместо 6)
+
+Обновлены wiki: `system_startup.md`, `device_cheatsheet.md`
+
+## 2026-08-07 — Lint: деплой — все 6 "копий" PI-Link.sh это hardlinks на 2 файла
+
+**Открытие**: inode analysis показал что все 6 локаций PI-Link.sh — это не отдельные файлы, а hardlinks на 2 реальных:
+- `/roms` → симлинк на `/storage/roms`
+- inode 851985: `/storage/roms/ports/PI-Link.sh` (корневой, запускается ES) + 2 hardlink-а
+- inode 75453: `/storage/roms/ports/pilink/PI-Link.sh` (подпапка) + 2 hardlink-а
+
+**Действие**: обновлены wiki-страницы `device_cheatsheet` и `system_startup` — деплой упрощён с цикла по 6 локаций на обновление 2 реальных файлов. Алиас `pi-deploy` тоже обновлён.
+
+## 2026-08-08 — Fix: Esc не работает на экранах TextInput / NewSession (после ввода текста)
+
+**Проблема**: На Mac в режимах TextInput и NewSession Esc переставал работать
+**после ввода хотя бы одного символа**. Tab (меню) работал, Clear из меню
+восстанавливал Esc. До ввода текста Esc работал нормально.
+
+**Корень бага**: `handle_dialog_keys()` использовал `std::mem::replace(&mut self.dialog, Dialog::None)`
+безусловно — диалог `ExitSaveDraft` закрывался на **первом же кадре**,
+даже если пользователь не нажал ни Yes ни No. Диалог мелькал один кадр
+и исчезал без действия. Esc при этом не закрывал экран.
+
+Flow бага:
+1. Пользователь вводит текст → `text_input_buffer` не пустой
+2. Esc → `back = true` → `self.dialog = ExitSaveDraft` (т.к. текст не пустой)
+3. Кадр N+1: `handle_dialog_keys` → `mem::replace` закрывает диалог → `yes=false, no=false` → ничего
+4. Диалог мелькает один кадр и исчезает. Экран остаётся открытым.
+
+До ввода текста Esc работал потому что выход был прямой (без диалога):
+`current_text` пустой → `mode = Dashboard` сразу.
+
+**Фикс**: Диалог `ExitSaveDraft` удалён полностью. Теперь Esc на экранах
+ввода всегда авто-сохраняет draft (если текст не пустой) и выходит сразу —
+без подтверждения. Тот же паттерн, что уже работал в TextInput.
+Также добавлен guard `if !yes && !no { return; }` в `handle_dialog_keys()`
+для защиты от аналогичного бага с `ClearConfirm`.
+
+**Изменения**:
+- Удалён `Dialog::ExitSaveDraft` (enum variant + handler + renderer)
+- Удалён `DIALOG_WIDTH_DRAFT` (unused)
+- `Mode::NewSession` back handler: авто-сохранение draft + выход
+- `handle_dialog_keys`: guard перед `mem::replace`
+
 ## 2026-08-07 — Fix: +New Session создавал follow-up в старой сессии вместо новой
 - **Проблема**: при выборе +New Session в Dashboard и вводе промпта, промпт отправлялся как follow-up в последнюю сессию, а не в новую.
-- **Причина**: `start_session()` отправлял только `prompt` (type: "prompt"), но по RPC протоколу PI для создания новой сессии нужна сначала команда `new_session`. Без неё `prompt` интерпретируется как новый turn в текущей сессии.
-- **Фикс**:
+- **Причина 1**: `start_session()` отправлял только `prompt` (type: "prompt"), но по RPC протоколу PI для создания новой сессии нужна сначала команда `new_session`. Без неё `prompt` интерпретируется как новый turn в текущей сессии.
+- **Фикс 1**:
   - `session.rs`: добавлено поле `pending_new_session_prompt: Option<String>`.
   - `session.rs`: `start_session()` теперь отправляет `new_session` и сохраняет промпт в pending.
-  - `session.rs`: в `handle_response` добавлен обработчик `new_session` — при успешном ответе отправляет сохранённый `prompt`; при отмене extension — показывает ошибку.
-  - `wiki/pi_rpc_protocol.md`: обновлён маппинг `start_session` → `new_session` → `prompt`.
-- **Файлы:** src/session.rs, wiki/pi_rpc_protocol.md
+  - `session.rs`: в `handle_response` добавлен обработчик `new_session` — при успешном ответе отправляет сохранённый `prompt`.
+- **Причина 2**: после создания новой сессии список сессий в Dashboard не обновлялся — `init_sessions` отправляется relay только при подключении.
+- **Фикс 2**:
+  - `pi_relay.py`: добавлена relay-local команда `refresh_sessions` — relay перехватывает её и отправляет свежий `init_sessions`. `pi_cwd` передаётся в `_bridge_loop`.
+  - `session.rs`: добавлен метод `refresh_session_history()` — отправляет `refresh_sessions` relay.
+  - `session.rs`: `handle_agent_settled()` вызывает `refresh_session_history()` после каждого завершения работы агента.
+- **Файлы:** src/session.rs, src/app.rs, _stage/relay/pi_relay.py, wiki/pi_rpc_protocol.md
 
 ## 2026-08-07 — Fix: SessionView default header focus = none (не model name)
 - **Проблема**: при входе в SessionView по умолчанию фокус стоял на ячейке model name в header (жёлтая рамка), хотя пользователь хочет нейтральное состояние.

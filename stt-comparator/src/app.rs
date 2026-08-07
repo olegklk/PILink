@@ -36,8 +36,6 @@ const WARMUP_SECS: f32 = 3.0;
 // ── Dialog dimensions ─────────────────────────────────────────────
 /// Width of the "clear input" confirmation dialog.
 const DIALOG_WIDTH_CLEAR: f32 = 360.0;
-/// Width of the "save draft" confirmation dialog.
-const DIALOG_WIDTH_DRAFT: f32 = 380.0;
 
 // ── Mode enum ───────────────────────────────────────────────────────────
 
@@ -58,7 +56,6 @@ pub enum Mode {
 enum Dialog {
     None,
     ClearConfirm { target: ClearTarget },
-    ExitSaveDraft,
     /// Context menu for a project in the ProjectSelector list.
     /// `project_index` — index into `recent_projects()`.
     /// `menu` — stateful widget that owns cursor and reads keyboard input.
@@ -303,13 +300,22 @@ impl App {
 
         match &self.mode {
             Mode::Dashboard => {
-                // Tab cycles focus: Model → Sessions → NewSession → Model
-                if tab {
-                    self.dashboard.cycle_focus();
+                let history_count = self.rpc.session_history().len();
+
+                // Focus cycling:
+                //   Mac      : Tab → cycle forward (unchanged)
+                //   Anbernic : → = cycle forward, ← = cycle backward
+                match crate::platform::current() {
+                    crate::platform::Platform::Mac => {
+                        if tab { self.dashboard.cycle_focus(history_count); }
+                    }
+                    crate::platform::Platform::Anbernic => {
+                        if right { self.dashboard.cycle_focus(history_count); }
+                        if left { self.dashboard.cycle_focus_backward(history_count); }
+                    }
                 }
 
-                // Up/Down with boundary crossing between sections
-                let history_count = self.rpc.session_history().len();
+                // Up/Down navigate within sessions (Anbernic) or with boundary crossing (Mac)
                 if up {
                     self.dashboard.focus_up(history_count);
                 }
@@ -355,6 +361,14 @@ impl App {
                                 self.text_edit_needs_focus = true;
                                 self.mode = Mode::NewSession;
                             }
+                        }
+                        DashboardSection::NewSession => {
+                            // Anbernic: dedicated focus stop for "+New Session"
+                            let text = self.draft.take().unwrap_or_default();
+                            self.new_session_input = Some(VoiceInput::new_with_text(&text));
+                            self.text_input_buffer = Some(text);
+                            self.text_edit_needs_focus = true;
+                            self.mode = Mode::NewSession;
                         }
                     }
                 }
@@ -437,9 +451,27 @@ impl App {
                     self.session_auto_scroll_bottom = false;
                 }
                 if page_down { self.session_scroll_offset += self.session_page_step; }
-                // Tab = cycle focus through interactive header zones
-                if tab {
-                    self.session_header_focus = (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
+                // Focus cycling through interactive header zones:
+                //   Mac      : Tab → cycle forward (unchanged)
+                //   Anbernic : → = cycle forward, ← = cycle backward
+                match crate::platform::current() {
+                    crate::platform::Platform::Mac => {
+                        if tab {
+                            self.session_header_focus = (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
+                        }
+                    }
+                    crate::platform::Platform::Anbernic => {
+                        if right {
+                            self.session_header_focus = (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
+                        }
+                        if left {
+                            if self.session_header_focus == 0 {
+                                self.session_header_focus = SESSION_HEADER_FOCUS_COUNT - 1;
+                            } else {
+                                self.session_header_focus -= 1;
+                            }
+                        }
+                    }
                 }
                 if toggle {
                     // A on focused zone → zone-specific action
@@ -499,16 +531,17 @@ impl App {
                         target: InputMenuTarget::NewSession,
                     };
                 } else if back {
+                    // Auto-save as draft if text exists, then exit
                     let current_text = self.current_input_text();
                     if !current_text.is_empty() {
-                        self.dialog = Dialog::ExitSaveDraft;
-                    } else {
-                        if let Some(mut vi) = self.new_session_input.take() {
-                            vi.kill_server();
-                        }
-                        self.text_input_buffer = None;
-                        self.mode = Mode::Dashboard;
+                        self.draft = Some(current_text);
                     }
+                    if let Some(mut vi) = self.new_session_input.take() {
+                        vi.kill_server();
+                    }
+                    self.text_input_buffer = None;
+                    self.text_edit_needs_focus = false;
+                    self.mode = Mode::Dashboard;
                 }
             }
             Mode::ProjectSelector => {
@@ -567,8 +600,14 @@ impl App {
                     }
                 }
 
-                // Tab = open global Settings menu (stop-on-exit, theme, host IP).
-                if tab {
+                // Open global Settings menu (stop-on-exit, theme, host IP).
+                //   Mac      : Tab  (unchanged)
+                //   Anbernic : X    (submit key)
+                let settings_open = match crate::platform::current() {
+                    crate::platform::Platform::Mac => tab,
+                    crate::platform::Platform::Anbernic => submit,
+                };
+                if settings_open {
                     // Start cursor on the first enabled item (Stop harness on exit).
                     self.dialog = Dialog::Settings {
                         menu: context_menu::ContextMenu::with_cursor(0),
@@ -596,8 +635,14 @@ impl App {
                 let current_time = ctx.input(|i| i.time);
                 let editing = self.osk_state.is_editing();
 
-                // ── Tab toggle: keyboard mode ↔ edit mode ──────────────────
-                if tab {
+                // ── Toggle: keyboard mode ↔ edit mode ─────────────────────
+                //   Mac      : Tab  (unchanged)
+                //   Anbernic : R1   (PageDown key)
+                let edit_toggle = match crate::platform::current() {
+                    crate::platform::Platform::Mac => tab,
+                    crate::platform::Platform::Anbernic => page_down,
+                };
+                if edit_toggle {
                     self.osk_state.toggle_mode();
                     self.osk_state.cancel_a_press();
                     self.osk_state.clear_held();
@@ -803,6 +848,13 @@ impl App {
             }
         });
 
+        // BUGFIX: Only close dialog if user actually pressed yes or no.
+        // Previously mem::replace ran every frame, closing the dialog
+        // on the very first frame even without any key press — the dialog
+        // would flash for one frame and disappear with no action taken.
+        if !yes && !no {
+            return; // keep dialog open, wait for user input
+        }
         match std::mem::replace(&mut self.dialog, Dialog::None) {
             Dialog::ClearConfirm { target } => {
                 if yes {
@@ -822,28 +874,7 @@ impl App {
                     // Just close dialog, no action
                 }
             }
-            Dialog::ExitSaveDraft => {
-                if yes {
-                    // Save draft and exit
-                    let text = self.current_input_text();
-                    self.draft = Some(text);
-                    if let Some(mut vi) = self.new_session_input.take() {
-                        vi.kill_server();
-                    }
-                    self.text_input_buffer = None;
-                    self.text_edit_needs_focus = false;
-                    self.mode = Mode::Dashboard;
-                }
-                if no {
-                    // Discard and exit
-                    if let Some(mut vi) = self.new_session_input.take() {
-                        vi.kill_server();
-                    }
-                    self.text_input_buffer = None;
-                    self.text_edit_needs_focus = false;
-                    self.mode = Mode::Dashboard;
-                }
-            }
+
             Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. } | Dialog::Settings { .. } => {
                 // Unreachable — early return above prevents context menus from entering mem::replace.
             }
@@ -943,37 +974,7 @@ impl App {
                         });
                     });
             }
-            Dialog::ExitSaveDraft => {
-                egui::Window::new("save_draft")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                    .frame(
-                        egui::Frame::default()
-                            .fill(PANEL_BG)
-                            .stroke(egui::Stroke::new(DIALOG_BORDER_W, ACCENT_YELLOW))
-                            .rounding(egui::Rounding::same(DIALOG_ROUNDING))
-                            .inner_margin(egui::Margin::same(DIALOG_PADDING)),
-                    )
-                    .title_bar(false)
-                    .show(ctx, |ui| {
-                        ui.set_width(DIALOG_WIDTH_DRAFT);
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                egui::RichText::new("Сохранить в черновик?")
-                                    .color(WHITE)
-                                    .size(FONTS.ui.main_size())
-                                    .strong(),
-                            );
-                            ui.add_space(DIALOG_TITLE_HINT_GAP);
-                            ui.label(
-                                egui::RichText::new("A: Да (сохранить)  B: Нет (отменить)")
-                                    .color(MUTED)
-                                    .size(FONTS.ui.dim_size()),
-                            );
-                        });
-                    });
-            }
+
             Dialog::ProjectManage { .. } => {
                 let path = self.project_manage_path.as_deref().unwrap_or("");
                 let name = std::path::Path::new(path)

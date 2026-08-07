@@ -8,8 +8,8 @@
     "items_opt": null,
     "attr": {
         "title": "PI Link",
-        "desc": "On-device Russian streaming speech-to-text using the sherpa-onnx Zipformer int8 quantized model. Records from the USB mic and shows recognized text in real time as you speak.",
-        "inst": "Ready to run. Requires sherpa-onnx models installed in /storage/sherpa-onnx and a USB microphone.",
+        "desc": "AI coding assistant interface. Connects to a Mac running PI agent via dispatcher relay over local network. Full conversational UI with markdown, sessions, project switching, and model selection — all from gamepad.",
+        "inst": "Requires Mac on the same network running pi_dispatcher.py (port 9900). WiFi or USB CDC-NCM connection.",
         "genres": [
             "utility"
         ],

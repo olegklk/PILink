@@ -3,7 +3,7 @@
   <game>
     <path>./PI-Link.sh</path>
     <name>PI Link</name>
-    <desc>On-device Russian streaming speech-to-text using the sherpa-onnx Zipformer int8 quantized model. Records from the USB mic and shows recognized text in real time as you speak.</desc>
+    <desc>AI coding assistant interface. Connects to a Mac running PI agent via dispatcher relay. Full conversational UI with markdown, sessions, project switching, and model selection.</desc>
     <releasedate>20260722T000000</releasedate>
     <developer>PIAssistent</developer>
     <publisher>PIAssistent</publisher>

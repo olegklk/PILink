@@ -222,13 +222,22 @@ impl HintBar {
 //
 // Every scrollable screen also advertises pageUp / pageDown.
 
-/// Switch / Select / Exit — used by Dashboard.
+/// Dashboard hint bar.
+///   Mac      : [Tab] Switch [Enter] Select [Esc] Exit  (unchanged)
+///   Anbernic : [A] Open   [←→] Tab     [B] Back
 pub fn hint_navigate() -> Vec<HintButton> {
-    vec![
-        HintButton::new(key_switch(), "Switch"),
-        HintButton::new(key_select(), "Select"),
-        HintButton::new(key_back(), "Exit")
-    ]
+    match platform::current() {
+        Platform::Anbernic => vec![
+            HintButton::new("A", "Open"),
+            HintButton::new("←→", "Tab"),
+            HintButton::new("B", "Back"),
+        ],
+        Platform::Mac => vec![
+            HintButton::new(key_select(), "Open"),
+            HintButton::new(key_switch(), "Tab"),
+            HintButton::new(key_back(), "Back"),
+        ],
+    }
 }
 
 /// Select / Back — used by SessionsView.
@@ -239,7 +248,7 @@ pub fn hint_sessions() -> Vec<HintButton> {
     ]
 }
 
-/// Select / Back / pageUp / pageDown — used by ModelSelector, SessionView.
+/// Select / Back / pageUp / pageDown — used by ModelSelector.
 pub fn hint_select_back() -> Vec<HintButton> {
     vec![
         HintButton::new(key_select(), "Select"),
@@ -259,15 +268,26 @@ pub fn hint_scroll_back() -> Vec<HintButton> {
     ]
 }
 
-/// Text / Back / pageUp / pageDown — used by SessionView with text input.
+/// SessionView hint bar (with text/prompt input).
+///   Mac      : [A] Text  [Tab] Model [Esc] Back [Q] pgUp [Z] pgDn  (unchanged)
+///   Anbernic : [A] Prompt [←→] Tab   [L1] PgUp  [R1] PgDn [B] Back
 pub fn hint_session_text() -> Vec<HintButton> {
-    vec![
-        HintButton::new("A", "Text"),
-        HintButton::new("Tab", "Model"),
-        HintButton::new(key_back(), "Back"),
-        HintButton::new(key_page_up(), "pgUp"),
-        HintButton::new(key_page_down(), "pgDn"),
-    ]
+    match platform::current() {
+        Platform::Anbernic => vec![
+            HintButton::new("A", "Prompt"),
+            HintButton::new("←→", "Tab"),
+            HintButton::new("L1", "PgUp"),
+            HintButton::new("R1", "PgDn"),
+            HintButton::new("B", "Back"),
+        ],
+        Platform::Mac => vec![
+            HintButton::new("A", "Prompt"),
+            HintButton::new("Tab", "Tab"),
+            HintButton::new(key_back(), "Back"),
+            HintButton::new(key_page_up(), "pgUp"),
+            HintButton::new(key_page_down(), "pgDn"),
+        ],
+    }
 }
 
 /// Rec. / Menu / Back / pageUp / pageDown — used by NewSession (voice).
@@ -304,20 +324,28 @@ pub fn hint_text_mac() -> Vec<HintButton> {
     ]
 }
 
-/// Select / Manage / Settings / Exit — used by ProjectSelector.
-///   Y            = open context menu (Stop / Open / Remove)
-///   Tab/Select   = open Settings (stop-on-exit toggle, theme, host IP)
-///   B/Esc        = exit (stopping spawned harnesses if the toggle is on)
+/// ProjectSelector hint bar.
+///   Mac      : [Enter] Select [Y] Manage [Tab] Settings [Esc] Exit  (unchanged)
+///   Anbernic : [A] Start   [X] Settings [Y] Manage    [B] Exit
 pub fn hint_project() -> Vec<HintButton> {
-    vec![
-        HintButton::new(key_select(), "Select"),
-        HintButton::new(key_clear(), "Manage"),
-        HintButton::new(key_switch(), "Settings"),
-        HintButton::new(key_back(), "Exit"),
-    ]
+    match platform::current() {
+        Platform::Anbernic => vec![
+            HintButton::new("A", "Open"),
+            HintButton::new("X", "Settings"),
+            HintButton::new("Y", "Manage"),
+            HintButton::new("B", "Exit"),
+        ],
+        Platform::Mac => vec![
+            HintButton::new(key_select(), "Open"),            
+            HintButton::new(key_switch(), "Settings"),
+            HintButton::new(key_clear(), "Manage"),
+            HintButton::new(key_back(), "Exit"),
+        ],
+    }
 }
 
 /// Select char / Backspace / Menu / Back — used by On-screen keyboard.
+/// (Legacy combined hint — prefer hint_keyboard_normal / hint_keyboard_edit.)
 pub fn hint_keyboard() -> Vec<HintButton> {
     vec![
         HintButton::new(key_select(), "Char"),
@@ -327,24 +355,45 @@ pub fn hint_keyboard() -> Vec<HintButton> {
     ]
 }
 
-/// Hints when inside the edit mode (cursor in the input field).
+/// On-screen keyboard — edit mode (cursor in the input field).
+///   Mac      : [Tab] Done [↑↓←→] Move [Y] Del [Enter] Char [X] Menu  (unchanged)
+///   Anbernic : [A] Char  [Y] Del      [X] Menu [R1] Done  [B] Back
 pub fn hint_keyboard_edit() -> Vec<HintButton> {
-    vec![
-        HintButton::new(key_edit(), "Done"),
-        HintButton::new("↑↓←→", "Move"),
-        HintButton::new(key_clear(), "Del"),
-        HintButton::new(key_select(), "Char"),
-        HintButton::new(key_submit(), "Menu"),
-    ]
+    match platform::current() {
+        Platform::Anbernic => vec![
+            HintButton::new("A", "Char"),
+            HintButton::new("Y", "Del"),
+            HintButton::new("X", "Menu"),
+            HintButton::new("R1", "Done"),
+            HintButton::new("B", "Back"),
+        ],
+        Platform::Mac => vec![
+            HintButton::new(key_edit(), "Done"),            
+            HintButton::new(key_clear(), "Del"),
+            HintButton::new(key_select(), "Char"),
+            HintButton::new(key_submit(), "Menu"),
+        ],
+    }
 }
 
-/// Hints when in keyboard mode (cursor on the keyboard).
+/// On-screen keyboard — normal mode (cursor on the keyboard grid).
+///   Mac      : [Tab] Edit [Enter] Char [Y] Del [X] Menu [Esc] Back  (unchanged)
+///   Anbernic : [A] Char  [Y] Del      [X] Menu [R1] Edit [B] Back
 pub fn hint_keyboard_normal() -> Vec<HintButton> {
-    vec![
-        HintButton::new(key_edit(), "Edit"),
-        HintButton::new(key_select(), "Char"),
-        HintButton::new(key_clear(), "Del"),
-        HintButton::new(key_submit(), "Menu"),
-        HintButton::new(key_back(), "Back"),
-    ]
+    match platform::current() {
+        Platform::Anbernic => vec![
+            HintButton::new("A", "Char"),
+            HintButton::new("Y", "Del"),
+            HintButton::new("X", "Menu"),
+            HintButton::new("R1", "Edit"),
+            HintButton::new("B", "Back"),
+        ],
+        Platform::Mac => vec![
+            HintButton::new(key_edit(), "Edit"),
+            HintButton::new(key_select(), "Char"),
+            HintButton::new(key_clear(), "Del"),
+            HintButton::new(key_submit(), "Menu"),
+            HintButton::new(key_back(), "Back"),
+        ],
+    }
 }

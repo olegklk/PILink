@@ -67,17 +67,13 @@ scp $SSH_OPTS stt-comparator/target/aarch64-unknown-linux-gnu/release/pi-link \
 scp $SSH_OPTS stt-comparator/port/PI-Link.sh $REMOTE:/roms/ports/PI-Link.sh
 scp $SSH_OPTS stt-comparator/port/pilink.gptk $REMOTE:/roms/ports/pilink/
 
-# Распространить PI-Link.sh во ВСЕ локации + обновить IP
+# Обновить IP + cover.png + перезапуск ES
 ssh $SSH_OPTS $REMOTE "
-OLD=\$(grep 'export PI_RPC_HOST' /roms/ports/PI-Link.sh | sed 's/.*=\"//;s/\"$//')
-for f in /roms/ports/PI-Link.sh /roms/ports/pilink/PI-Link.sh \\
-         /storage/roms/ports/PI-Link.sh /storage/roms/ports/pilink/PI-Link.sh \\
-         /storage/games-internal/roms/ports/PI-Link.sh \\
-         /storage/games-internal/roms/ports/pilink/PI-Link.sh; do
-  cp /roms/ports/PI-Link.sh \$f 2>/dev/null
-  sed -i \"s/\$OLD/$MAC_IP/\" \$f 2>/dev/null
-  chmod +x \$f 2>/dev/null
-done
+OLD=\$(grep 'export PI_RPC_HOST' /storage/roms/ports/PI-Link.sh | sed 's/.*=\"//;s/\"$//')
+sed -i \"s/\$OLD/$MAC_IP/\" /storage/roms/ports/PI-Link.sh /storage/roms/ports/pilink/PI-Link.sh
+chmod +x /storage/roms/ports/PI-Link.sh /storage/roms/ports/pilink/PI-Link.sh
+cp /roms/ports/pilink/screenshot.png /roms/ports/pilink/cover.png
+systemctl restart essway  # сервис называется essway (EmulationStation-with-Sway)
 "
 ```
 
@@ -98,26 +94,30 @@ scp $SSH_OPTS stt-comparator/target/aarch64-unknown-linux-gnu/release/pi-link \
 
 ### Структура файлов на устройстве
 
-⚠️ **На Anbernic есть несколько копий PI-Link.sh — ES запускает корневой!**
+⚠️ **Все 6 "копий" PI-Link.sh — это hardlinks на 2 реальных файла. Обновлять нужно только 2!**
 
-Mount points (разные устройства, не симлинки!):
-- `/roms/` — **основной** (EmulationStation ищет файлы здесь)
-- `/storage/roms/` — внешняя SD
-- `/storage/games-internal/roms/` — внутренняя память
+Проверено (inode analysis, 2026-08-07):
+- `/roms` → **симлинк** на `/storage/roms` (`lrwxrwxrwx /roms -> /storage/roms`)
+- Все 3 корневых `PI-Link.sh` — hardlinks (inode 851985):
+  - `/roms/ports/PI-Link.sh` (через symlink → /storage/roms)
+  - `/storage/roms/ports/PI-Link.sh` ← **реальный файл #1**
+  - `/storage/games-internal/roms/ports/PI-Link.sh` (hardlink)
+- Все 3 `pilink/PI-Link.sh` — hardlinks (inode 75453):
+  - `/roms/ports/pilink/PI-Link.sh` (через symlink → /storage/roms)
+  - `/storage/roms/ports/pilink/PI-Link.sh` ← **реальный файл #2**
+  - `/storage/games-internal/roms/ports/pilink/PI-Link.sh` (hardlink)
+
+`cp` перезаписывает через существующий inode (truncate+write), поэтому все hardlinks остаются синхронизированы. **Достаточно обновить только 2 уникальных файла** — остальные обновятся автоматически.
 
 ES recovery XML (`/storage/.config/emulationstation/recovery/ports/PI-Link.xml`):
 ```xml
-<path>./PI-Link.sh</path>  ← резолвится в /roms/ports/PI-Link.sh
+<path>./PI-Link.sh</path>  ← резолвится в /roms/ports/PI-Link.sh → /storage/roms/ports/PI-Link.sh
 ```
 
-**Пи-деплой пишет во все 6 локаций** чтобы не было рассинхрона:
+**Реально обновлять нужно только 2 файла** (остальные — hardlinks):
 ```
-/roms/ports/PI-Link.sh                            ← ЗАПУСКАЕТСЯ ES!
-/roms/ports/pilink/PI-Link.sh
-/storage/roms/ports/PI-Link.sh
-/storage/roms/ports/pilink/PI-Link.sh
-/storage/games-internal/roms/ports/PI-Link.sh
-/storage/games-internal/roms/ports/pilink/PI-Link.sh
+/storage/roms/ports/PI-Link.sh          ← ЗАПУСКАЕТСЯ ES! (inode 851985)
+/storage/roms/ports/pilink/PI-Link.sh   ← подпапка (inode 75453)
 ```
 
 Бинарь и ресурсы (только в подпапке pilink/):
@@ -127,10 +127,17 @@ ES recovery XML (`/storage/.config/emulationstation/recovery/ports/PI-Link.xml`)
 ├── pi-link.aarch64.bak  ← бэкап прошлой версии
 ├── pilink.gptk          ← маппинг геймпада → клавиши
 ├── port.json            ← метаданные PortMaster
-├── cover.png            ← обложка для EmulationStation
-├── screenshot.png       ← скриншот
-├── gameinfo.xml         ← описание
+├── cover.png            ← обложка для EmulationStation (ES показывает именно её!)
+├── screenshot.png       ← скриншот (должен = cover.png, ES игнорирует screenshot)
+├── gameinfo.xml         ← описание (image: ./pilink/cover.png)
+├── README.md            ← описание порта
 └── log.txt              ← последний лог запуска
+```
+
+⚠️ **ES показывает `cover.png`, а не `screenshot.png`!** После обновления `screenshot.png` нужно:
+```bash
+cp /roms/ports/pilink/screenshot.png /roms/ports/pilink/cover.png
+systemctl restart essway  # сервис называется essway (EmulationStation-with-Sway)
 ```
 
 ## Сборка для macOS (тестовый запуск)
@@ -164,7 +171,7 @@ PI_LINK_PLATFORM=anbernic ./stt-comparator/target/release/pi-link
 |---|---|
 | `pi-relay-up` | Запустить **dispatcher relay** (`pi_dispatcher.py --port 9900`) на Mac |
 | `pi-relay-kill` | Убить process на порту 9900 и освободить порт |
-| `pi-deploy` | **Одной командой:** cross-compile → kill old relay → scp бинаря → scp PI-Link.sh → распространить во все 6 локаций с обновлением IP → перезапуск **dispatcher** |
+| `pi-deploy` | **Функция с авто-детектом:** USB (CDC-NCM, `192.168.44.2`) приоритетнее WiFi (`192.168.1.209`). Cross-compile → scp → обновить IP в 2 реальных файлах → dispatcher. |
 
 > Полные команды и пояснения: [[system_startup]].
 

@@ -446,6 +446,7 @@ Relay читает init (3s timeout), извлекает `cwd` и `pi_cmd`, за
 | `new()` | TCP connect | Инициализация |
 | `start_session(prompt)` | `new_session` → `prompt` | Сначала `new_session`, после response — `prompt` |
 | `send_prompt(content)` | `prompt` | Новый turn в существующей сессии |
+| `refresh_session_history()` | `refresh_sessions` (relay-local) | Обновить список сессий в Dashboard |
 | `send_message(content)` | `follow_up` | Только если агент работает |
 | `poll()` | Читать stdout lines | text_delta → append, agent_settled → Done |
 | `set_model(model)` | `set_model` | Переключение модели |

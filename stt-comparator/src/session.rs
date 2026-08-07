@@ -554,6 +554,17 @@ impl PiRpcClient {
     // ── Public interface (same as before, plus new methods) ──
 
     pub fn state(&self) -> &RpcState { &self.state }
+
+    /// Short string describing the connection state (for diagnostic logging).
+    pub fn state_description(&self) -> String {
+        let s = match &self.state {
+            RpcState::Connected => "Connected".into(),
+            RpcState::Connecting => "Connecting".into(),
+            RpcState::Disconnected => "Disconnected".into(),
+            RpcState::Error(e) => format!("Error({})", e),
+        };
+        format!("{} stream={} view_mode={}", s, self.stream.is_some(), self.view_mode)
+    }
     pub fn current_model(&self) -> Option<&Model> { self.current_model.as_ref() }
     pub fn available_models(&self) -> &[Model] { &self.available_models }
     pub fn token_usage(&self) -> &TokenUsage { &self.token_usage }
@@ -600,6 +611,19 @@ impl PiRpcClient {
     /// Session history from the relay's init scan (newest first).
     pub fn session_history(&self) -> &[SessionEntry] { &self.history }
     pub fn has_history(&self) -> bool { !self.history.is_empty() }
+
+    /// Request a fresh session list from the relay.
+    ///
+    /// The relay sends `init_sessions` once on connect; this asks it to
+    /// rescan the session dir and send an updated list.  Call after a new
+    /// session is created (`start_session`) so the Dashboard shows it
+    /// without needing a full reconnect.
+    pub fn refresh_session_history(&mut self) {
+        if self.state == RpcState::Connected {
+            eprintln!("[pi-rpc @{}ms] requesting session history refresh", self.elapsed_ms());
+            self.send_raw(r#"{"id":"refresh-sessions","type":"refresh_sessions"}"#);
+        }
+    }
     /// True while historical session messages are being loaded from relay.
     pub fn is_loading_history(&self) -> bool { self.loading_history }
 
@@ -1697,6 +1721,9 @@ impl PiRpcClient {
         }
         // Refresh cumulative token/cost after each turn completes.
         self.send_raw(r#"{"id":"stats-refresh","type":"get_session_stats"}"#);
+        // Ask relay for a fresh session list so the Dashboard shows any
+        // newly-created session files without needing a full reconnect.
+        self.refresh_session_history();
     }
 
     fn handle_agent_end(&mut self, json: &str) {

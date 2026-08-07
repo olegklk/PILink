@@ -14,6 +14,7 @@
 use eframe::egui;
 
 use crate::hint_bar::{self, HintBar};
+use crate::platform::{self, Platform};
 use crate::screen_header::ScreenHeader;
 use crate::session::{PiRpcClient, SessionEntry};
 use crate::theme::*;
@@ -26,7 +27,8 @@ pub const DASHBOARD_MAX_SESSIONS: usize = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DashboardSection {
     ModelName,
-    Sessions,      // cursor within recent sessions list + "+New Session"
+    Sessions,      // cursor within recent sessions list
+    NewSession,    // "+New Session" button (Anbernic only as separate focus stop)
 }
 
 // ── Dashboard state ─────────────────────────────────────────────────────
@@ -46,17 +48,43 @@ impl Dashboard {
         }
     }
 
-    pub fn focused_section(&self) -> DashboardSection {
-        if self.focused == 0 {
-            DashboardSection::ModelName
-        } else {
-            DashboardSection::Sessions
+    /// Number of focus positions (platform-dependent).
+    ///   Mac      : 2 (ModelName, Sessions) — unchanged
+    ///   Anbernic : 3 (ModelName, Sessions, NewSession)
+    fn focus_count(&self, history_count: usize) -> usize {
+        match platform::current() {
+            Platform::Anbernic => {
+                // Only 3 positions if there are sessions to show;
+                // otherwise 2 (ModelName, NewSession).
+                if history_count > 0 { 3 } else { 2 }
+            }
+            Platform::Mac => 2,
         }
     }
 
-    /// Cycle focus forward: Model → Sessions → Model (Tab key).
-    pub fn cycle_focus(&mut self) {
-        self.focused = (self.focused + 1) % 2;
+    pub fn focused_section(&self) -> DashboardSection {
+        match self.focused {
+            0 => DashboardSection::ModelName,
+            1 => DashboardSection::Sessions,
+            _ => DashboardSection::NewSession, // 2+ on Anbernic
+        }
+    }
+
+    /// Cycle focus forward: Model → Sessions → NewSession → Model (Anbernic ←→).
+    /// On Mac: Model → Sessions → Model (Tab, unchanged).
+    pub fn cycle_focus(&mut self, history_count: usize) {
+        let count = self.focus_count(history_count);
+        self.focused = (self.focused + 1) % count;
+    }
+
+    /// Cycle focus backward (Anbernic ← key only).
+    pub fn cycle_focus_backward(&mut self, history_count: usize) {
+        let count = self.focus_count(history_count);
+        if self.focused == 0 {
+            self.focused = count - 1;
+        } else {
+            self.focused -= 1;
+        }
     }
 
     /// Get the visible session count (for cursor bounds).
@@ -67,38 +95,71 @@ impl Dashboard {
     }
 
     /// Move focus up — handles boundary crossing.
+    /// On Mac: boundary crossing between ModelName and Sessions (unchanged).
+    /// On Anbernic: ↑↓ only navigate within Sessions; no boundary crossing.
     pub fn focus_up(&mut self, history_count: usize) {
-        match self.focused_section() {
-            DashboardSection::Sessions => {
-                if self.session_cursor > 0 {
-                    self.session_cursor -= 1;
-                } else {
-                    // At top of sessions → go to ModelName
-                    self.focused = 0;
+        match platform::current() {
+            Platform::Anbernic => {
+                // ↑↓ only work within Sessions section
+                if self.focused_section() == DashboardSection::Sessions {
+                    if self.session_cursor > 0 {
+                        self.session_cursor -= 1;
+                    }
+                    // At top of sessions → no-op (don't cross boundary)
                 }
             }
-            DashboardSection::ModelName => {
-                // At top, go to sessions at bottom
-                self.focused = 1;
-                self.session_cursor = self.visible_session_count(history_count).saturating_sub(1);
+            Platform::Mac => {
+                match self.focused_section() {
+                    DashboardSection::Sessions => {
+                        if self.session_cursor > 0 {
+                            self.session_cursor -= 1;
+                        } else {
+                            // At top of sessions → go to ModelName
+                            self.focused = 0;
+                        }
+                    }
+                    DashboardSection::ModelName => {
+                        // At top, go to sessions at bottom
+                        self.focused = 1;
+                        self.session_cursor = self.visible_session_count(history_count).saturating_sub(1);
+                    }
+                    DashboardSection::NewSession => {} // shouldn't happen on Mac
+                }
             }
         }
     }
 
     /// Move focus down — handles boundary crossing.
+    /// On Mac: boundary crossing between ModelName and Sessions (unchanged).
+    /// On Anbernic: ↑↓ only navigate within Sessions; no boundary crossing.
     pub fn focus_down(&mut self, history_count: usize) {
-        match self.focused_section() {
-            DashboardSection::ModelName => {
-                self.focused = 1;
-                self.session_cursor = 0;
+        match platform::current() {
+            Platform::Anbernic => {
+                // ↑↓ only work within Sessions section
+                if self.focused_section() == DashboardSection::Sessions {
+                    let max_cursor = self.visible_session_count(history_count).saturating_sub(1);
+                    if self.session_cursor < max_cursor {
+                        self.session_cursor += 1;
+                    }
+                    // At bottom of sessions → no-op (don't cross boundary)
+                }
             }
-            DashboardSection::Sessions => {
-                let max_cursor = self.visible_session_count(history_count).saturating_sub(1);
-                if self.session_cursor < max_cursor {
-                    self.session_cursor += 1;
-                } else {
-                    // At bottom of sessions → go to ModelName
-                    self.focused = 0;
+            Platform::Mac => {
+                match self.focused_section() {
+                    DashboardSection::ModelName => {
+                        self.focused = 1;
+                        self.session_cursor = 0;
+                    }
+                    DashboardSection::Sessions => {
+                        let max_cursor = self.visible_session_count(history_count).saturating_sub(1);
+                        if self.session_cursor < max_cursor {
+                            self.session_cursor += 1;
+                        } else {
+                            // At bottom of sessions → go to ModelName
+                            self.focused = 0;
+                        }
+                    }
+                    DashboardSection::NewSession => {} // shouldn't happen on Mac
                 }
             }
         }
@@ -187,6 +248,9 @@ impl Dashboard {
         history_count: usize,
     ) {
         let section_focused = focused == DashboardSection::Sessions;
+        // On Anbernic, NewSession is a separate focus stop — highlight it
+        // when focused == NewSession.
+        let new_session_focused = focused == DashboardSection::NewSession;
         let visible_sessions = history_count.min(DASHBOARD_MAX_SESSIONS);
         let has_all_sessions = history_count > DASHBOARD_MAX_SESSIONS;
         let total_items = visible_sessions + (if has_all_sessions { 1 } else { 0 }) + 1; // +1 for "+New Session"
@@ -222,7 +286,7 @@ impl Dashboard {
                             );
                             ui.add_space(4.0);
 
-                            let is_cursor = section_focused && cursor == 0;
+                            let is_cursor = (section_focused && cursor == 0) || new_session_focused;
                             let resp = render_new_session_row(ui, is_cursor);
                             if is_cursor {
                                 resp.scroll_to_me(Some(egui::Align::Center));
@@ -264,7 +328,7 @@ impl Dashboard {
 
                             // "+New Session" button
                             let new_session_idx = visible_sessions + (if has_all_sessions { 1 } else { 0 });
-                            let is_cursor = section_focused && cursor == new_session_idx;
+                            let is_cursor = (section_focused && cursor == new_session_idx) || new_session_focused;
                             let resp = render_new_session_row(ui, is_cursor);
                             if is_cursor {
                                 resp.scroll_to_me(Some(egui::Align::Center));
