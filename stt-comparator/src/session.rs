@@ -459,6 +459,14 @@ pub struct PiRpcClient {
     /// PI session instead of a brand-new one.
     pending_new_session_prompt: Option<String>,
 
+    /// When true, the `switch_session` response handler skips sending
+    /// `get_messages` — used by `switch_session_live()` for follow-ups
+    /// where the user already sees the session and just wants to send
+    /// a prompt.  Without this, `get_messages` after `switch_session`
+    /// never arrives (PI bug?) and `loading_history` stays true forever,
+    /// blocking the prompt from being sent.
+    skip_get_messages_after_switch: bool,
+
     /// Instant of the very first poll() call (i.e. when connection attempts began).
     first_poll_at: Option<std::time::Instant>,
 
@@ -515,6 +523,7 @@ impl PiRpcClient {
             view_mode: false,
             pending_prompt: None,
             pending_new_session_prompt: None,
+            skip_get_messages_after_switch: false,
             first_poll_at: None,
             created_at: std::time::Instant::now(),
             dispatcher_host,
@@ -636,9 +645,14 @@ impl PiRpcClient {
     /// token/cost data (only relay-computed totals from the JSONL file).
     pub fn load_session_messages(&mut self, file_path: &str) {
         eprintln!(
-            "[pi-rpc @{}ms] load_session_messages (view): file='{}' state={:?}",
-            self.elapsed_ms(), file_path, self.state
+            "[pi-rpc @{}ms] load_session_messages (view): file='{}' state={:?} loading_history={} pending_load={:?} view_mode={}",
+            self.elapsed_ms(), file_path, self.state, self.loading_history, self.pending_session_load, self.view_mode
         );
+        // Also log to file for Anbernic debugging
+        let _ = std::fs::OpenOptions::new()
+            .create(true).append(true).open("/tmp/pilink_debug.log")
+            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] load_session_messages: file='{}' state={:?} loading_history={} pending_load={:?} view_mode={}",
+                self.elapsed_ms(), file_path, self.state, self.loading_history, self.pending_session_load, self.view_mode));
 
         self.view_mode = true;
 
@@ -658,8 +672,19 @@ impl PiRpcClient {
             scroll_position: 0,
         });
 
-        if self.state == RpcState::Connected && !self.loading_history {
+        // Always send the request if connected.  `loading_history` is a UI
+        // indicator (controls "Loading session…" display) and must NOT block
+        // request sending — otherwise a failed load leaves loading_history=true
+        // forever, and reconnect can't resend because the check fails.
+        // If a previous load is still in flight, its response will be ignored
+        // as stale (loading_history will be false by then).
+        if self.state == RpcState::Connected {
             self.send_session_messages_request(file_path);
+        } else {
+            eprintln!(
+                "[pi-rpc @{}ms] load_session_messages: NOT sending request — state={:?} (will retry on reconnect)",
+                self.elapsed_ms(), self.state
+            );
         }
     }
 
@@ -672,6 +697,11 @@ impl PiRpcClient {
         );
         eprintln!("[pi-rpc @{}ms] session_messages request: id=req-{} file='{}'",
                   self.elapsed_ms(), req_id, file_path);
+        // Also log to file for Anbernic debugging
+        let _ = std::fs::OpenOptions::new()
+            .create(true).append(true).open("/tmp/pilink_debug.log")
+            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] session_messages request: id=req-{} file='{}'",
+                self.elapsed_ms(), req_id, file_path));
         self.send_raw(&cmd);
         self.loading_history = true;
     }
@@ -707,6 +737,51 @@ impl PiRpcClient {
             }],
             scroll_position: 0,
         });
+    }
+
+    /// Switch PI to a session for sending a follow-up prompt.
+    /// Unlike `switch_session`, this does NOT request `get_messages` after
+    /// the switch — the user already sees the session content and just
+    /// wants to send a prompt.  `loading_history` is cleared immediately
+    /// so `send_message_smart` can dispatch the prompt without waiting.
+    ///
+    /// This works around a bug where `get_messages` after `switch_session`
+    /// never arrives, leaving `loading_history=true` forever and blocking
+    /// the prompt from being sent.
+    pub fn switch_session_live(&mut self, session_path: &str) {
+        if self.state != RpcState::Connected { return; }
+        self.view_mode = false;
+        self.skip_get_messages_after_switch = true;
+        let escaped = json_escape(session_path);
+        let cmd = format!(
+            r#"{{"id":"req-{}","type":"switch_session","sessionPath":"{}"}}"#,
+            self.next_req_id(), escaped
+        );
+        self.send_raw(&cmd);
+        self.pending_session_load = Some(session_path.to_string());
+        // Do NOT set loading_history = true — we want send_message_smart
+        // to send the prompt immediately after this call.
+        self.display_state = DisplayState::LoadingHistory;
+
+        // If the session is already loaded (user was viewing it and is now
+        // sending a follow-up), keep it — don't replace with an empty one.
+        // Just ensure status is Done so send_message_smart routes as prompt.
+        // Only create a minimal placeholder when there's no session at all.
+        if self.current_session.is_none() {
+            self.session_counter += 1;
+            let id = format!("sess-{:04}", self.session_counter);
+            self.current_session = Some(Session {
+                id,
+                title: session_path.chars().take(8).collect(),
+                status: SessionStatus::Done,
+                messages: vec![],
+                scroll_position: 0,
+            });
+        } else if let Some(ref mut session) = self.current_session {
+            // Ensure status is Done so send_message_smart sends `prompt`
+            // (not `follow_up`).
+            session.status = SessionStatus::Done;
+        }
     }
 
     /// Set model — sends `set_model` command to PI daemon.
@@ -1107,6 +1182,10 @@ impl PiRpcClient {
                     eprintln!("[pi-rpc @{}ms] Connection closed by relay (loading_history={}, pending_load={})",
                               self.elapsed_ms(), self.loading_history,
                               self.pending_session_load.as_deref().unwrap_or("none"));
+                    let _ = std::fs::OpenOptions::new()
+                        .create(true).append(true).open("/tmp/pilink_debug.log")
+                        .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] Connection CLOSED by relay! loading_history={} pending_load={:?}",
+                            self.elapsed_ms(), self.loading_history, self.pending_session_load));
                     self.state = RpcState::Disconnected;
                     self.stream = None;
                     self.init_sent = false;
@@ -1299,6 +1378,9 @@ impl PiRpcClient {
                 self.stream = Some(stream);
                 self.state = RpcState::Connected;
                 eprintln!("[harness] connected to harness for {} at {}", cwd, addr_str);
+                let _ = std::fs::OpenOptions::new()
+                    .create(true).append(true).open("/tmp/pilink_debug.log")
+                    .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] TCP CONNECTED to {}", self.elapsed_ms(), addr_str));
                 self.send_init_message();
                 self.init_sent = true;
                 self.send_raw(r#"{"id":"init-models","type":"get_available_models"}"#);
@@ -1493,6 +1575,11 @@ impl PiRpcClient {
 
     fn handle_event(&mut self, json: &str) {
         let event_type = json_str_field(json, "type");
+        // Log all events for debugging
+        let _ = std::fs::OpenOptions::new()
+            .create(true).append(true).open("/tmp/pilink_debug.log")
+            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] ← event: type={:?} json_len={}",
+                self.elapsed_ms(), event_type, json.len()));
 
         match event_type.as_deref() {
             Some("init_sessions") => self.handle_init_sessions(json),
@@ -1744,6 +1831,11 @@ impl PiRpcClient {
     fn handle_response(&mut self, json: &str) {
         let command = json_str_field(json, "command");
         let id = json_str_field(json, "id");
+        // Log all responses for debugging
+        let _ = std::fs::OpenOptions::new()
+            .create(true).append(true).open("/tmp/pilink_debug.log")
+            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] handle_response: command={:?} id={:?} json_len={}",
+                self.elapsed_ms(), command, id, json.len()));
 
         match command.as_deref() {
             Some("get_state") => {
@@ -1833,10 +1925,20 @@ impl PiRpcClient {
                 let cancelled = json_extract_object(json, "data")
                     .map(|d| json_bool_field(&d, "cancelled"))
                     .unwrap_or(false);
+                let skip_get_messages = self.skip_get_messages_after_switch;
+                self.skip_get_messages_after_switch = false;
                 if !cancelled {
-                    self.send_raw(r#"{"id":"ss-msgs","type":"get_messages"}"#);
-                    self.send_raw(r#"{"id":"ss-stats","type":"get_session_stats"}"#);
-                    eprintln!("[pi-rpc @{}ms] switch_session OK — requested get_messages + get_session_stats", self.elapsed_ms());
+                    if skip_get_messages {
+                        // switch_session_live() — follow-up mode, skip get_messages
+                        // (user already sees the session, just wants to send a prompt).
+                        self.send_raw(r#"{"id":"ss-stats","type":"get_session_stats"}"#);
+                        self.loading_history = false;
+                        eprintln!("[pi-rpc @{}ms] switch_session OK (live/follow-up) — skipped get_messages, requested get_session_stats only", self.elapsed_ms());
+                    } else {
+                        self.send_raw(r#"{"id":"ss-msgs","type":"get_messages"}"#);
+                        self.send_raw(r#"{"id":"ss-stats","type":"get_session_stats"}"#);
+                        eprintln!("[pi-rpc @{}ms] switch_session OK — requested get_messages + get_session_stats", self.elapsed_ms());
+                    }
                 } else {
                     eprintln!("[pi-rpc @{}ms] switch_session cancelled by extension", self.elapsed_ms());
                     self.loading_history = false;
@@ -1915,9 +2017,18 @@ impl PiRpcClient {
         // This handles both PI's get_messages and relay's session_messages.
         // Clear the load markers unconditionally (even on malformed responses)
         // so a bad reply can't trigger endless resends on every reconnect.
+        let _ = std::fs::OpenOptions::new()
+            .create(true).append(true).open("/tmp/pilink_debug.log")
+            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] checking get_messages: command={:?} loading_history={} pending_load={:?}",
+                self.elapsed_ms(), command, self.loading_history, self.pending_session_load));
         if command.as_deref() == Some("get_messages") && self.loading_history {
-            eprintln!("[pi-rpc @{}ms] ← get_messages response received (json_len={}, loading_history→false)",
-                      self.elapsed_ms(), json.len());
+            eprintln!("[pi-rpc @{}ms] ← get_messages response received (json_len={}, loading_history→false, pending_load={:?})",
+                      self.elapsed_ms(), json.len(), self.pending_session_load);
+            // Also log to file for Anbernic debugging
+            let _ = std::fs::OpenOptions::new()
+                .create(true).append(true).open("/tmp/pilink_debug.log")
+                .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] ← get_messages response: json_len={} pending_load={:?}",
+                    self.elapsed_ms(), json.len(), self.pending_session_load));
             self.handle_get_messages_response(json);
             self.loading_history = false;
             // In view mode, keep pending_session_load so we know which file
@@ -1925,15 +2036,26 @@ impl PiRpcClient {
             if !self.view_mode {
                 self.pending_session_load = None;
             }
+            eprintln!("[pi-rpc @{}ms] get_messages done: loading_history=false, pending_load={:?}, view_mode={}",
+                      self.elapsed_ms(), self.pending_session_load, self.view_mode);
         } else if command.as_deref() == Some("get_messages") && !self.loading_history {
-            eprintln!("[pi-rpc @{}ms] ← get_messages response received BUT loading_history=false — ignoring (stale response?)",
-                      self.elapsed_ms());
+            eprintln!("[pi-rpc @{}ms] ← get_messages response received BUT loading_history=false — ignoring (stale response?) pending_load={:?}",
+                      self.elapsed_ms(), self.pending_session_load);
+            let _ = std::fs::OpenOptions::new()
+                .create(true).append(true).open("/tmp/pilink_debug.log")
+                .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] ← get_messages STALE: loading_history=false pending_load={:?}",
+                    self.elapsed_ms(), self.pending_session_load));
         }
     }
 
     /// Parse get_messages response and populate current_session.messages.
     /// Format: {"type":"response","command":"get_messages","data":{"messages":[...]}}
     fn handle_get_messages_response(&mut self, json: &str) {
+        eprintln!("[pi-rpc @{}ms] handle_get_messages_response: parsing json_len={}", self.elapsed_ms(), json.len());
+        // Also log to file for Anbernic debugging
+        let _ = std::fs::OpenOptions::new()
+            .create(true).append(true).open("/tmp/pilink_debug.log")
+            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] handle_get_messages_response: json_len={}", self.elapsed_ms(), json.len()));
         let data = match json_extract_object(json, "data") {
             Some(d) => d,
             None => {
@@ -2241,6 +2363,9 @@ impl PiRpcClient {
             if self.loading_history {
                 eprintln!("[pi-rpc @{}ms] send_raw: stream is None, dropping command while loading_history=true!",
                           self.elapsed_ms());
+                let _ = std::fs::OpenOptions::new()
+                    .create(true).append(true).open("/tmp/pilink_debug.log")
+                    .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] send_raw: STREAM IS NONE, dropping command! loading_history=true", self.elapsed_ms()));
             }
         }
     }
