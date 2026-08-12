@@ -1,0 +1,14 @@
+{
+  "name": "pi-link-relay",
+  "version": "0.1.0",
+  "description": "TypeScript relay for PI Link — replaces pi_relay.py + pi_dispatcher.py using PI SDK",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun run --watch src/index.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

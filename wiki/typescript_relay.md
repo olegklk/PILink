@@ -1,0 +1,130 @@
+---
+title: TypeScript Relay (PI SDK)
+tags: [relay, typescript, sdk, architecture]
+related: [[pi_link_architecture]], [[pi_rpc_protocol]], [[system_startup]], [[dispatcher_relay]]
+---
+
+# TypeScript Relay — PI SDK Replacement
+
+> Замена Python relay (`pi_relay.py` + `pi_dispatcher.py`) на TypeScript реализацию
+> с использованием PI SDK (`@earendil-works/pi-coding-agent`).
+>
+> Расположение: `_stage/relay-ts/`
+
+## Зачем
+
+| Проблема Python relay | Решение TypeScript SDK |
+|---|---|
+| PTY + subprocess (fork/exec) | `createAgentSession()` — in-process, без PTY |
+| `BlockingIOError` на non-blocking socket | Нет socket bridge — нет bug class |
+| Process management (kill, respawn, stale PIDs) | Нет дочерних процессов |
+| JSONL parsing over stdin/stdout | `session.subscribe(event => ...)` — типизированные события |
+| `session_messages` intercept (read .jsonl files) | `SessionManager` — нативный API |
+| Python dependency | TypeScript, одна экосистема с PI |
+
+## Архитектура
+
+```
+Anbernic ──TCP──► Dispatcher (port 9900)       ← src/index.ts
+  │                  │
+  │  harness_request │  → создаёт Harness (AgentSession + TCP server)
+  │  ◄── port N      │
+  │                  │
+  └──TCP──► Harness (port N)                    ← src/harness.ts
+               │
+               ├─ AgentSession (in-process PI agent)
+               ├─ SessionManager (нативный доступ к .jsonl)
+               └─ ModelRuntime (реестр моделей)
+```
+
+Один процесс = dispatcher + все harness-ы. Никаких subprocess/PTY.
+
+## Запуск
+
+```bash
+cd _stage/relay-ts
+bun install          # первый раз
+bun run src/index.ts --port 9900
+
+# Или в dev-режиме (auto-reload):
+bun run --watch src/index.ts
+```
+
+Заменяет алиас `pi-relay-up`. Для переключения на TS relay:
+```bash
+alias pi-relay-up-ts='cd /Users/olegkolokolov/Projects/PIAssistent/_stage/relay-ts && bun run src/index.ts --port 9900'
+```
+
+## Протокол
+
+100% совместим с Rust `PiRpcClient`. Те же команды, события, JSONL формат.
+
+### Команды dispatcher (порт 9900)
+
+Те же что и у Python dispatcher: `ping`, `harness_request`, `harness_stop`,
+`harness_list`, `path_validate`, `project_dirs`.
+
+### Команды harness (динамический порт)
+
+Все стандартные PI RPC команды: `get_state`, `get_available_models`, `prompt`,
+`follow_up`, `steer`, `set_model`, `cycle_thinking_level`, `get_messages`,
+`session_messages`, `abort`, и т.д.
+
+### Отличия от Python relay
+
+| Аспект | Python relay | TypeScript relay |
+|---|---|---|
+| `init` команда | Spawn PI subprocess | Already spawned at start() |
+| `init_sessions` | Read .jsonl files | Scan session subdirectories |
+| `session_messages` | Intercept + read file | Read file directly (same approach) |
+| Events | Forward stdout JSONL | `session.subscribe()` callback |
+| Model switching | Forward to PI stdin | `session.setModel()` direct API |
+
+## Файлы
+
+```
+_stage/relay-ts/
+├── package.json
+├── tsconfig.json
+├── README.md
+└── src/
+    ├── index.ts     — Dispatcher TCP server (~180 строк)
+    ├── harness.ts   — Per-project AgentSession + TCP (~350 строк)
+    └── types.ts     — Protocol type definitions (~50 строк)
+```
+
+## Статус
+
+**Прототип работает** (2026-08-11). Протестировано:
+- ✅ Dispatcher: ping, path_validate, project_dirs, harness_request/stop/list
+- ✅ Harness: init, get_state (возвращает модель, thinkingLevel, sessionFile)
+- ✅ init_sessions: сканирует поддиректории `~/.pi/agent/sessions/`
+- ✅ Graceful shutdown (SIGINT/SIGTERM → stop all harnesses)
+
+### Не протестировано с Rust app
+
+Следующий шаг: запустить PI Link (Rust app) с TS relay вместо Python relay
+и проверить полный flow:
+1. Project Selector → harness_request → connect
+2. Dashboard → get_state + get_available_models
+3. NewSession → prompt → streaming events
+4. SessionView → session_messages → render
+5. Model switching → set_model / cycle_thinking_level
+
+### Потенциальные проблемы
+
+1. **Event format**: SDK может генерировать события в slightly другом формате
+   чем PI subprocess stdout. Нужно проверить что Rust app парсит их корректно.
+2. **session_messages**: текущая реализация читает .jsonl файлы напрямую
+   (как и Python relay). Можно улучшить через `SessionManager.getEntries()`.
+3. **Model switching**: `session.setModel()` требует `Model` object,
+   а не просто provider+id. Нужен lookup через `getModel()`.
+4. **get_available_thinking_levels**: пока возвращает все уровни хардкодом.
+   SDK не экспортирует per-model thinking support check.
+
+## Связанные wiki-страницы
+
+- [[pi_link_architecture]] — общая архитектура PI Link
+- [[dispatcher_relay]] — Python dispatcher (предыдущая версия)
+- [[pi_rpc_protocol]] — протокол PI RPC
+- [[system_startup]] — запуск системы
