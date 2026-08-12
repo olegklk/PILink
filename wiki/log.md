@@ -8,6 +8,69 @@ tags: [log, meta]
 > Хронология событий wiki: ingest, query, lint, commit.
 > Append-only, новые записи — сверху.
 
+## 2026-08-11 — Wiki granularity: split 3 more monolith pages into 5 atomic files
+
+**Разбиты:**
+- `system_startup.md` (329→193): выделены `pi_deploy_function.md`, `dispatcher_relay.md`
+- `session_view_debug.md` (226→76): выделены `session_view_failure_modes.md`, `session_view_log_markers.md`
+- `rpc_client_implementation.md` (182→117): выделен `rpc_streaming_handling.md`
+
+**Итого за день:** 13 → 27 wiki-страниц, средний размер ~100 строк.
+
+## 2026-08-12 — TypeScript Relay: исправлены init_sessions (per-cwd) + обновлены алиасы
+
+**Исправлено:** `sendInitSessions()` сканировал ВСЕ поддиректории → одинаковые сессии для всех проектов. Теперь фильтрует по `this.cwd` через `sanitizeCwd()`.
+
+**Обновлены алиасы в `~/.zshrc`:**
+- `pi-relay-up` → `cd _stage/relay-ts && bun run src/index.ts --port 9900` (было: `python3 pi_dispatcher.py`)
+- `pi-relay-kill` — без изменений (универсальный)
+
+**Статус модели:** TypeScript relay возвращает `get_state` с моделью корректно, но Rust app показывает `Current model: (none)`. Проблема: Rust app получает `thinkingLevel` из response, но не обновляет `current_model`. Требуется дальнейшая диагностика.
+
+## 2026-08-11 — TypeScript Relay (PI SDK) — прототип
+
+**Создан**: `_stage/relay-ts/` — TypeScript замена `pi_relay.py` + `pi_dispatcher.py`.
+**Технология**: PI SDK (`createAgentSession()` from `@earendil-works/pi-coding-agent`).
+**Ключевое отличие**: in-process AgentSession вместо subprocess+PTY. Нет PTY, нет BlockingIOError, нет process management.
+**Статус**: Прототип работает. Dispatcher + per-project harnesses. Протестировано: ping, path_validate, project_dirs, harness_request/stop/list, init, get_state.
+**Следующий шаг**: Интеграция с Rust app (PiRpcClient) для проверки полного flow.
+**Wiki**: создана страница [[typescript_relay]].
+
+## 2026-08-11 — Wiki granularity: split 4 monolith pages into 10 atomic files
+
+**Принцип**: много мелких файлов (~80–150 строк) > несколько больших энциклопедий. Каждый инкапсулированный блок = отдельный файл.
+
+**Разбиты:**
+- `ui_components.md` (357→117): выделены `context_menu.md`, `session_view_header.md`, `voice_input.md`
+- `pi_rpc_protocol.md` (470→292): выделены `thinking_levels.md`, `extension_ui_protocol.md`
+- `device_cheatsheet.md` (302→168): выделены `anbernic_deploy.md`, `anbernic_troubleshooting.md`
+- `project_selector_ui.md` (323→111): выделены `on_screen_keyboard.md`, `project_manager.md`
+
+**Результат:** 22 wiki-страницы (было 13), средний размер ~100 строк. Все ссылки `[[]]` проставлены, `index.md` обновлён.
+
+**Добавлено в AGENTS.md:** секция "Wiki Granularity Principle" — требование хранить знания дискретно.
+
+## 2026-08-11 — VSCode CodeLLDB debug: launch.json + tasks.json
+
+**Проблема**: `.vscode/launch.json` лежал в `stt-comparator/src/.vscode/` (не там, где видит VSCode), содержал шаблон `"program": "${workspaceFolder}/<program>"` без реального пути, не было `tasks.json`.
+**Решение**: Перенесён в `stt-comparator/.vscode/`, переписан с `cargo`-блоками для всех 3 бинарей (`pi-link`, `md_dump`, `repro_shift`) + Debug и Test конфигурации. Создан `tasks.json` с build/run/test/check/clean задачами. Добавлен раздел 2a в [[system_startup]].
+
+## 2026-08-09 — Fix: VoiceInput — таймаут + layout + Send + session loading
+
+**Проблема 1**: STT модель грузится ~40с, но через 5с таймаута UI переключался на текстовый ввод (бесполезен без клавиатуры).
+**Решение 1**: `voice_is_usable()` не применяет таймаут на Anbernic. Константа `STT_LOADING_TIMEOUT_SECS` удалена.
+
+**Проблема 2**: В NewSession voice mode VoiceInput рисовался без ScreenHeader — статус-строка и текст перекрывались.
+**Решение 2**: Добавлен `ScreenHeader::new("✎ Voice Input")` перед VoiceInput + исправлен расчёт высоты текстовой области в `VoiceInput::draw()`.
+
+**Проблема 3**: После Send в меню InputActions диалог не закрывался — меню оставалось поверх SessionView.
+**Решение 3**: Добавлено `self.dialog = Dialog::None` в Send handler для NewSession и FollowUp.
+
+**Проблема 4**: "Loading session…" навсегда в некоторых сессиях. Выход и повторный вход не помогали.
+**Решение 4**: Убрана проверка `!self.loading_history` из `load_session_messages()`. Этот флаг — UI индикатор, не должен блокировать отправку запросов. При reconnect запрос теперь отправляется повторно.
+
+**Файлы**: `app.rs`, `theme.rs`, `voice_input.rs`, `session.rs`, `wiki/ui_components.md`, `wiki/session_view_debug.md`.
+
 ## 2026-08-07 — Fix: ES сервис называется `essway`, не `emulationstation`
 
 **Проблема**: `systemctl restart emulationstation` → `Unit emulationstation.service not found`
@@ -1415,3 +1478,16 @@ ES recovery XML (`PI-Link.xml`) ссылается на `<path>./PI-Link.sh</pat
 
 **Тесты:** 59 passed ✅ (1 pre-existing failure: dispatcher unreachable test)
 **Файлы:** _stage/relay/pi_relay.py, src/session.rs
+
+---
+
+## 2026-08-12 — Split device_cheatsheet.md
+
+**Event:** wiki restructure (extract)
+
+Split `device_cheatsheet.md` (302 lines) into 3 atomic pages:
+- `device_cheatsheet.md` → 168 lines (quick reference: connection, build, aliases, controls, env vars, STT, gotchas)
+- `anbernic_deploy.md` → new page (~120 lines): WiFi/USB deploy, hardlinks, file structure, cover.png
+- `anbernic_troubleshooting.md` → new page (~80 lines): "Address already in use", "PI relay unreachable", diagnostics
+
+Updated: `wiki/index.md` (added 2 new entries, metrics 9→11 pages)

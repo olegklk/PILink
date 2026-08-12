@@ -13,42 +13,9 @@ related: [[pi_link_architecture]], [[device_cheatsheet]], [[pi_rpc_protocol]]
 
 ---
 
-## 1. Dispatcher relay (control plane) — запуск на Mac
+## 1. Dispatcher relay (control plane)
 
-Dispatcher — единый JSONL control-сервер, управляющий per-project persistent harness-ами.
-App на обеих платформах коннектится к нему на `PI_RPC_HOST:9900` сразу при старте.
-Без dispatcher → app показывает красный баннер «✗ PI dispatcher not running».
-
-**⚠️ Dispatcher обязателен** — если недоступен, app не spawn-ит ничего локально,
-а ставит `RpcState::Error("PI dispatcher not running …")`.
-
-### Полная команда
-
-```bash
-PYTHONUNBUFFERED=1 python3 /Users/olegkolokolov/Projects/PIAssistent/_stage/relay/pi_dispatcher.py --port 9900
-```
-
-Параметры `pi_dispatcher.py` (argparse):
-
-| Флаг | Default | Описание |
-|---|---|---|
-| `--port` | `9900` (`DEFAULT_PORT`) | Порт dispatcher-а |
-| `--bind` | `0.0.0.0` (`DEFAULT_BIND`) | Bind-адрес (0.0.0.0 = виден с Anbernic по WiFi) |
-
-Dispatcher:
-- spawn-ит `pi_relay.py --persistent` (по одному harness на проект) при `harness_request{cwd}`
-- хранит per-cwd `{port,pid,proc}`, prune-ит dead, на SIGTERM убивает все
-- команды: `harness_request`, `harness_stop`, `harness_status`, `harness_list`, `ping`
-
-### Алиас
-
-```bash
-alias pi-relay-up='PYTHONUNBUFFERED=1 python3 /Users/olegkolokolov/Projects/PIAssistent/_stage/relay/pi_dispatcher.py --port 9900'
-```
-
-> 💡 **Изменено вручную** — раньше `pi-relay-up` запускал `pi_relay.py` (один relay-инстанс).
-> Теперь запускает **dispatcher**, который управляет несколькими per-project harness-ами.
-> Старый `pi_relay.py` всё ещё доступен как отдельный скрипт (см. §3 «Примечания»).
+Dispatcher (`pi_dispatcher.py`) — JSONL control-сервер на порту 9900, управляющий per-project persistent harness-ами. Алиас `pi-relay-up` запускает dispatcher. Подробности (флаги, команды, алиас) → [[dispatcher_relay]].
 
 ---
 
@@ -80,6 +47,42 @@ Env var всегда имеет приоритет. `PI_RPC_PORT` default `9900`
 
 Алиаса для запуска app на Mac нет — используется прямой вызов бинаря.
 Сборка: ~70 сек с нуля, ~5 сек инкрементальная.
+
+---
+
+## 2a. Отладка в VSCode (CodeLLDB)
+
+> Требует расширение **CodeLLDB** (Vadim Macagon). `.vscode/launch.json` и `.vscode/tasks.json` лежат в `stt-comparator/`.
+
+### Конфигурации для отладки (F5)
+
+| Конфигурация | Описание |
+|---|---|
+| `Debug: pi-link` | Отладка основного GUI-приложения |
+| `Debug: md_dump` | Отладка утилиты парсинга markdown |
+| `Debug: repro_shift` | Отладка репро UI-бага |
+| `Test: pi-link` | Отладка юнит-тестов pi-link |
+| `Test: md_dump` | Отладка юнит-тестов md_dump |
+| `Test: repro_shift` | Отладка юнит-тестов repro_shift |
+
+Каждая конфигурация использует блок `"cargo"` — CodeLLDB сам выполняет `cargo build` с debug-символами и находит бинарь в `target/debug/`. Поле `sourceLanguages: ["rust"]` помогает мапить исходники.
+
+### Задачи сборки (Tasks)
+
+- **`Cmd+Shift+B`** → `cargo build` (debug, default)
+- **`Cmd+Shift+P` → `Tasks: Run Task`**:
+  - `Cargo: build (debug)` — сборка с debug-символами
+  - `Cargo: build (release)` — оптимизированный билд
+  - `Cargo: run pi-link` — запуск GUI без дебаггера
+  - `Cargo: run md_dump` — запуск утилиты
+  - `Cargo: test` — все тесты
+  - `Cargo: test (single thread)` — тесты последовательно (удобно для дебага)
+  - `Cargo: check` — быстрая проверка типов без компиляции
+  - `Cargo: clean` — очистка build-артефактов
+
+> ⚠️ VSCode должен быть открыт на папке `stt-comparator/` (корень Cargo-проекта),
+> иначе `${workspaceFolder}` будет указывать на родительскую директорию.
+> Аргументы: добавить в `"args"` в launch.json, например `"args": ["/path/to/some.md"]`.
 
 ---
 
@@ -137,84 +140,7 @@ systemctl restart essway
 
 ### Функция `pi-deploy` (авто-выбор USB/WiFi)
 
-```bash
-pi-deploy() {
-  local MAC_IP REMOTE TRANSPORT SSH_OPTS BASE
-  BASE="/Users/olegkolokolov/Projects/PIAssistent"
-  SSH_OPTS="-o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_anbernic -o ConnectTimeout=5"
-  MAC_IP=$(ipconfig getifaddr en0)
-
-  # Auto-detect transport: USB (CDC-NCM) first, WiFi fallback
-  if ping -c 1 -W 1 192.168.44.2 >/dev/null 2>&1; then
-    REMOTE="root@192.168.44.2"
-    TRANSPORT="USB"
-  else
-    REMOTE="root@192.168.1.209"
-    TRANSPORT="WiFi"
-  fi
-  echo "Mac IP: $MAC_IP | Transport: $TRANSPORT ($REMOTE)"
-
-  cd "$BASE" || return 1
-
-  # 1. Cross-compile for Anbernic (aarch64)
-  cargo zigbuild --release --target aarch64-unknown-linux-gnu --manifest-path stt-comparator/Cargo.toml || return 1
-
-  # 2. Kill old relay on Mac + old app on Anbernic + backup binary
-  kill -9 $(lsof -t -i :9900) 2>/dev/null
-  ssh $SSH_OPTS $REMOTE "killall pi-link.aarch64 2>/dev/null; cp /roms/ports/pilink/pi-link.aarch64 /roms/ports/pilink/pi-link.aarch64.bak 2>/dev/null"
-
-  # 3. Upload binary + all port files
-  scp $SSH_OPTS stt-comparator/target/aarch64-unknown-linux-gnu/release/pi-link $REMOTE:/roms/ports/pilink/pi-link.aarch64 || return 1
-  scp $SSH_OPTS stt-comparator/port/PI-Link.sh $REMOTE:/roms/ports/PI-Link.sh || return 1
-  scp $SSH_OPTS stt-comparator/port/pilink.gptk $REMOTE:/roms/ports/pilink/ || return 1
-  scp $SSH_OPTS stt-comparator/port/port.json stt-comparator/port/README.md \
-      stt-comparator/port/gameinfo.xml stt-comparator/port/gamelist.xml \
-      stt-comparator/port/screenshot.png \
-      $REMOTE:/roms/ports/pilink/ || return 1
-
-  # 4. Update IP + cover.png + restart EmulationStation
-  ssh $SSH_OPTS $REMOTE "
-    # Update PI_RPC_HOST (2 real files, rest are hardlinks; /roms -> /storage/roms)
-    OLD=\$(grep 'export PI_RPC_HOST' /storage/roms/ports/PI-Link.sh | sed 's/.*=\"//;s/\"$//')
-    sed -i \"s/\$OLD/$MAC_IP/\" /storage/roms/ports/PI-Link.sh /storage/roms/ports/pilink/PI-Link.sh
-    chmod +x /storage/roms/ports/PI-Link.sh /storage/roms/ports/pilink/PI-Link.sh
-    grep 'export PI_RPC_HOST' /storage/roms/ports/PI-Link.sh
-    # ES shows cover.png (not screenshot.png) — keep them in sync
-    cp /roms/ports/pilink/screenshot.png /roms/ports/pilink/cover.png
-    # Restart EmulationStation to pick up updated metadata (сервис называется essway!)
-    systemctl restart essway
-  "
-
-  # 5. Start dispatcher relay
-  PYTHONUNBUFFERED=1 python3 "$BASE/_stage/relay/pi_dispatcher.py" --port 9900 > /tmp/dispatcher.log 2>&1 &
-  echo "✓ Deployed via $TRANSPORT (Mac IP: $MAC_IP) + dispatcher restarted (PID $!)"
-}
-```
-
-Что делает `pi-deploy`:
-1. **Авто-детект транспорта**: `ping 192.168.44.2` → USB (CDC-NCM, `en13`), иначе WiFi (`192.168.1.209`)
-2. `MAC_IP=$(ipconfig getifaddr en0)` — узнать Mac IP (для PI-Link.sh)
-3. `cargo zigbuild --release --target aarch64-unknown-linux-gnu` — cross-compile
-4. `kill -9 $(lsof -t -i :9900)` — убить процесс на порту 9900
-5. SSH: `killall pi-link.aarch64` + бэкап бинаря на Anbernic
-6. `scp` бинаря + `PI-Link.sh` + `pilink.gptk` на Anbernic
-7. SSH: обновить IP в 2 реальных файлах `PI-Link.sh` (остальные — hardlinks) + `chmod +x`
-8. Запустить **`pi_dispatcher.py`** (`/tmp/dispatcher.log`) — dispatcher control plane
-
-> ✅ Авто-выбор: USB быстрее и стабильнее WiFi. Если Anbernic подключён по USB — `pi-deploy` использует его автоматически.
-> ✅ `pi-deploy` в конце запускает **`pi_dispatcher.py`** (dispatcher), а не старый `pi_relay.py`.
-
-### Альтернатива: деплой по USB (если WiFi недоступен)
-
-```bash
-# Подключить Anbernic по USB CDC-NCM, затем:
-scp -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_anbernic \
-    stt-comparator/target/aarch64-unknown-linux-gnu/release/pi-link \
-    root@fe80::2%en13:/roms/ports/pilink/pi-link.aarch64
-# Или по IPv4: root@192.168.44.2
-```
-
-Сборка: ~2.5 мин с нуля, ~10 сек инкрементальная.
+Функция `pi-deploy` автоматизирует cross-compile, загрузку бинаря и порт-файлов на Anbernic с авто-детектом транспорта (USB CDC-NCM → WiFi fallback) и запуском dispatcher в конце. Полный код функции и альтернатива ручного USB-деплоя → [[pi_deploy_function]].
 
 ---
 
@@ -247,23 +173,11 @@ alias pi-relay-kill='kill -9 $(lsof -t -i :9900) 2>/dev/null && sleep 1 && echo 
 
 ---
 
-## 6. Типовой порядок запуска системы
+## 6. Типовой порядок запуска и диагностика
 
-1. **Mac:** `pi-relay-up` → dispatcher слушает `0.0.0.0:9900`, логи в терминале
-2. **Mac (тест):** `./stt-comparator/target/release/pi-link` → app коннектится к dispatcher на `127.0.0.1:9900`
-3. **Anbernic:** запустить PI Link через EmulationStation → app коннектится к dispatcher на `192.168.1.2:9900`
-4. Dispatcher spawn-ит persistent harness (`pi_relay.py --persistent`) для выбранного проекта по `harness_request{cwd}`
-5. Harness держит живой PI agent (`pi --mode rpc -c`) — переключение проекта = reattach к тёплому harness
+Порядок запуска (dispatcher → app → harness) и типовые ошибки → [[dispatcher_relay#типовой-порядок-запуска-системы]].
 
-## 7. Диагностика запуска
-
-- **«✗ PI dispatcher not running»** в app → dispatcher не запущен на Mac: `pi-relay-up`
-- **«Address already in use»** → `pi-relay-kill`, затем `pi-relay-up`
-- **Anbernic: «PI relay unreachable»** → Mac IP изменился (DHCP) или запущена старая копия PI-Link.sh → `pi-deploy` (или ручное обновление IP, см. [[device_cheatsheet#anbernic-pi-relay-unreachable]])
-- Проверить relay на Mac: `lsof -i :9900 -P -n`
-- Проверить dispatcher: на Mac отправить `{"cmd":"ping"}` на порт 9900, либо смотреть логи терминала где запущен `pi-relay-up`
-
-## 8. Примечания
+## 7. Примечания
 
 - `pi_relay.py` — исходный PTY relay (один PI на клиента, или persistent). Всё ещё используется dispatcher-ом как per-project harness. Полная команда: `python3 _stage/relay/pi_relay.py --port 9900 [--persistent] [--cwd <dir>] [--bind 0.0.0.0] [--pi-cmd "pi --mode rpc -c"] [--debug]`. Прямой запуск без dispatcher = legacy-режим (один проект, без переключения).
 - `pi_relay_persistent.py` — отдельный persistent-relay для экспериментов (см. [[pi_link_architecture#режимы-relay]]).
@@ -271,6 +185,8 @@ alias pi-relay-kill='kill -9 $(lsof -t -i :9900) 2>/dev/null && sleep 1 && echo 
 
 ## Связанные wiki-страницы
 
+- [[dispatcher_relay]] — dispatcher control plane, порядок запуска, диагностика
+- [[pi_deploy_function]] — функция pi-deploy (авто-выбор USB/WiFi)
 - [[pi_link_architecture]] — архитектура, dispatcher, harness registry
 - [[device_cheatsheet]] — устройство, SSH, деплой-детали, переменные окружения
 - [[pi_rpc_protocol]] — протокол PI → dispatcher → relay

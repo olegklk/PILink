@@ -21,7 +21,9 @@
 
 | Page | Description | Tags |
 |---|---|---|
-| [[device_cheatsheet]] | Быстрый доступ: SSH, IP, пути, кнопки, грабли. ~80 строк. Без чтения анберник_сетуп. | `device, quick` |
+| [[device_cheatsheet]] | Быстрый доступ: SSH, IP, пути, кнопки, грабли. ~170 строк. Без чтения анберник_сетуп. | `device, quick` |
+| [[anbernic_deploy]] | Деплой на Anbernic: WiFi/USB scp, hardlinks, структура файлов, cover.png | `device, deploy, anbernic` |
+| [[anbernic_troubleshooting]] | Диагностика: «Address already in use», «PI relay unreachable», обновление IP | `device, debug, anbernic, troubleshooting` |
 
 ### Архитектура PI Link
 
@@ -29,7 +31,12 @@
 |---|---|---|
 | [[pi_link_architecture]] | Модули, режимы, типы, 3-уровневый транспорт Anbernic ↔ relay ↔ PI | `arch` |
 | [[pi_rpc_protocol]] | PI RPC: команды, события, PTY, JSONL, streaming | `rpc, protocol` |
-| [[rpc_client_implementation]] | PiRpcClient: TCP→PTY, handshake, streaming text_delta, usage | `impl, rpc` |
+| [[rpc_client_implementation]] | PiRpcClient: TCP→PTY, handshake, JSON-парсеры, конфиг | `impl, rpc` |
+| [[typescript_relay]] | **TypeScript relay (PI SDK)**: замена Python relay, in-process AgentSession, без PTY | `relay, typescript, sdk` |
+| [[rpc_streaming_handling]] | Streaming events (text/thinking/toolcall start-delta/end), agent_settled, token usage | `rpc, streaming, impl` |
+| [[thinking_levels]] | Thinking level RPC commands: set/get thinking depth | `rpc, thinking, protocol` |
+| [[rpc_message_types]] | Типы сообщений RPC: JSON-структуры команд, событий, PTY | `rpc, protocol, messages` |
+| [[extension_ui_protocol]] | Extension UI dialog/fire-and-forget protocol | `rpc, extension, ui-protocol` |
 
 ### UI components
 
@@ -39,9 +46,24 @@
 | [[ui_dashboard_layout]] | Dashboard layout, layout contract, theme + Press Start 2P font | `ui, dashboard, font` |
 | [[markdown_rendering]] | Рендер markdown в SessionView: LayoutJob, HomeVideoBold, per-стиль секции, фиксы обёртки | `ui, markdown, egui` |
 | [[model_selector_ui]] | ModelSelector: cursor (→) vs selected (★), wrap-around, centering scroll | `ui, selector` |
-| [[project_selector_ui]] | Project Selector + On-Screen Keyboard: OskState, ProjectManager, авто-обнаружение проектов из PI agent sessions, relay --cwd | `ui, project, keyboard` |
-| [[system_startup]] | **Запуск системы**: dispatcher relay, app на Mac, деплой на Anbernic — полные команды + алиасы (`pi-relay-up`, `pi-deploy`, `pi-relay-kill`) | `startup, runbook, deploy` |
-| [[session_view_debug]] | **Диагностика SessionView**: лог-маркеры app + relay, failure modes «Loading session…», быстрая диагностика | `debug, session, loading` |
+| [[project_selector_ui]] | Project Selector: первый экран, авто-обнаружение проектов, навигация, settings | `ui, project` |
+| [[on_screen_keyboard]] | Экранная клавиатура: OskState, layouts EN/RU, hold-repeat, long-press capital, KeyboardInput | `ui, keyboard, input` |
+| [[project_manager]] | ProjectManager: персистентность, per-project model, fast-path reconnect, path validation, relay --cwd | `ui, project, persistence` |
+| [[system_startup]] | **Запуск системы**: навигатор — Mac local test, VSCode debug, manual deploy, aliases, env vars. Детали вынесены в [[dispatcher_relay]] и [[pi_deploy_function]] | `startup, runbook, deploy, vscode, debug` |
+| [[dispatcher_relay]] | Dispatcher relay: control plane, флаги, команды, порядок запуска, диагностика | `startup, dispatcher, relay, control-plane` |
+| [[pi_deploy_function]] | Функция `pi-deploy`: авто-выбор USB/WiFi, полный код, альтернатива USB-деплоя | `deploy, anbernic, usb, wifi` |
+| [[session_view_debug]] | **Диагностика SessionView**: навигатор — поток данных, быстрая диагностика, ссылки на детали | `debug, session, loading` |
+| [[session_view_failure_modes]] | 8 failure modes «Loading session…»: причины, логи, решения (BlockingIOError, reconnect, stale response) | `debug, session, failure-modes` |
+| [[session_view_log_markers]] | Полные таблицы лог-маркеров SessionView (app side + relay side) | `debug, session, logging` |
+| [[context_menu]] | ContextMenu widget + InputActions menus: контекстные меню в UI | `ui, components, menu` |
+| [[session_view_header]] | SessionView multi-zone header layout: зоны заголовка сессии | `ui, session, header` |
+| [[voice_input]] | VoiceInput: STT timeout, layout, send fix, микрофон | `ui, voice, stt` |
+
+### Проект
+
+| Page | Description | Tags |
+|---|---|---|
+| [[tasks]] | Обзор задач проекта (TASKS 01–06), статусы, ссылки | `tasks, status` |
 
 ## Хронология
 
@@ -53,21 +75,32 @@
 |---|---|
 | "Как подключиться к Anbernic по SSH?" | [[device_cheatsheet]] |
 | "Что такое PI RPC? Как работает streaming?" | [[pi_rpc_protocol]] |
-| "Как запустить систему (dispatcher, app, деплой)?" | [[system_startup]] |
+| "Как запустить систему (dispatcher, app, деплой)?" | [[system_startup]] → [[dispatcher_relay]] |
+| "Что делает dispatcher? Как его запустить/диагностировать?" | [[dispatcher_relay]] |
+| "Как работает pi-deploy (авто-выбор USB/WiFi)?" | [[pi_deploy_function]] |
 | "Как запустить PI Link на Mac?" | [[system_startup]] (или [[device_cheatsheet#mac-local-test]]) |
-| "Почему текст ответа не появляется?" | [[rpc_client_implementation#streaming]] |
+| "Как отлаживать в VSCode?" | [[system_startup#2a-отладка-в-vscode-codelldb]] |
+| "Почему текст ответа не появляется?" | [[rpc_streaming_handling]] |
 | "Почему SessionView показывает 'Loading session…'?" | [[session_view_debug]] |
 | "Как переключить модель?" | [[model_selector_ui]] |
 | "Как выбрать проект?" | [[project_selector_ui]] |
 | "Почему PI не отвечает на команды через pipe?" | [[pi_rpc_protocol#transport]] → PTY required |
+| "Как работает контекстное меню?" | [[context_menu]] |
+| "Как устроен заголовок SessionView?" | [[session_view_header]] |
+| "Как работает голосовой ввод / STT?" | [[voice_input]] |
+| "Как переключить уровень мышления (thinking)?" | [[thinking_levels]] |
+| "Как работает Extension UI диалог?" | [[extension_ui_protocol]] |
+| "Что такое TypeScript relay? Как запустить?" | [[typescript_relay]] |
+| "Какие типы сообщений в RPC?" | [[rpc_message_types]] |
+| "Какие задачи в проекте? Каков статус?" | [[tasks]] |
 
 ## Метрики
 
-- Всего wiki-страниц: **9**
+- Всего wiki-страниц: **28**
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-08-06** (SessionView multi-zone header: model + thinking + status image + tokens)
+- Последнее обновление: **2026-08-11** (added rpc_message_types, tasks to index)
 
 ---
 

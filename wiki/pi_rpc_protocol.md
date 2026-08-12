@@ -130,47 +130,8 @@ pi --mode rpc [options]
 
 ### Thinking level
 
-| Команда | Поля | Назначение |
-|---|---|---|
-| `set_thinking_level` | `level` | Установить конкретный уровень |
-| `cycle_thinking_level` | — | Переключить на следующий доступный уровень |
-| `get_available_thinking_levels` | — | Список уровней для текущей модели |
-
-**Уровни:** `"off"`, `"minimal"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"`
-
-`"xhigh"` и `"max"` доступны только для поддерживающих моделей (напр. GPT-5.6).
-
-**`set_thinking_level`**:
-```json
-{"type": "set_thinking_level", "level": "high"}
-```
-
-**`cycle_thinking_level`** — циклически переключает через доступные уровни:
-```json
-{"type": "cycle_thinking_level"}
-```
-Ответ:
-```json
-{
-  "type": "response",
-  "command": "cycle_thinking_level",
-  "success": true,
-  "data": {"level": "high"}
-}
-```
-Если модель не поддерживает thinking → `data: null`.
-
-**`get_available_thinking_levels`**:
-```json
-{"type": "get_available_thinking_levels"}
-```
-Ответ:
-```json
-{
-  "data": {"levels": ["off", "minimal", "low", "medium", "high"]}
-}
-```
-Для модели без reasoning → `["off"]`.
+> Команды управления thinking level (`set_thinking_level`, `cycle_thinking_level`,
+> `get_available_thinking_levels`) и описание уровней вынесены в [[thinking_levels]].
 
 ### Режимы доставки сообщений
 
@@ -300,168 +261,29 @@ Delta types: `text_start`, `text_delta`, `text_end`, `thinking_start`, `thinking
 
 ## Extension UI протокол
 
-Extensions запрашивают user interaction через `extension_ui_request` / `extension_ui_response`.
-
-### Dialog methods (блокирующие, требуют ответа)
-
-| Method | Поля запроса | Поля ответа |
-|---|---|---|
-| `select` | `title`, `options[]`, `timeout?` | `value` (selected option) |
-| `confirm` | `title`, `message`, `timeout?` | `confirmed: true/false` |
-| `input` | `title`, `placeholder?` | `value` (entered text) |
-| `editor` | `title`, `prefill?` | `value` (edited text) |
-
-### Fire-and-forget (без ответа)
-
-| Method | Поля | Назначение |
-|---|---|---|
-| `notify` | `message`, `notifyType?` | Уведомление (info/warning/error) |
-| `setStatus` | `statusKey`, `statusText?` | Status bar entry |
-| `setWidget` | `widgetKey`, `widgetLines[]`, `widgetPlacement?` | Виджет (aboveEditor/belowEditor) |
-| `setTitle` | `title` | Terminal title |
-| `set_editor_text` | `text` | Текст в input editor |
-
-### Формат запроса/ответа
-
-Request (stdout):
-```json
-{"type": "extension_ui_request", "id": "uuid-1", "method": "select", "title": "...", "options": ["Allow", "Block"]}
-```
-
-Response (stdin):
-```json
-{"type": "extension_ui_response", "id": "uuid-1", "value": "Allow"}
-```
-
-Cancellation:
-```json
-{"type": "extension_ui_response", "id": "uuid-1", "cancelled": true}
-```
-
-⚠️ Некоторые `ExtensionUIContext` методы не работают в RPC: `custom()` → undefined,
-`setWorkingMessage/setFooter/setHeader` → no-ops, `getEditorText()` → "".
+> Протокол взаимодействия extensions с UI (dialog methods, fire-and-forget, формат
+> запроса/ответа, ограничения RPC) вынесен в [[extension_ui_protocol]].
 
 ---
 
 ## Типы сообщений
 
-### UserMessage
-```json
-{"role": "user", "content": "Hello!", "timestamp": 1733234567890, "attachments": []}
-```
-
-### AssistantMessage
-```json
-{
-  "role": "assistant",
-  "content": [
-    {"type": "text", "text": "Hello!"},
-    {"type": "thinking", "thinking": "..."},
-    {"type": "toolCall", "id": "call_123", "name": "bash", "arguments": {"command": "ls"}}
-  ],
-  "api": "anthropic-messages",
-  "provider": "anthropic",
-  "model": "claude-sonnet-4-20250514",
-  "usage": {"input": 100, "output": 50, ...},
-  "stopReason": "stop"
-}
-```
-
-Stop reasons: `"stop"`, `"length"`, `"toolUse"`, `"error"`, `"aborted"`
-
-### ToolResultMessage
-```json
-{
-  "role": "toolResult",
-  "toolCallId": "call_123",
-  "toolName": "bash",
-  "content": [{"type": "text", "text": "..."}],
-  "isError": false
-}
-```
-
-### BashExecutionMessage
-```json
-{
-  "role": "bashExecution",
-  "command": "ls -la",
-  "output": "total 48\n...",
-  "exitCode": 0,
-  "cancelled": false,
-  "truncated": false
-}
-```
-
-## Model object
-```json
-{
-  "id": "claude-sonnet-4-20250514",
-  "name": "Claude Sonnet 4",
-  "api": "anthropic-messages",
-  "provider": "anthropic",
-  "baseUrl": "https://api.anthropic.com",
-  "reasoning": true,
-  "input": ["text", "image"],
-  "contextWindow": 200000,
-  "maxTokens": 16384,
-  "cost": {"input": 3.0, "output": 15.0, "cacheRead": 0.3, "cacheWrite": 3.75}
-}
-```
+> Структуры сообщений (UserMessage, AssistantMessage, ToolResultMessage,
+> BashExecutionMessage, Model object) вынесены в [[rpc_message_types]].
 
 ---
 
 ## Транспорт для PI Link (Anbernic → Mac)
 
-PI RPC — JSONL over stdin/stdout процесса. Anbernic подключается к Mac по WiFi или USB CDC-NCM.
-
-### Варианты моста
-
-| Вариант | Схема | Плюсы | Минусы |
-|---|---|---|---|
-| A: SSH + stdio relay | `ssh mac 'pi --mode rpc'` | Простейший | Один SSH per session |
-| **B: TCP stdio relay на Mac** ✅ | `pi_relay.py` (PTY) → TCP 9900 | Простой TCP | Нужен relay-процесс |
-| C: WebSocket wrapper | HTTP/WS → relay | Гибкий, мульти-сессия | Нужен WS-сервер |
-| D: HTTP SSE wrapper | POST /prompt → SSE | REST-подобный | Нужен HTTP-сервер |
-
-### ⚠️ PTY обязательно
-
-PI agent требует **PTY** — через pipe stdin RPC команды не работают.
-[[rpc_client_implementation]] использует `pi_relay.py` с `pty.openpty()`.
-
-### Init phase
-
-После TCP-коннекта клиент отправляет init:
-```json
-{"type":"init","cwd":"/Users/oleg/Projects/PIAssistent"}
-```
-
-Relay читает init (3s timeout), извлекает `cwd` и `pi_cmd`, запускает PI.
+> Транспортный слой (варианты моста, PTY relay, init phase) описан в [[pi_link_architecture]].
+> Реализация клиента — в [[rpc_client_implementation]].
 
 ---
 
 ## Маппинг PiRpcClient → RPC
 
-| PiRpcClient метод | RPC команда | Комментарий |
-|---|---|---|
-| `new()` | TCP connect | Инициализация |
-| `start_session(prompt)` | `new_session` → `prompt` | Сначала `new_session`, после response — `prompt` |
-| `send_prompt(content)` | `prompt` | Новый turn в существующей сессии |
-| `refresh_session_history()` | `refresh_sessions` (relay-local) | Обновить список сессий в Dashboard |
-| `send_message(content)` | `follow_up` | Только если агент работает |
-| `poll()` | Читать stdout lines | text_delta → append, agent_settled → Done |
-| `set_model(model)` | `set_model` | Переключение модели |
-| `cycle_thinking_level()` | `cycle_thinking_level` | Циклическая смена thinking |
-| `get_available_models()` | `get_available_models` | Список моделей |
-| `get_session_stats()` | `get_session_stats` | Токены, стоимость |
-
-Thinking level обновляется из:
-- `get_state` response (поле `data.thinkingLevel`) — при handshake и смене модели
-- `cycle_thinking_level` response (поле `data.level`) — после цикла
-
-**Обновление модели:**
-- `set_model` response → обновляет `current_model` из `data` (full Model object)
-- `get_state` response → обновляет модель ТОЛЬКО при handshake (`id == "init-state"`)
-- Это предотвращает race condition когда `get_state` отвечает раньше `set_model`
+> Таблица соответствия методов PiRpcClient RPC-командам и детали обновления модели
+> вынесены в [[rpc_client_implementation]].
 
 ## Источники
 
