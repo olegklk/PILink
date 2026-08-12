@@ -278,9 +278,6 @@ pub fn is_glyph_key(s: &str) -> bool {
         .any(|c| matches!(c, '↑' | '↓' | '←' | '→' | '❯' | '⎾' | '⎿' | '★' | '▶' | '⌫' | '➤'))
 }
 
-// ── Grace period after which an STT model is considered stuck.
-pub const STT_LOADING_TIMEOUT_SECS: u64 = 5;
-
 // ── Repaint interval in milliseconds.
 pub const REPAINT_INTERVAL_MS: u64 = 100;
 

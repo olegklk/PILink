@@ -122,12 +122,12 @@ impl VoiceInput {
 
     // ── rendering ───────────────────────────────────────────────────────
 
-    /// Draw the voice input widget into the given UI area.
-    /// Returns engine status for caller to use.
+    /// Draw the voice input widget into the current UI flow.
+    /// Uses `ui.available_size()` internally to compute the text area height
+    /// from the remaining space after the status header.
     pub fn draw(
         &mut self,
         ui: &mut egui::Ui,
-        available_size: egui::Vec2,
     ) {
         let phase = self.stt.phase.clone();
 
@@ -162,8 +162,12 @@ impl VoiceInput {
 
         ui.add_space(VOICE_TEXT_PADDING);
 
-        // Text area
-        let text_h = (available_size.y - VOICE_METRICS_H - VOICE_TEXT_PADDING).max(VOICE_TEXT_MIN_H);
+        // Text area — compute from remaining height AFTER status header + padding,
+        // not from the `available_size` parameter (which was measured before we drew
+        // the status header).  Using `ui.available_size()` here gives us the correct
+        // remaining space regardless of the caller's layout (allocate_ui or flow).
+        let remaining_after_header = ui.available_size().y;
+        let text_h = remaining_after_header.max(VOICE_TEXT_MIN_H);
 
         // Get engine's current live output
         let engine_text = {
@@ -171,8 +175,6 @@ impl VoiceInput {
             st.full_text()
         };
 
-        ui.set_height(text_h);
-        ui.set_max_height(text_h);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let listening = phase == SttPhase::Listening;
@@ -181,6 +183,7 @@ impl VoiceInput {
             }
             let sa = egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
+                .max_height(text_h)
                 .scroll_offset(egui::vec2(0.0, self.scroll));
             let out = sa.show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {

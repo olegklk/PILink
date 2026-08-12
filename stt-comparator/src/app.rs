@@ -11,6 +11,8 @@ use eframe::egui;
 use std::cmp;
 use std::collections::HashMap;
 use std::time::Instant;
+use std::fs::OpenOptions;
+use std::io::Write;
 
 use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
@@ -154,6 +156,12 @@ pub struct App {
     /// When true, ModelSelector was opened from SessionView and should return
     /// there after selection (instead of Dashboard).
     model_selector_from_session: bool,
+    /// When true, SessionView was opened from SessionsView (the full session
+    /// list) and B should return there instead of Dashboard.
+    session_view_from_sessions_list: bool,
+    /// Saved cursor position in SessionsView before opening a session,
+    /// restored when returning from SessionView.
+    sessions_list_saved_cursor: usize,
     /// Whether we have synced discovered project dirs from the dispatcher
     /// (one-shot on first ProjectSelector draw).
     dirs_synced: bool,
@@ -170,6 +178,8 @@ impl App {
     pub fn new() -> Self {
         let project_manager = ProjectManager::new();
         let rpc = PiRpcClient::new();
+        // Initialize debug log file for Anbernic troubleshooting
+        Self::init_debug_log();
         // Multi-harness: the user picks a project from the selector, which
         // reattaches to / spawns a persistent harness for that cwd. We do NOT
         // auto-connect to a default relay on startup.
@@ -203,6 +213,8 @@ impl App {
             path_error_alert: None,
             pending_model_restore: None,
             model_selector_from_session: false,
+            session_view_from_sessions_list: false,
+            sessions_list_saved_cursor: 0,
             dirs_synced: false,
             status_images: None,
             session_header_focus: SESSION_HEADER_FOCUS_NONE,
@@ -215,10 +227,45 @@ impl App {
         self.born.elapsed().as_secs_f32() >= WARMUP_SECS
     }
 
+    /// Initialize debug log file for Anbernic troubleshooting.
+    /// Writes to /tmp/pilink_debug.log on the device.
+    fn init_debug_log() {
+        let log_path = "/tmp/pilink_debug.log";
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+        {
+            let _ = writeln!(f, "\n=== PI Link started at {} ===", 
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0));
+        }
+    }
+
+    /// Append a message to the debug log file.
+    fn debug_log(msg: &str) {
+        let log_path = "/tmp/pilink_debug.log";
+        if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+        {
+            let _ = writeln!(f, "[{}] {}", 
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+                msg);
+        }
+    }
+
     /// Transition into SessionView with the header focus reset to "none"
     /// (no cell pre-highlighted). All entry points into SessionView go
     /// through here so the default is always no-focus, not the model cell.
     fn enter_session_view(&mut self) {
+        Self::debug_log(&format!("enter_session_view: state={:?} loading_history={}", self.rpc.state(), self.rpc.is_loading_history()));
         self.session_header_focus = SESSION_HEADER_FOCUS_NONE;
         self.mode = Mode::SessionView;
     }
@@ -343,6 +390,8 @@ impl App {
                                     let file_path = entry.file.clone();
                                     let cost = entry.total_cost;
                                     let last_tokens = entry.last_tokens;
+                                    Self::debug_log(&format!("Dashboard: opening session file='{}' cursor={} loading_history={} state={:?}", 
+                                        file_path, cursor, self.rpc.is_loading_history(), self.rpc.state()));
                                     self.rpc.load_session_messages(&file_path);
                                     self.rpc.set_displayed_cost(cost, last_tokens);
                                     self.session_scroll_offset = 0.0;
@@ -427,10 +476,13 @@ impl App {
                         self.rpc.set_displayed_cost(cost, last_tokens);
                         self.session_scroll_offset = 0.0;
                         self.session_pending_auto_scroll = true;
+                        self.session_view_from_sessions_list = true;
+                        self.sessions_list_saved_cursor = self.sessions_list.cursor();
                         self.enter_session_view();
                     }
                 }
                 if back {
+                    self.session_view_from_sessions_list = false;
                     self.mode = Mode::Dashboard;
                 }
             }
@@ -503,6 +555,11 @@ impl App {
                     if self.session_header_focus != SESSION_HEADER_FOCUS_NONE {
                         // B clears focus to "none" first
                         self.session_header_focus = SESSION_HEADER_FOCUS_NONE;
+                    } else if self.session_view_from_sessions_list {
+                        // Return to the session list we came from, restoring cursor
+                        self.session_view_from_sessions_list = false;
+                        self.sessions_list.set_cursor(self.sessions_list_saved_cursor, self.rpc.session_history().len());
+                        self.mode = Mode::SessionsView;
                     } else {
                         self.mode = Mode::Dashboard;
                     }
@@ -882,17 +939,21 @@ impl App {
         }
     }
 
-    /// Returns true if STT is ready/usable. False if Loading too long or Failed.
+    /// Returns true if STT is ready/usable. False if Failed.
+    ///
+    /// On Mac, STT is never available (returns false immediately).
+    /// On Anbernic the STT model takes ~40 s to load — we wait indefinitely
+    /// and never fall back to text input, because the device has no keyboard.
     fn voice_is_usable(&self) -> bool {
         // On Mac, STT is never available
         if crate::platform::current() == crate::platform::Platform::Mac {
             return false;
         }
         if let Some(ref vi) = self.new_session_input {
-            let elapsed = vi.born.elapsed().as_secs();
             match vi.phase() {
                 SttPhase::Failed(_) => false,
-                SttPhase::Loading if elapsed as u64 >= STT_LOADING_TIMEOUT_SECS => false,
+                // On Anbernic we never timeout during Loading — the model
+                // takes ~40 s and there is no keyboard fallback.
                 _ => true,
             }
         } else {
@@ -901,16 +962,15 @@ impl App {
     }
 
     /// Returns true if STT is ready/usable for TextInput mode.
+    /// See `voice_is_usable` for platform-aware timeout rationale.
     fn voice_is_usable_text_input(&self) -> bool {
         // On Mac, STT is never available
         if crate::platform::current() == crate::platform::Platform::Mac {
             return false;
         }
         if let Some(ref vi) = self.text_input {
-            let elapsed = vi.born.elapsed().as_secs();
             match vi.phase() {
                 SttPhase::Failed(_) => false,
-                SttPhase::Loading if elapsed as u64 >= STT_LOADING_TIMEOUT_SECS => false,
                 _ => true,
             }
         } else {
@@ -1101,8 +1161,8 @@ impl App {
             // Input actions menu (Clear / Send) opened from NewSession / TextInput.
             Dialog::InputActions { .. } => {
                 let items = vec![
-                    context_menu::MenuItem::new("Clear", true),
                     context_menu::MenuItem::new("Send", true),
+                    context_menu::MenuItem::new("Clear", true),
                 ];
                 // Copy the target out (Copy enum) before mutably borrowing `menu`.
                 let target = match self.dialog {
@@ -1118,51 +1178,6 @@ impl App {
                         context_menu::MenuAction::Selected(idx) => {
                             match idx {
                                 0 => {
-                                    // Clear
-                                    match target {
-                                        InputMenuTarget::NewSession => {
-                                            if crate::platform::current() == crate::platform::Platform::Anbernic {
-                                                // Anbernic: switch to voice input
-                                                if let Some(mut vi) = self.new_session_input.take() {
-                                                    vi.kill_server();
-                                                }
-                                                self.new_session_input = Some(VoiceInput::new());
-                                                self.text_input_buffer = None;
-                                            } else {
-                                                // Mac: clear text buffer, stay in text mode
-                                                if let Some(ref mut vi) = self.new_session_input {
-                                                    vi.clear_all();
-                                                }
-                                                if let Some(ref mut tb) = self.text_input_buffer {
-                                                    tb.clear();
-                                                }
-                                            }
-                                        }
-                                        InputMenuTarget::FollowUp => {
-                                            if crate::platform::current() == crate::platform::Platform::Anbernic {
-                                                // Anbernic: switch to voice input
-                                                if let Some(mut vi) = self.text_input.take() {
-                                                    vi.kill_server();
-                                                }
-                                                self.text_input = Some(VoiceInput::new());
-                                                self.text_followup_buffer = None;
-                                            } else {
-                                                // Mac: clear text buffer, stay in text mode
-                                                if let Some(ref mut vi) = self.text_input {
-                                                    vi.clear_all();
-                                                }
-                                                if let Some(ref mut tb) = self.text_followup_buffer {
-                                                    tb.clear();
-                                                }
-                                            }
-                                        }
-                                        InputMenuTarget::KeyboardPath => {
-                                            self.osk_state.clear();
-                                        }
-                                    }
-                                    self.dialog = Dialog::None;
-                                }
-                                1 => {
                                     // Send
                                     match target {
                                         InputMenuTarget::NewSession => {
@@ -1172,10 +1187,14 @@ impl App {
                                                     vi.kill_server();
                                                 }
                                                 self.text_input_buffer = None;
+                                                self.text_edit_needs_focus = false;
                                                 self.rpc.start_session(&current_text);
                                                 self.session_scroll_offset = 0.0;
                                                 self.session_auto_scroll_bottom = true;
+                                                self.dialog = Dialog::None;
                                                 self.enter_session_view();
+                                            } else {
+                                                self.dialog = Dialog::None;
                                             }
                                         }
                                         InputMenuTarget::FollowUp => {
@@ -1195,15 +1214,19 @@ impl App {
                                                         vi.kill_server();
                                                     }
                                                     self.text_followup_buffer = None;
-                                                    // If in view mode (relay), switch PI to this session first
+                                                    self.text_edit_needs_focus = false;
+                                                    // If in view mode (relay), switch PI to this session first.
+                                                    // Use switch_session_live() which skips get_messages
+                                                    // (avoids infinite loading if get_messages never arrives).
                                                     if self.rpc.is_view_mode() {
                                                         if let Some(file) = self.rpc.current_session_file() {
-                                                            self.rpc.switch_session(&file);
+                                                            self.rpc.switch_session_live(&file);
                                                         }
                                                     }
                                                     self.rpc.send_message_smart(&current_text);
                                                     self.session_scroll_offset = 0.0;
                                                     self.session_auto_scroll_bottom = true;
+                                                    self.dialog = Dialog::None;
                                                     self.enter_session_view();
                                                 }
                                             }
@@ -1252,6 +1275,51 @@ impl App {
                                     if !matches!(self.dialog, Dialog::SendAsSteerOrFollowUp { .. }) {
                                         self.dialog = Dialog::None;
                                     }
+                                }
+                                1 => {
+                                    // Clear
+                                    match target {
+                                        InputMenuTarget::NewSession => {
+                                            if crate::platform::current() == crate::platform::Platform::Anbernic {
+                                                // Anbernic: switch to voice input
+                                                if let Some(mut vi) = self.new_session_input.take() {
+                                                    vi.kill_server();
+                                                }
+                                                self.new_session_input = Some(VoiceInput::new());
+                                                self.text_input_buffer = None;
+                                            } else {
+                                                // Mac: clear text buffer, stay in text mode
+                                                if let Some(ref mut vi) = self.new_session_input {
+                                                    vi.clear_all();
+                                                }
+                                                if let Some(ref mut tb) = self.text_input_buffer {
+                                                    tb.clear();
+                                                }
+                                            }
+                                        }
+                                        InputMenuTarget::FollowUp => {
+                                            if crate::platform::current() == crate::platform::Platform::Anbernic {
+                                                // Anbernic: switch to voice input
+                                                if let Some(mut vi) = self.text_input.take() {
+                                                    vi.kill_server();
+                                                }
+                                                self.text_input = Some(VoiceInput::new());
+                                                self.text_followup_buffer = None;
+                                            } else {
+                                                // Mac: clear text buffer, stay in text mode
+                                                if let Some(ref mut vi) = self.text_input {
+                                                    vi.clear_all();
+                                                }
+                                                if let Some(ref mut tb) = self.text_followup_buffer {
+                                                    tb.clear();
+                                                }
+                                            }
+                                        }
+                                        InputMenuTarget::KeyboardPath => {
+                                            self.osk_state.clear();
+                                        }
+                                    }
+                                    self.dialog = Dialog::None;
                                 }
                                 _ => {}
                             }
@@ -2462,9 +2530,8 @@ impl App {
                                 .trailing_text("Follow-up", ACCENT_PURPLE)
                                 .draw(ui, &self.rpc);
                             ui.add_space(VOICE_TEXT_PADDING);
-                            let avail = ui.available_size();
                             if let Some(ref mut vi) = self.text_input {
-                                vi.draw(ui, avail);
+                                vi.draw(ui);
                             }
                         } else {
                             // ── Text input fallback (Mac) ──
@@ -2679,10 +2746,15 @@ impl eframe::App for App {
                             egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
                             |ui| {
                                 if use_voice {
-                                    let avail = ui.available_size();
+                                    // ScreenHeader pushes VoiceInput down so the
+                                    // status line and text area don't overlap the
+                                    // top of the screen (Anbernic has no keyboard,
+                                    // so voice is the only input path here).
+                                    ScreenHeader::new("✎ Voice Input").draw(ui, &self.rpc);
+                                    ui.add_space(VOICE_TEXT_PADDING);
                                     if let Some(ref mut vi) = self.new_session_input {
                                         vi.update_engine();
-                                        vi.draw(ui, avail);
+                                        vi.draw(ui);
                                     }
                                 } else {
                                     // ── Text input fallback (Mac, or STT failed) ──

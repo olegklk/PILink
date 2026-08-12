@@ -91,12 +91,8 @@ fn key_menu() -> &'static str {
     }
 }
 
-fn key_switch() -> &'static str {
-    // Tab on Mac, Select on Anbernic
-    match platform::current() {
-        Platform::Mac => "Tab", // Show both keys for clarity
-        Platform::Anbernic => "Select",
-    }
+fn key_tab() -> &'static str {
+    "Tab"
 }
 
 
@@ -234,7 +230,7 @@ pub fn hint_navigate() -> Vec<HintButton> {
         ],
         Platform::Mac => vec![
             HintButton::new(key_select(), "Open"),
-            HintButton::new(key_switch(), "Tab"),
+            HintButton::new(key_tab(), "Tab"),
             HintButton::new(key_back(), "Back"),
         ],
     }
@@ -337,7 +333,7 @@ pub fn hint_project() -> Vec<HintButton> {
         ],
         Platform::Mac => vec![
             HintButton::new(key_select(), "Open"),            
-            HintButton::new(key_switch(), "Settings"),
+            HintButton::new(key_tab(), "Settings"),
             HintButton::new(key_clear(), "Manage"),
             HintButton::new(key_back(), "Exit"),
         ],
