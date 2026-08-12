@@ -1,0 +1,73 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        // ── Build ──────────────────────────────────────────────────
+        {
+            "label": "Cargo: build (debug)",
+            "type": "shell",
+            "command": "cargo build",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$rustc"],
+            "detail": "Build all targets in debug mode"
+        },
+        {
+            "label": "Cargo: build (release)",
+            "type": "shell",
+            "command": "cargo build --release",
+            "group": "build",
+            "problemMatcher": ["$rustc"],
+            "detail": "Build all targets with optimizations"
+        },
+        // ── Run ────────────────────────────────────────────────────
+        {
+            "label": "Cargo: run pi-link",
+            "type": "shell",
+            "command": "cargo run --bin pi-link",
+            "group": "none",
+            "problemMatcher": ["$rustc"],
+            "detail": "Run the main GUI application"
+        },
+        {
+            "label": "Cargo: run md_dump",
+            "type": "shell",
+            "command": "cargo run --bin md_dump",
+            "group": "none",
+            "problemMatcher": ["$rustc"],
+            "detail": "Run markdown parser utility"
+        },
+        // ── Test ───────────────────────────────────────────────────
+        {
+            "label": "Cargo: test",
+            "type": "shell",
+            "command": "cargo test",
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": ["$rustc"],
+            "detail": "Run all tests"
+        },
+        {
+            "label": "Cargo: test (single thread)",
+            "type": "shell",
+            "command": "cargo test -- --test-threads=1",
+            "group": "test",
+            "problemMatcher": ["$rustc"],
+            "detail": "Run tests sequentially (useful for debugging)"
+        },
+        // ── Maintenance ────────────────────────────────────────────
+        {
+            "label": "Cargo: clean",
+            "type": "shell",
+            "command": "cargo clean",
+            "group": "none",
+            "problemMatcher": [],
+            "detail": "Remove all build artifacts"
+        },
+        {
+            "label": "Cargo: check",
+            "type": "shell",
+            "command": "cargo check",
+            "group": "build",
+            "problemMatcher": ["$rustc"],
+            "detail": "Type-check without producing binaries (fast)"
+        }
+    ]
+}

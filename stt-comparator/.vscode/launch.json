@@ -1,0 +1,101 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        // ── pi-link (main GUI app) ─────────────────────────────────
+        {
+            "name": "Debug: pi-link",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=pi-link"
+                ]
+            },
+            "program": "${workspaceFolder}/target/debug/pi-link",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "sourceLanguages": ["rust"]
+        },
+        {
+            "name": "Test: pi-link",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--bin=pi-link",
+                    "--no-run"
+                ]
+            },
+            "program": "${workspaceFolder}/target/debug/pi-link",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "sourceLanguages": ["rust"]
+        },
+        // ── md_dump (markdown parser utility) ──────────────────────
+        {
+            "name": "Debug: md_dump",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=md_dump"
+                ]
+            },
+            "program": "${workspaceFolder}/target/debug/md_dump",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "sourceLanguages": ["rust"]
+        },
+        {
+            "name": "Test: md_dump",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--bin=md_dump",
+                    "--no-run"
+                ]
+            },
+            "program": "${workspaceFolder}/target/debug/md_dump",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "sourceLanguages": ["rust"]
+        },
+        // ── repro_shift (UI bug repro) ─────────────────────────────
+        {
+            "name": "Debug: repro_shift",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=repro_shift"
+                ]
+            },
+            "program": "${workspaceFolder}/target/debug/repro_shift",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "sourceLanguages": ["rust"]
+        },
+        {
+            "name": "Test: repro_shift",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--bin=repro_shift",
+                    "--no-run"
+                ]
+            },
+            "program": "${workspaceFolder}/target/debug/repro_shift",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "sourceLanguages": ["rust"]
+        }
+    ]
+}

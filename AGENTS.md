@@ -34,6 +34,26 @@
 
 ---
 
+## Wiki Granularity Principle
+
+**Many small files > few large files.** Each self-contained block of knowledge should be its own wiki page (~80–150 lines). This saves tokens: the agent reads only the page it needs, not a 400-line monolith containing 5 unrelated topics.
+
+Rules:
+- **Target size**: 80–150 lines per wiki page. If a page exceeds ~200 lines, consider splitting.
+- **One topic per page**: A page covers one component, one protocol, one workflow. If it covers two unrelated things, split it.
+- **Link aggressively**: Use `[[]]` wikilinks to connect pages. The graph structure replaces table-of-contents within a file.
+- **Extract on growth**: When adding knowledge to a page that's already >150 lines, extract the new block into a separate page and link to it.
+- **Keep the hub page**: After extraction, the parent page keeps a 1-2 sentence summary + `[[]]` link to the extracted page.
+
+Example: Instead of one 350-line `ui_components.md` covering CursorList + ContextMenu + SessionViewHeader + VoiceInput, have:
+- `ui_components.md` (~50 lines) — overview + links
+- `cursor_list.md` (~80 lines) — algorithm, states
+- `context_menu.md` (~100 lines) — widget pattern, InputActions
+- `session_view_header.md` (~120 lines) — multi-zone layout
+- `voice_input.md` (~100 lines) — STT timeout, layout, send fix
+
+Token savings: reading 1 targeted page (100 lines) vs. the monolith (350 lines) = **3.5× fewer tokens**.
+
 ## Wiki Operations
 
 ### Ingest (add new knowledge)

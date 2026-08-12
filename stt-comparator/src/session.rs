@@ -1843,16 +1843,19 @@ impl PiRpcClient {
                 // Only update model from init-state (handshake), not from model-refresh
                 // (which comes after set_model and may return stale data).
                 let is_init = id.as_deref() == Some("init-state");
+                eprintln!("[pi-rpc @{}ms] get_state response: id={:?}, is_init={}", self.elapsed_ms(), id, is_init);
                 if let Some(data) = json_extract_object(json, "data") {
                     if let Some(model_obj) = json_extract_object(&data, "model") {
                         let provider = json_str_field(&model_obj, "provider")
                             .unwrap_or_else(|| "".to_string());
                         let model_id = json_str_field(&model_obj, "id")
                             .unwrap_or_else(|| "".to_string());
+                        eprintln!("[pi-rpc @{}ms] model_obj: provider='{}', id='{}'", self.elapsed_ms(), provider, model_id);
                         // Only update model from init-state handshake
                         if is_init && !provider.is_empty() && !model_id.is_empty() {
                             self.current_model = Some(Model::new(&provider, &model_id));
                             self.models_handshake_done = true;
+                            eprintln!("[pi-rpc @{}ms] ✓ Updated current_model to {}/{}", self.elapsed_ms(), provider, model_id);
                         }
 
                         // Always update context window
