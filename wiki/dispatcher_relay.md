@@ -6,7 +6,11 @@ related: [[system_startup]], [[pi_rpc_protocol]], [[pi_link_architecture]]
 
 # Dispatcher Relay — Control Plane
 
-> Dispatcher (`pi_dispatcher.py`) — единый JSONL control-сервер, управляющий per-project
+> **⚠️ Обновлено:** Python dispatcher (`pi_dispatcher.py`) заменён на **TypeScript relay**
+> (`_stage/relay-ts/src/index.ts`). Один процесс = dispatcher + все harness-ы.
+> См. [[typescript_relay]].
+>
+> Dispatcher — единый JSONL control-сервер, управляющий per-project
 > persistent harness-ами. App на обеих платформах коннектится к нему на `PI_RPC_HOST:9900`.
 
 ---
@@ -23,15 +27,14 @@ App на обеих платформах коннектится к нему на
 ### Полная команда
 
 ```bash
-PYTHONUNBUFFERED=1 python3 /Users/olegkolokolov/Projects/PIAssistent/_stage/relay/pi_dispatcher.py --port 9900
+cd /Users/olegkolokolov/Projects/PIAssistent/_stage/relay-ts && bun run src/index.ts --port 9900
 ```
 
-Параметры `pi_dispatcher.py` (argparse):
+Параметры TypeScript relay:
 
 | Флаг | Default | Описание |
 |---|---|---|
-| `--port` | `9900` (`DEFAULT_PORT`) | Порт dispatcher-а |
-| `--bind` | `0.0.0.0` (`DEFAULT_BIND`) | Bind-адрес (0.0.0.0 = виден с Anbernic по WiFi) |
+| `--port` | `9900` | Порт dispatcher-а |
 
 ### Что делает dispatcher
 
@@ -42,12 +45,10 @@ PYTHONUNBUFFERED=1 python3 /Users/olegkolokolov/Projects/PIAssistent/_stage/rela
 ### Алиас
 
 ```bash
-alias pi-relay-up='PYTHONUNBUFFERED=1 python3 /Users/olegkolokolov/Projects/PIAssistent/_stage/relay/pi_dispatcher.py --port 9900'
+alias pi-relay-up='cd /Users/olegkolokolov/Projects/PIAssistent/_stage/relay-ts && bun run src/index.ts --port 9900'
 ```
 
-> 💡 **Изменено вручную** — раньше `pi-relay-up` запускал `pi_relay.py` (один relay-инстанс).
-> Теперь запускает **dispatcher**, который управляет несколькими per-project harness-ами.
-> Старый `pi_relay.py` всё ещё доступен как отдельный скрипт (см. [[system_startup#примечания]]).
+> 💡 **Эволюция алиаса**: `pi_relay.py` (один relay) → `pi_dispatcher.py` (dispatcher + per-project harness) → **TypeScript relay** (всё в одном процессе, без Python).
 
 ---
 

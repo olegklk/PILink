@@ -61,9 +61,9 @@ pi-deploy() {
     systemctl restart essway
   "
 
-  # 5. Start dispatcher relay
-  PYTHONUNBUFFERED=1 python3 "$BASE/_stage/relay/pi_dispatcher.py" --port 9900 > /tmp/dispatcher.log 2>&1 &
-  echo "✓ Deployed via $TRANSPORT (Mac IP: $MAC_IP) + dispatcher restarted (PID $!)"
+  # 5. Start TypeScript relay (replaces old Python dispatcher)
+  (cd "$BASE/_stage/relay-ts" && bun run src/index.ts --port 9900) > /tmp/dispatcher.log 2>&1 &
+  echo "✓ Deployed via $TRANSPORT (Mac IP: $MAC_IP) + TS relay restarted (PID $!)"
 }
 ```
 
@@ -76,10 +76,10 @@ pi-deploy() {
 5. SSH: `killall pi-link.aarch64` + бэкап бинаря на Anbernic
 6. `scp` бинаря + `PI-Link.sh` + `pilink.gptk` на Anbernic
 7. SSH: обновить IP в 2 реальных файлах `PI-Link.sh` (остальные — hardlinks) + `chmod +x`
-8. Запустить **`pi_dispatcher.py`** (`/tmp/dispatcher.log`) — dispatcher control plane
+8. Запустить **TypeScript relay** (`relay-ts/src/index.ts`, `/tmp/dispatcher.log`) — dispatcher + harness-ы в одном процессе
 
 > ✅ Авто-выбор: USB быстрее и стабильнее WiFi. Если Anbernic подключён по USB — `pi-deploy` использует его автоматически.
-> ✅ `pi-deploy` в конце запускает **`pi_dispatcher.py`** (dispatcher), а не старый `pi_relay.py`.
+> ✅ `pi-deploy` в конце запускает **TypeScript relay** (`relay-ts/src/index.ts`), заменяющий оба Python-скрипта (`pi_dispatcher.py` + `pi_relay.py`).
 
 ---
 

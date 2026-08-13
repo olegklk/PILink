@@ -101,6 +101,13 @@ _stage/relay-ts/
 - ✅ init_sessions: сканирует поддиректории `~/.pi/agent/sessions/`
 - ✅ Graceful shutdown (SIGINT/SIGTERM → stop all harnesses)
 
+### Исправленные баги
+
+1. **Harness binding** (2026-08-13): `harness.ts` привязывался к `127.0.0.1` (localhost only),
+   из-за чего harness был недоступен с Anbernic по сети. Исправлено на `0.0.0.0`.
+   Симптом: app на устройстве подключался к dispatcher (порт 9900), получал `harness_info`
+   с портом harness-а, но не мог подключиться к harness-у (TCP connection refused/timed out).
+
 ### Не протестировано с Rust app
 
 Следующий шаг: запустить PI Link (Rust app) с TS relay вместо Python relay
