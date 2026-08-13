@@ -38,3 +38,23 @@ DECLINED = user decided not to pursue
 
 **Principle:** When a token is already visually differentiated by surrounding context or formatting, adding another layer of delimiters (backticks, quotes) is noise, not clarity. Reserve explicit markup for when it actually disambiguates.
 
+
+## 2026-08-13 — Anbernic ops: no-sound debug + deploy over running binary
+
+### Observation 2: Decompose feedback failures by subsystem; atomic mv for running ELF deploys
+**Status:** OPEN
+**Date:** 2026-08-13
+**Session context:** Victory feedback on Anbernic: vibration (evdev FF_RUMBLE) fired but no sound. Root cause: PipeWire sink MUTED. Also: scp onto the running binary failed with "dest open: Failure".
+**Skill:** New skill candidate: anbernic-ops (internal)
+**Type:** internal
+**Phase/Area:** Device debugging & deployment
+
+**Issue:** Two traps hit during one fix:
+1. Partial feedback failure (haptics OK, sound silent) was caused by a session-level PipeWire sink MUTE (`wpctl status` → `[vol: 0.75 MUTED]`). ALSA mixer was fine; nothing persisted it — transient hotkey/quick-menu state. The app now self-heals via `wpctl set-mute @DEFAULT_AUDIO_SINK@ 0` before playback.
+2. `scp` onto the currently-executing `pi-link.aarch64` failed with "dest open: Failure" (OpenSSH sftp tries to open/truncate the inode, which is disallowed for a running ELF on this setup). Backup `cp` in the same directory worked, masking the cause.
+
+**Suggested improvement:** For the anbernic-ops skill: (a) feedback debugging checklist — when one channel of an effect works and another doesn't, enumerate independent subsystems (evdev FF / PipeWire sink mute / ALSA mixer state / player presence) and probe each in order; (b) deploy rule — never scp directly onto a possibly-executing binary; upload to /tmp then `mv` (rename) into place, keep `.bak` and the running inode as `.running` for rollback.
+
+**Principle:** When a composite effect fails partially, map each output channel to its independent subsystem and query them separately (cheap, targeted probes beat reading configs). For file replacement on a live host, rename-scheduling beats truncate-in-place: rename is atomic and never fails on an open/executing inode.
+
+**Reference file:** wiki/sounds.md (fix + diagnosis), wiki/log.md (2026-08-13 entry)

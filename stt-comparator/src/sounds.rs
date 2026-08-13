@@ -61,14 +61,29 @@ fn play_wav(name: &str, bytes: &[u8]) {
         Platform::Anbernic => {
             // Rocknix ships PipeWire; try the ALSA front-end first, then
             // the Pulse-compat one. If neither exists — skip silently.
-            if which("aplay") {
-                Command::new("aplay").arg("-q").arg(&path).spawn()
+            let player = if which("aplay") {
+                "aplay"
             } else if which("paplay") {
-                Command::new("paplay").arg(&path).spawn()
+                "paplay"
             } else {
                 eprintln!("[sounds] no aplay/paplay on device — skipping sound");
                 return;
-            }
+            };
+            // Self-heal: the PipeWire default sink can be left MUTED
+            // (volume-down hotkey / quick menu), which silently kills the
+            // victory chime while haptics still work. Unmute it before
+            // playing — one `sh -c` keeps this fire-and-forget.
+            let quiet = if player == "aplay" { " -q" } else { "" };
+            let script = format!(
+                "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 2>/dev/null; exec \"$1\"{quiet} \"$2\""
+            );
+            Command::new("sh")
+                .arg("-c")
+                .arg(script)
+                .arg("sh") // $0
+                .arg(player) // $1
+                .arg(path) // $2
+                .spawn()
         }
     };
     if let Err(e) = result {

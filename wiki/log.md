@@ -8,6 +8,33 @@ tags: [log, meta]
 > Хронология событий wiki: ingest, query, lint, commit.
 > Append-only, новые записи — сверху.
 
+## 2026-08-13 — fix | sounds.rs: self-heal unmute + диагностика «нет звука, вибро работает»
+
+**Инцидент:** на Anbernic сработала только вибрация, звук победы не играл.
+
+**Диагноз (проверено на устройстве):** PipeWire-синк `Built-in Audio
+Internal Speaker` был в состоянии **MUTED** (`wpctl status` →
+`[vol: 0.75 MUTED]`). ALSA при этом в норме (`amixer -c 0`: Speaker [on],
+Line Out 97%). Mute жил только в сессии Wireplumber — нигде не персистился
+(нет `/var/lib/wireplumber` state, нет в `es_settings.cfg`), т.е. источник
+транзиентный (горячая клавиша / quick menu).
+
+**Фикс на устройстве:** `wpctl set-mute @DEFAULT_AUDIO_SINK@ 0` —
+звук заработал (поток `output_FL/FR → CDC PCM Codec-0` активен,
+`aplay` exit 0).
+
+**Fix в коде (`sounds.rs`):** перед проигрыванием на Anbernic модуль
+вызывает `wpctl set-mute @DEFAULT_AUDIO_SINK@ 0` через один `sh -c`
+(fire-and-forget, ошибки в `/dev/null`). Сохранена логика aplay (`-q`)
+→ paplay-фолбэк.
+
+**Деплой:** `cargo zigbuild --release --target aarch64-unknown-linux-gnu`
+✅, scp→/tmp + atomic mv (прямой scp на запущенный ELF падает:
+`dest open: Failure`). Старый бинарь: `pi-link.aarch64.bak`.
+
+**Wiki:** sounds.md — секция «Диагностика» + self-heal блок.
+
+
 ## 2026-08-11 — Wiki granularity: split 3 more monolith pages into 5 atomic files
 
 **Разбиты:**
