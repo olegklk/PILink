@@ -46,7 +46,9 @@ export class Harness {
 
   async start(): Promise<number> {
     return new Promise((resolve, reject) => {
-      this.server.listen(0, "127.0.0.1", async () => {
+      // Bind to 0.0.0.0 so the harness is accessible from Anbernic over the network.
+      // (127.0.0.1 would only work for local Mac testing.)
+      this.server.listen(0, "0.0.0.0", async () => {
         const addr = this.server.address() as net.AddressInfo;
         this.port = addr.port;
         this.status = "running";
@@ -141,7 +143,10 @@ export class Harness {
 
       try {
         const cmd = JSON.parse(line) as RpcCommand;
-        this.handleCommand(cmd);
+        console.log(`[harness] ← cmd: type=${cmd.type} id=${cmd.id ?? 'none'}`);
+        this.handleCommand(cmd).catch((err) => {
+          console.error(`[harness] handleCommand(${cmd.type}) error:`, err);
+        });
       } catch (err) {
         console.error(`[harness] JSON parse error:`, err);
       }
