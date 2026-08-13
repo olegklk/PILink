@@ -94,11 +94,11 @@
 | "Какие типы сообщений в RPC?" | [[rpc_message_types]] |
 | "Какие задачи в проекте? Каков статус?" | [[tasks]] |
 
-## Victory signal
+## Sounds & haptics
 
 | Page | Description | Tags |
 |------|-------------|------|
-| [[victory_signal]] | Победный сигнал: звук + Taptic Engine при финальном ответе агента | `ui, feedback` |
+| [[sounds]] | Звуки и тактильный фидбек: победа агента — WAV-аккорд + вибромотор Anbernic (evdev FF_RUMBLE, H700 Gamepad) | `ui, feedback` |
 
 ## Метрики
 

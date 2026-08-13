@@ -1508,3 +1508,14 @@ Updated: `wiki/index.md` (added 2 new entries, metrics 9→11 pages)
 (`agent_settled`, статус `Done`), приложение проигрывает победный аккорд (`assets/victory.wav` через `afplay`)
 и дёргает Taptic Engine (хелпер `_stage/victory_tap/victory_tap`, два импульса). Работает только на macOS; на Anbernic (Linux) пропускается.
 Защита от повторов (debounce ≥ 2 c) и от срабатывания при просмотре истории.
+
+## 2026-08-13 — feat | sounds.rs: victory sound + Anbernic rumble (evdev FF_RUMBLE)
+
+Переименование victory.rs → sounds.rs (единый модуль всех звуков/фидбеков).
+Хаптика переведена с Mac Taptic Engine на вибромотор Anbernic:
+RG35XX Pro (H700) имеет мотор, в Rocknix он открывается через joypad-драйвер
+"rocknix-singleadc-joypad" ("H700 Gamepad", vendor 0x484B product 0x14DF)
+с FF_RUMBLE на PWM2/PH2. Доступ: EVIOCSFF + EV_FF + EVIOCRMFF через
+/dev/input/eventN. Sysfs PWM путь (RG353P) не работает на H700 (PWM2 занят).
+Звук: WAV вшит в бинарник (include_bytes!), Mac=afplay, Anbernic=aplay/paplay.
+Кросс-сборка aarch64: cargo zigbuild --release ✅. libc добавлен в зависимости.

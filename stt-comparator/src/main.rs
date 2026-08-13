@@ -24,10 +24,10 @@ mod provider_selector;
 mod screen_header;
 mod session;
 mod sessions_view;
+mod sounds;
 mod status_images;
 mod stt;
 mod theme;
-mod victory;
 mod voice_input;
 
 use crate::app::App;

@@ -1808,7 +1808,7 @@ impl PiRpcClient {
         }
         // The agent has reached its final decision — victory feedback.
         if !self.is_view_mode() && !self.is_loading_history() {
-            crate::victory::play_victory();
+            crate::sounds::play_victory();
         }
         // Refresh cumulative token/cost after each turn completes.
         self.send_raw(r#"{"id":"stats-refresh","type":"get_session_stats"}"#);
