@@ -13,12 +13,12 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "wiki/device_cheatsheet.md",
+                "file": "wiki/context_menu.md",
                 "mode": "source",
                 "source": false
               },
               "icon": "lucide-file",
-              "title": "device_cheatsheet"
+              "title": "context_menu"
             }
           }
         ]
@@ -41,7 +41,9 @@
               "type": "file-explorer",
               "state": {
                 "sortOrder": "alphabetical",
-                "autoReveal": false
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
               },
               "icon": "lucide-folder-closed",
               "title": "Files"
@@ -185,6 +187,12 @@
   },
   "active": "3c49f3be8c0a5794",
   "lastOpenFiles": [
+    "wiki/ui_components.md",
+    "wiki/index.md",
+    "wiki/thinking_levels.md",
+    "Fonts/unifontex-font/misc/README-2daf.md",
+    "TASKS/05-real-rpc-client.md",
+    "wiki/device_cheatsheet.md",
     "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hkwrrrco0a-0n3ecf1-buer2h8hswf6gtera593xh2aa/work-products.bin",
     "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hkwrrrco0a-0n3ecf1-buer2h8hswf6gtera593xh2aa/query-cache.bin",
     "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hkwrrrco0a-0n3ecf1-buer2h8hswf6gtera593xh2aa/dep-graph.bin",
@@ -195,12 +203,9 @@
     "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hkwrrrco0a-0n3ecf1-working/dep-graph.bin",
     "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hkwrrrco0a-0n3ecf1-working",
     "stt-comparator/target/debug/incremental/pi_link-38quy8jqyem24/s-hkwrrrco0a-0n3ecf1.lock",
-    "stt-comparator/target/debug/deps/pi_link-eadeff7cda1eff7c",
     "wiki/markdown_rendering.md",
     "wiki/session_view_debug.md",
     "wiki/system_startup.md",
-    "wiki/index.md",
-    "wiki/device_cheatsheet.md",
     "wiki/rpc_client_implementation.md",
     "wiki/project_selector_ui.md",
     "stt-comparator/target/doc/static.files/rust-logo-9a9549ea.svg",
@@ -209,9 +214,7 @@
     "stt-comparator/target/doc/static.files/SourceSerif4-LICENSE-a2cfd9d5.md",
     "wiki/2026-01-10-keyboard-layout-fix.md",
     "wiki/model_selector_ui.md",
-    "wiki/ui_components.md",
     "TASKS/04-persist-draft.md",
-    "TASKS/05-real-rpc-client.md",
     "TASKS/03-model-selector-test.md",
     "IMG_3922.jpg",
     "IMG_3913.jpg",

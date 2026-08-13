@@ -23,3 +23,6 @@ node_modules/
 
 # Python cache
 __pycache__/
+
+# Pi session state inside relay-ts
+_stage/relay-ts/.pi/
