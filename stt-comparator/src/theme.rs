@@ -145,6 +145,9 @@ pub struct UiFonts {
     pub dim: f32,
     /// Mac text-input field (TextEdit multiline). Scaled relative to main.
     pub text_input: f32,
+    /// Provider/Model selector rows — 2pt larger than `main` for
+    /// better readability on the selection screens.
+    pub selector: f32,
 }
 
 impl UiFonts {
@@ -154,6 +157,8 @@ impl UiFonts {
     pub fn dim_size(&self) -> f32 { self.font.size(self.dim) }
     /// Text-input field pixel size.
     pub fn text_input_size(&self) -> f32 { self.font.size(self.text_input) }
+    /// Provider/Model selector list pixel size (2 px larger than main).
+    pub fn selector_size(&self) -> f32 { self.font.size(self.selector) }
     /// `FontId::proportional` at main size (Proportional = UI font).
     pub fn main_font_id(&self) -> egui::FontId {
         egui::FontId::proportional(self.main_size())
@@ -260,6 +265,7 @@ pub const FONTS: FontConfig = FontConfig {
         main: 1.0,
         dim:  0.85,
         text_input: 1.2,   // Mac text-input field 
+        selector: 20.0 / 18.0,  // 18px + 2 = 20px (provider/model selector rows)
     },
     header: HeaderFonts {
         font: FontSpec { family: "UiHeadingFont", base: 20.0 },
@@ -557,6 +563,8 @@ mod tests {
         assert!((FONTS.header.size() - 27.0).abs() < f32::EPSILON);
         // ui main = 18.0 * 1.0 = 18.0
         assert!((FONTS.ui.main_size() - 18.0).abs() < f32::EPSILON);
+        // ui selector = 18.0 * (20/18) = 20.0 (2px larger than main)
+        assert!((FONTS.ui.selector_size() - 20.0).abs() < 0.01);
         // ui dim = 18.0 * 0.85 = 15.3
         assert!((FONTS.ui.dim_size() - 15.3).abs() < 0.01);
         // hint bar key = 18.0 * 1.0 = 18.0

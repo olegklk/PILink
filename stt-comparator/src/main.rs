@@ -20,6 +20,7 @@ mod model_selector;
 mod on_screen_keyboard;
 mod platform;
 mod project_manager;
+mod provider_selector;
 mod screen_header;
 mod session;
 mod sessions_view;

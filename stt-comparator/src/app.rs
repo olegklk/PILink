@@ -18,13 +18,14 @@ use crate::dashboard::{Dashboard, DashboardSection};
 use crate::hint_bar::{HintBar, HintButton,
     hint_select_back, hint_voice, hint_text_mac, hint_session_text, hint_project};
 use crate::model_selector::ModelSelector;
+use crate::provider_selector::ProviderSelector;
 use crate::context_menu;
 use crate::cursor_list::CursorList;
 
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
 use crate::screen_header::ScreenHeader;
-use crate::session::PiRpcClient;
+use crate::session::{Model, PiRpcClient};
 use crate::sessions_view::SessionsView;
 use crate::status_images::{DisplayState, StatusImages};
 use crate::stt::{SttPhase, kill_stt_server};
@@ -45,6 +46,9 @@ pub enum Mode {
     Dashboard,
     NewSession,
     SessionView,
+    /// Step 1: pick a provider (anthropic, openai, google, …)
+    ProviderSelector,
+    /// Step 2: pick a model from the selected provider
     ModelSelector,
     SessionsView,
     ProjectSelector,
@@ -107,7 +111,16 @@ pub struct App {
     draft: Option<String>,
     /// Draft text for follow-up input (saved when exiting TextInput without sending).
     followup_draft: Option<String>,
-    /// Model selector component.
+    /// Provider selector component (step 1 of model selection).
+    provider_selector: ProviderSelector,
+    /// Cached list of unique providers (refreshed when entering ProviderSelector).
+    cached_providers: Vec<String>,
+    /// The provider chosen on step 1; used to filter models on step 2.
+    selected_provider: Option<String>,
+    /// When true, ProviderSelector was opened from SessionView and should return
+    /// there after the full provider→model flow (instead of Dashboard).
+    provider_selector_from_session: bool,
+    /// Model selector component (step 2 of model selection).
     model_selector: ModelSelector,
     /// Cursor list for SessionsView.
     sessions_list: CursorList,
@@ -153,9 +166,7 @@ pub struct App {
     /// the RPC handshake completes.  Set after `connect_by_cwd`; cleared once
     /// the saved model is applied via `set_model`.
     pending_model_restore: Option<crate::session::Model>,
-    /// When true, ModelSelector was opened from SessionView and should return
-    /// there after selection (instead of Dashboard).
-    model_selector_from_session: bool,
+
     /// When true, SessionView was opened from SessionsView (the full session
     /// list) and B should return there instead of Dashboard.
     session_view_from_sessions_list: bool,
@@ -195,6 +206,10 @@ impl App {
             text_edit_needs_focus: false,
             draft: None,
             followup_draft: None,
+            provider_selector: ProviderSelector::new(),
+            cached_providers: Vec::new(),
+            selected_provider: None,
+            provider_selector_from_session: false,
             model_selector: ModelSelector::new(),
             sessions_list: CursorList::new(),
             dialog: Dialog::None,
@@ -212,7 +227,7 @@ impl App {
             project_manage_path: None,
             path_error_alert: None,
             pending_model_restore: None,
-            model_selector_from_session: false,
+
             session_view_from_sessions_list: false,
             sessions_list_saved_cursor: 0,
             dirs_synced: false,
@@ -373,11 +388,14 @@ impl App {
                 if toggle {
                     match self.dashboard.focused_section() {
                         DashboardSection::ModelName => {
-                            self.model_selector.sync_with_current(
-                                self.rpc.available_models(),
+                            // Step 1: open provider selector
+                            self.cached_providers = ProviderSelector::extract_providers(self.rpc.available_models());
+                            self.provider_selector.sync_with_current(
+                                &self.cached_providers,
                                 self.rpc.current_model(),
                             );
-                            self.mode = Mode::ModelSelector;
+                            self.provider_selector_from_session = false;
+                            self.mode = Mode::ProviderSelector;
                         }
                         DashboardSection::Sessions => {
                             let cursor = self.dashboard.session_cursor();
@@ -429,14 +447,53 @@ impl App {
                     self.mode = Mode::ProjectSelector;
                 }
             }
+            Mode::ProviderSelector => {
+                let n = self.cached_providers.len();
+                if up { self.provider_selector.focus_up(n); }
+                if down { self.provider_selector.focus_down(n); }
+                if page_up { self.provider_selector.page_up(n); }
+                if page_down { self.provider_selector.page_down(n); }
+                if toggle {
+                    if let Some(provider) = self.provider_selector.cursor_provider(&self.cached_providers).map(|s| s.to_string()) {
+                        self.selected_provider = Some(provider.clone());
+                        // Build filtered model list for this provider
+                        let filtered: Vec<Model> = self.rpc.available_models()
+                            .iter()
+                            .filter(|m| m.provider == provider)
+                            .cloned()
+                            .collect();
+                        // Sync model selector cursor with current model if it belongs to this provider
+                        self.model_selector.sync_with_current(
+                            &filtered,
+                            self.rpc.current_model(),
+                        );
+                        self.mode = Mode::ModelSelector;
+                    }
+                }
+                if back {
+                    // Return to the screen we came from
+                    if self.provider_selector_from_session {
+                        self.provider_selector_from_session = false;
+                        self.enter_session_view();
+                    } else {
+                        self.mode = Mode::Dashboard;
+                    }
+                }
+            }
             Mode::ModelSelector => {
-                let n = self.rpc.available_models().len();
+                // Work with filtered models (only from selected provider)
+                let filtered: Vec<Model> = self.rpc.available_models()
+                    .iter()
+                    .filter(|m| Some(&m.provider) == self.selected_provider.as_ref())
+                    .cloned()
+                    .collect();
+                let n = filtered.len();
                 if up { self.model_selector.focus_up(n); }
                 if down { self.model_selector.focus_down(n); }
                 if page_up { self.model_selector.page_up(n); }
                 if page_down { self.model_selector.page_down(n); }
                 if toggle {
-                    if let Some(m) = self.model_selector.cursor_model(self.rpc.available_models()).cloned() {
+                    if let Some(m) = self.model_selector.cursor_model(&filtered).cloned() {
                         self.rpc.set_model(m.clone());
                         // Save as per-project default model
                         if let Some(path) = self.project_manager.current_project_path().map(|s| s.to_string()) {
@@ -444,20 +501,16 @@ impl App {
                         }
                     }
                     // Return to the screen we came from
-                    if self.model_selector_from_session {
-                        self.model_selector_from_session = false;
+                    if self.provider_selector_from_session {
+                        self.provider_selector_from_session = false;
                         self.enter_session_view();
                     } else {
                         self.mode = Mode::Dashboard;
                     }
                 }
                 if back {
-                    if self.model_selector_from_session {
-                        self.model_selector_from_session = false;
-                        self.enter_session_view();
-                    } else {
-                        self.mode = Mode::Dashboard;
-                    }
+                    // B from model selector → go back to provider selector
+                    self.mode = Mode::ProviderSelector;
                 }
             }
             Mode::SessionsView => {
@@ -529,13 +582,14 @@ impl App {
                     // A on focused zone → zone-specific action
                     match self.session_header_focus {
                         0 => {
-                            // Model name focused → open ModelSelector
-                            self.model_selector.sync_with_current(
-                                self.rpc.available_models(),
+                            // Model name focused → open ProviderSelector (step 1)
+                            self.cached_providers = ProviderSelector::extract_providers(self.rpc.available_models());
+                            self.provider_selector.sync_with_current(
+                                &self.cached_providers,
                                 self.rpc.current_model(),
                             );
-                            self.model_selector_from_session = true;
-                            self.mode = Mode::ModelSelector;
+                            self.provider_selector_from_session = true;
+                            self.mode = Mode::ProviderSelector;
                         }
                         1 => {
                             // Thinking indicator focused → cycle thinking level
@@ -582,11 +636,7 @@ impl App {
                     crate::platform::Platform::Mac => tab,
                     crate::platform::Platform::Anbernic => clear,
                 };
-                if menu_open {
-                    self.dialog = Dialog::InputActions {
-                        menu: context_menu::ContextMenu::new(),
-                        target: InputMenuTarget::NewSession,
-                    };
+
                 } else if back {
                     // Auto-save as draft if text exists, then exit
                     let current_text = self.current_input_text();
@@ -854,11 +904,7 @@ impl App {
                     crate::platform::Platform::Mac => tab,
                     crate::platform::Platform::Anbernic => clear,
                 };
-                if menu_open {
-                    self.dialog = Dialog::InputActions {
-                        menu: context_menu::ContextMenu::new(),
-                        target: InputMenuTarget::FollowUp,
-                    };
+
                 } else if back {
                     // B = back to SessionView (auto-save draft if text exists)
                     let current_text = self.current_text_input_text();
@@ -1371,7 +1417,7 @@ impl App {
         }
     }
 
-    fn draw_model_selector(&mut self, ctx: &egui::Context) {
+    fn draw_provider_selector(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::default()
@@ -1385,13 +1431,11 @@ impl App {
             )
             .show(ctx, |ui| {
                 let av = self.rpc.model_availability();
-                ScreenHeader::new("Select Model")
+                ScreenHeader::new("Select Provider")
                     .draw_with_availability(ui, &av);
                 ui.add_space(SECTION_SPACING_Y);
 
                 let _content_h = ui.available_height() - HINT_BAR_RESERVED;
-
-                let models = self.rpc.available_models();
 
                 match av {
                     crate::session::ModelAvailability::ConnectingRelay { .. } => {
@@ -1411,7 +1455,119 @@ impl App {
                         });
                     }
                     crate::session::ModelAvailability::StartingPi { elapsed_secs } => {
-                        eprintln!("[ui-model-sel] BRANCH: StartingPi ({elapsed_secs:.1}s)");
+                        let spinner = animate_spinner(ctx, &SPINNER_GLYPHS, SPINNER_FPS);
+                        let title = format!("Starting PI daemon  [{elapsed_secs:.0}s]");
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(_content_h / 4.0);
+                            ui.label(
+                                egui::RichText::new(&title)
+                                    .color(ACCENT_YELLOW)
+                                    .size(FONTS.ui.main_size()).strong(),
+                            );
+                            ui.add_space(12.0);
+                            ui.label(
+                                egui::RichText::new(spinner)
+                                    .color(WHITE).size(FONTS.ui.main_size() * 2.0).strong(),
+                            );
+                        });
+                    }
+                    crate::session::ModelAvailability::RelayUnavailable { .. } => {
+                        ui.allocate_ui(
+                            egui::vec2(ui.available_width().max(0.0), _content_h.max(0.0)),
+                            |ui| {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(_content_h / 4.0);
+                                    ui.label(
+                                        egui::RichText::new("PI relay unreachable")
+                                            .color(egui::Color32::from_rgb(220, 50, 50))
+                                            .size(FONTS.ui.main_size())
+                                            .strong(),
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.label(
+                                        egui::RichText::new("Make sure the relay is running")
+                                            .color(MUTED)
+                                            .size(FONTS.ui.dim_size()),
+                                    );
+                                });
+                            },
+                        );
+                    }
+                    crate::session::ModelAvailability::Available(_) if self.cached_providers.is_empty() => {
+                        ui.allocate_ui(
+                            egui::vec2(ui.available_width().max(0.0), _content_h.max(0.0)),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new("(no providers available)")
+                                        .color(MUTED)
+                                        .size(FONTS.ui.main_size()),
+                                );
+                            },
+                        );
+                    }
+                    crate::session::ModelAvailability::Available(_) => {
+                        self.provider_selector.draw(ui, &self.cached_providers, _content_h);
+                    }
+                }
+
+                // Push HintBar to panel bottom
+                let remaining = ui.available_height() - HINT_BAR_RESERVED;
+                if remaining > 0.0 {
+                    ui.add_space(remaining);
+                }
+
+                HintBar::show_from_slice(ui, &hint_select_back());
+            });
+    }
+
+    fn draw_model_selector(&mut self, ctx: &egui::Context) {
+        // Build filtered model list for the selected provider
+        let filtered: Vec<Model> = self.rpc.available_models()
+            .iter()
+            .filter(|m| Some(&m.provider) == self.selected_provider.as_ref())
+            .cloned()
+            .collect();
+
+        let provider_label = self.selected_provider.as_deref().unwrap_or("unknown");
+        let header_title = format!("Select Model — {}", provider_label);
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::default()
+                    .fill(BG)
+                    .inner_margin(egui::Margin {
+                        left: PANEL_MARGIN_H,
+                        right: PANEL_MARGIN_H,
+                        top: PANEL_MARGIN_TOP,
+                        bottom: PANEL_MARGIN_BOTTOM,
+                    }),
+            )
+            .show(ctx, |ui| {
+                let av = self.rpc.model_availability();
+                ScreenHeader::new(&header_title)
+                    .draw_with_availability(ui, &av);
+                ui.add_space(SECTION_SPACING_Y);
+
+                let _content_h = ui.available_height() - HINT_BAR_RESERVED;
+
+                match av {
+                    crate::session::ModelAvailability::ConnectingRelay { .. } => {
+                        let spinner = animate_spinner(ctx, &SPINNER_GLYPHS, SPINNER_FPS);
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(_content_h / 4.0);
+                            ui.label(
+                                egui::RichText::new("Connecting to PI relay")
+                                    .color(ACCENT_YELLOW)
+                                    .size(FONTS.ui.main_size()).strong(),
+                            );
+                            ui.add_space(12.0);
+                            ui.label(
+                                egui::RichText::new(spinner)
+                                    .color(WHITE).size(FONTS.ui.main_size() * 2.0).strong(),
+                            );
+                        });
+                    }
+                    crate::session::ModelAvailability::StartingPi { elapsed_secs } => {
                         let spinner = animate_spinner(ctx, &SPINNER_GLYPHS, SPINNER_FPS);
                         let title = format!("Starting PI daemon  [{elapsed_secs:.0}s]");
                         ui.vertical_centered(|ui| {
@@ -1461,12 +1617,12 @@ impl App {
                             },
                         );
                     }
-                    crate::session::ModelAvailability::Available(models) if models.is_empty() => {
+                    crate::session::ModelAvailability::Available(_) if filtered.is_empty() => {
                         ui.allocate_ui(
                             egui::vec2(ui.available_width().max(0.0), _content_h.max(0.0)),
                             |ui| {
                                 ui.label(
-                                    egui::RichText::new("(no models available)")
+                                    egui::RichText::new("(no models for this provider)")
                                         .color(MUTED)
                                         .size(FONTS.ui.main_size()),
                                 );
@@ -1474,7 +1630,7 @@ impl App {
                         );
                     }
                     crate::session::ModelAvailability::Available(_) => {
-                        self.model_selector.draw(ui, models, _content_h);
+                        self.model_selector.draw(ui, &filtered, _content_h);
                     }
                 }
 
@@ -2702,6 +2858,9 @@ impl eframe::App for App {
         match &self.mode {
             Mode::Dashboard => {
                 let _ = self.dashboard.draw(ctx, &self.rpc);
+            }
+            Mode::ProviderSelector => {
+                self.draw_provider_selector(ctx);
             }
             Mode::ModelSelector => {
                 self.draw_model_selector(ctx);

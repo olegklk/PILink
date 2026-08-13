@@ -7,24 +7,54 @@ related: [[ui_dashboard_layout]], [[pi_link_architecture]]
 # ModelSelector UI
 
 > Коммит `83760bc` (2026-07-23): полная переработка навигации по модели.
+>
+> Обновлено: двух-step выбор модели — сначала провайдер, потом модель.
 
-## Проблема (было)
+## Двух-step выбор модели (Provider → Model)
 
-Кнопки up/down перемещали фокус (selected), а не курсор. Список не скроллился к центру.
+Навигация разбита на два экрана:
 
-## Решение (стало)
+1. **ProviderSelector** (`provider_selector.rs`) — выбор провайдера (anthropic, openai, google, …)
+2. **ModelSelector** (`model_selector.rs`) — выбор модели из выбранного провайдера
+
+### Поток навигации
+
+```
+Dashboard / SessionView
+    → ProviderSelector  (A = выбрать провайдера, B = назад)
+    → ModelSelector     (A = выбрать модель, B = назад к провайдерам)
+    → Dashboard / SessionView
+```
+
+### ProviderSelector
+
+- Использует `CursorList<String>` для списка уникальных провайдеров
+- Провайдеры извлекаются через `ProviderSelector::extract_providers(models)` (BTreeSet → sorted)
+- Курсор синхронизируется с текущим провайдером активной модели
+- **A** → фильтрует модели по провайдеру, переходит к ModelSelector
+- **B** → возврат в Dashboard / SessionView
+
+### ModelSelector
+
+- Работает с **отфильтрованным** списком моделей (только от выбранного провайдера)
+- Имя модели отображается **без префикса провайдера** (только `model.model`)
+- Заголовок экрана: `"Select Model — {provider}"`
+- **A** → применяет модель, возврат в Dashboard / SessionView
+- **B** → возврат к ProviderSelector (не к Dashboard)
+
+## Cursor vs Selected (ModelSelector)
 
 Два независимых указателя:
 - **`selected`** (★) — текущая активная модель (всегда подсвечивается жёлтым)
 - **`cursor`** (→) — куда указывает пользователь (движется клавишами ⇅)
 
-## Навигация
+## Навигация (оба экрана)
 
 | Клавиша | Действие |
 |---|---|
 | ↑ / ↓ | Двигает `cursor` (→). Wrap-around: 0 → N-1 → 0. |
-| A (Enter) | Применяет выбор: `selected = cursor`. Возврат в Dashboard. |
-| B (Esc) | Отмена без изменений. Возврат в Dashboard. |
+| A (Enter) | Применяет выбор. Переход к следующему экрану. |
+| B (Esc) | ModelSelector → ProviderSelector. ProviderSelector → Dashboard/SessionView. |
 
 ## Auto-scroll с курсором в центре
 
@@ -49,15 +79,15 @@ let scroll_offset = if n <= visible_rows {
 ## Визуализация
 
 ```
-┌─ ModelSelector ──────────────────┐
-│ ★ openrouter/qwen/qwen3.7-plus   │ ← жёлтый = selected
-│ → openai/gpt-4o                   │ ← белый + фон = cursor
-│   openai/o3-mini                  │
-│   google/gemini-2.5-pro           │
-│   google/gemini-2.5-flash         │
-└──────────────────────────────────┘
-
-Навигация:  А = применить  B = назад
+┌─ Select Provider ────────────────┐    ┌─ Select Model — openai ────────┐
+│ ★ anthropic                      │    │ ★ gpt-4o                       │
+│ → openai                         │    │ → gpt-4o-mini                  │
+│   google                         │    │   o3-mini                      │
+│   meta                           │    │                                │
+│   xai                            │    │                                │
+└──────────────────────────────────┘    └──────────────────────────────────┘
+   A = выбрать провайдера                  A = выбрать модель
+   B = назад в Dashboard                   B = назад к провайдерам
 ```
 
 ## Per-project model (сохранение модели для проекта)
@@ -84,12 +114,14 @@ if let Some(path) = project_manager.current_project_path() {
 
 > Обновлено 2026-08-03.
 
-Tab в SessionView открывает ModelSelector (без возврата в Dashboard). После выбора модели — возврат в SessionView. Флаг `model_selector_from_session: bool` контролирует куда возвращаться.
+Tab в SessionView открывает ProviderSelector (step 1). После выбора провайдера → ModelSelector (step 2). После выбора модели — возврат в SessionView. Флаг `provider_selector_from_session: bool` контролирует куда возвращаться.
 
 HintBar SessionView: `[A] Text [Tab] Model [B] Back [Q] pgUp [Z] pgDn`.
 
 ## Файлы
 
-- `stt-comparator/src/app.rs` — `draw_model_selector()` + handle_keys() + per-project save/restore
+- `stt-comparator/src/provider_selector.rs` — ProviderSelector component (step 1)
+- `stt-comparator/src/model_selector.rs` — ModelSelector component (step 2, filtered by provider)
+- `stt-comparator/src/app.rs` — `draw_provider_selector()`, `draw_model_selector()`, handle_keys(), per-project save/restore
 - `stt-comparator/src/theme.rs` — `SECTION_FOCUS_BG` для подсветки
 - `stt-comparator/src/project_manager.rs` — `set_model_for_project()`, `model_for_project()`, `json_str_map()`

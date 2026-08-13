@@ -122,7 +122,9 @@ impl ModelSelector {
                     PREFIX_EMPTY
                 };
 
-                let text = format!("{}/{}", model.provider, model.model);
+                // Show only model name — provider is shown on the previous
+                // ProviderSelector screen, so repeating it here is redundant.
+                let text = model.model.clone();
 
                 // Colors:
                 //   cursor: cyan (ACCENT) — primary focus indicator
@@ -144,14 +146,14 @@ impl ModelSelector {
                         ui.label(
                             egui::RichText::new(prefix)
                                 .color(col)
-                                .size(FONTS.ui.main_size())
+                                .size(FONTS.ui.selector_size())
                                 .strong(),
                         );
                     }
                     ui.label(
                         egui::RichText::new(&text)
                             .color(col)
-                            .size(FONTS.ui.main_size())
+                            .size(FONTS.ui.selector_size())
                             .strong(),
                     );
                 });
