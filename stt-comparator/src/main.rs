@@ -27,6 +27,7 @@ mod sessions_view;
 mod status_images;
 mod stt;
 mod theme;
+mod victory;
 mod voice_input;
 
 use crate::app::App;

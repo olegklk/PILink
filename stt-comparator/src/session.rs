@@ -1806,6 +1806,10 @@ impl PiRpcClient {
         if let Some(ref mut session) = self.current_session {
             session.status = SessionStatus::Done;
         }
+        // The agent has reached its final decision — victory feedback.
+        if !self.is_view_mode() && !self.is_loading_history() {
+            crate::victory::play_victory();
+        }
         // Refresh cumulative token/cost after each turn completes.
         self.send_raw(r#"{"id":"stats-refresh","type":"get_session_stats"}"#);
         // Ask relay for a fresh session list so the Dashboard shows any

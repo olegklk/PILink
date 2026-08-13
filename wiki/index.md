@@ -94,6 +94,12 @@
 | "Какие типы сообщений в RPC?" | [[rpc_message_types]] |
 | "Какие задачи в проекте? Каков статус?" | [[tasks]] |
 
+## Victory signal
+
+| Page | Description | Tags |
+|------|-------------|------|
+| [[victory_signal]] | Победный сигнал: звук + Taptic Engine при финальном ответе агента | `ui, feedback` |
+
 ## Метрики
 
 - Всего wiki-страниц: **28**

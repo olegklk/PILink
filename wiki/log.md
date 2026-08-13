@@ -1501,3 +1501,10 @@ Updated: `wiki/index.md` (added 2 new entries, metrics 9→11 pages)
 **Проверка:** `cargo check` ✅, `cargo build` ✅
 
 **Wiki:** voice_input.md — раздел 4.
+
+## 2026-08-11 — feat | victory signal (sound + haptics) on final agent answer
+
+Добавлен модуль `victory.rs`: когда агент доходит до финального решения
+(`agent_settled`, статус `Done`), приложение проигрывает победный аккорд (`assets/victory.wav` через `afplay`)
+и дёргает Taptic Engine (хелпер `_stage/victory_tap/victory_tap`, два импульса). Работает только на macOS; на Anbernic (Linux) пропускается.
+Защита от повторов (debounce ≥ 2 c) и от срабатывания при просмотре истории.
