@@ -60,6 +60,23 @@ related: [[ui_components]], [[device_cheatsheet]], [[context_menu]]
 - **FollowUp Send** (agent idle) — после `send_message_smart()` + `enter_session_view()`
 - **NewSession Send с пустым текстом** — диалог закрывается без отправки
 
+## 4. Открытие меню InputActions останавливает запись
+
+> Обновление 2026-08-11. В режиме голосового ввода открытие меню при активной записи автоматически выключает запись.
+
+**Проблема**: На Anbernic в `NewSession`/`TextInput` с работающим STT запись могла идти,
+когда пользователь открывал меню InputActions (Y). Пока диалог открыт,
+`handle_keys` ранне-возвращается (`is_in_dialog`), `vi.update_engine()` не вызывается,
+но sherpa продолжает захватывать микрофон → в буфер попадал шум навигации по меню.
+
+**Фикс**: В обеих ветках `menu_open` (NewSession → `InputMenuTarget::NewSession`,
+TextInput → `InputMenuTarget::FollowUp`) перед установкой `self.dialog`
+вызывается `vi.stop()`, если STT в фазе `Listening` — поведение эквивалентно
+нажатию A для остановки записи (текст из движка флашится в `text_buffer`,
+движок сбрасывается). Дальше запись пере-армируется пользователем клавишей A.
+
+`stop()` сам безопасен: при `SttPhase != Listening` — no-op.
+
 ## Текстовое поле Mac — чёрный фон, заполнение фрейма
 
 > Обновление 2026-08-01. `draw_text_edit_fill(ui, &mut buffer, hint)` —

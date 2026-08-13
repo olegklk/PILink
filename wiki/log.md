@@ -1491,3 +1491,13 @@ Split `device_cheatsheet.md` (302 lines) into 3 atomic pages:
 - `anbernic_troubleshooting.md` → new page (~80 lines): "Address already in use", "PI relay unreachable", diagnostics
 
 Updated: `wiki/index.md` (added 2 new entries, metrics 9→11 pages)
+
+## 2026-08-11 — fix | VoiceInput: открытие меню останавливает запись
+
+**Проблема:** В режиме голосового ввода (NewSession/TextInput на Anbernic) при активной записи (STT Listening) открытие меню InputActions (Y) не останавливало запись — микрофон продолжал захватывать, пока диалог открыт (update_engine не вызывается в диалоге, sherpa продолжает писать в буфер).
+
+**Фикс (`src/app.rs`):** В обеих ветках `menu_open` (NewSession → `InputMenuTarget::NewSession`, TextInput → `InputMenuTarget::FollowUp`) перед установкой `Dialog::InputActions` вызывается `vi.stop()` — эквивалент нажатия A (флашит распознанный текст в `text_buffer`, сбрасывает движок). При `SttPhase != Listening` — no-op.
+
+**Проверка:** `cargo check` ✅, `cargo build` ✅
+
+**Wiki:** voice_input.md — раздел 4.

@@ -636,7 +636,17 @@ impl App {
                     crate::platform::Platform::Mac => tab,
                     crate::platform::Platform::Anbernic => clear,
                 };
-
+                if menu_open {
+                    // Opening the menu while recording (STT Listening) must stop the
+                    // recording first, so the mic doesn't keep capturing menu-
+                    // navigation noise; the user later re-arms recording with A.
+                    if let Some(ref mut vi) = self.new_session_input {
+                        vi.stop();
+                    }
+                    self.dialog = Dialog::InputActions {
+                        menu: context_menu::ContextMenu::new(),
+                        target: InputMenuTarget::NewSession,
+                    };
                 } else if back {
                     // Auto-save as draft if text exists, then exit
                     let current_text = self.current_input_text();
@@ -904,7 +914,17 @@ impl App {
                     crate::platform::Platform::Mac => tab,
                     crate::platform::Platform::Anbernic => clear,
                 };
-
+                if menu_open {
+                    // Same guard as NewSession: opening the menu with the
+                    // host running stops the recording (otherwise the
+                    // mic keeps capturing through menu navigation).
+                    if let Some(ref mut vi) = self.text_input {
+                        vi.stop();
+                    }
+                    self.dialog = Dialog::InputActions {
+                        menu: context_menu::ContextMenu::new(),
+                        target: InputMenuTarget::FollowUp,
+                    };
                 } else if back {
                     // B = back to SessionView (auto-save draft if text exists)
                     let current_text = self.current_text_input_text();
