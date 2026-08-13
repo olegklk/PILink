@@ -250,7 +250,7 @@ def read_session_messages(filepath, req_id=''):
         file_size = os.path.getsize(filepath)
     except OSError:
         pass
-    print(f"[relay] session_messages: file='{filepath}' size={file_size} req_id='{req_id}'")
+    print(f"[relay] session_messages: file='{filepath}' size={file_size} req_id='{req_id}'", flush=True)
 
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
@@ -279,7 +279,7 @@ def read_session_messages(filepath, req_id=''):
                 except json.JSONDecodeError:
                     continue
     except Exception as e:
-        print(f"[relay] session_messages: ERROR reading file '{filepath}': {e}")
+        print(f"[relay] session_messages: ERROR reading file '{filepath}': {e}", flush=True)
         # Return empty messages with error info
         return json.dumps({
             'type': 'response',
@@ -289,7 +289,7 @@ def read_session_messages(filepath, req_id=''):
             'success': False
         })
 
-    print(f"[relay] session_messages: returning {len(messages)} messages for '{filepath}'")
+    print(f"[relay] session_messages: returning {len(messages)} messages for '{filepath}'", flush=True)
     return json.dumps({
         'type': 'response',
         'command': 'get_messages',
@@ -369,8 +369,66 @@ def _flush_leftover_and_scan(pty_master, sock, init_leftover, pi_cwd):
 
     Returns True if the init flush completed within the deadline, False if it
     timed out (remaining bytes dropped). PI is given ~6s to start its event
-    loop before we flush."""
+    loop before we flush.
+    
+    IMPORTANT: Order of operations:
+    1. Send init_sessions FIRST (so client receives it before any PI responses)
+    2. Intercept session_messages from init_leftover and send response
+    3. Flush remaining commands (init handshake) to PI
+    """
     import time as _time
+    
+    # Step 1: Send init_sessions FIRST
+    if pi_cwd:
+        try:
+            scan_and_send_sessions(sock, pi_cwd)
+        except Exception as e:
+            print(f"[relay] Session scan failed: {e}")
+    
+    # Step 2: Parse init_leftover for relay-intercepted commands
+    # Split into lines and process each
+    lines = init_leftover.split(b'\n')
+    forward_lines = []
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            cmd = json.loads(line)
+            if cmd.get('type') == 'session_messages':
+                # Handle locally — read session file and respond
+                file_path = cmd.get('file', '')
+                req_id = cmd.get('id', '')
+                print(f"[relay] intercepting session_messages from init_leftover: file='{file_path}' id='{req_id}'", flush=True)
+                response = read_session_messages(file_path, req_id)
+                response_bytes = (response + '\n').encode('utf-8')
+                sock.setblocking(True)
+                try:
+                    sock.sendall(response_bytes)
+                finally:
+                    sock.setblocking(False)
+                print(f"[relay] session_messages: response sent ({len(response_bytes)} bytes)", flush=True)
+                continue  # skip — don't forward to PI
+            elif cmd.get('type') == 'refresh_sessions':
+                # Handle locally — rescan session dir
+                req_id = cmd.get('id', '')
+                print(f"[relay] refresh_sessions from init_leftover (id={req_id}) — rescanning", flush=True)
+                if pi_cwd:
+                    try:
+                        sock.setblocking(True)
+                        scan_and_send_sessions(sock, pi_cwd)
+                    finally:
+                        sock.setblocking(False)
+                continue  # skip — don't forward to PI
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            pass
+        # Not a relay command — forward to PI
+        forward_lines.append(line)
+    
+    # Step 3: Flush remaining commands (init handshake) to PI
+    init_leftover = b'\n'.join(forward_lines)
+    if init_leftover:
+        init_leftover += b'\n'
+    
     _flush_deadline = _time.monotonic() + 6.0
     while init_leftover:
         try:
@@ -394,12 +452,6 @@ def _flush_leftover_and_scan(pty_master, sock, init_leftover, pi_cwd):
     if not init_leftover:
         print("[relay] Init handshake flushed to PI")
 
-    if pi_cwd:
-        try:
-            scan_and_send_sessions(sock, pi_cwd)
-        except Exception as e:
-            print(f"[relay] Session scan failed: {e}")
-
 
 def _bridge_loop(pty_master, sock, pid, pi_cwd=None):
     """Select-loop bridging PTY master ↔ socket. Returns when the TCP client
@@ -422,30 +474,9 @@ def _bridge_loop(pty_master, sock, pid, pi_cwd=None):
                     continue
                 break
 
-            # ── PTY master → socket (PI stdout → TCP client) ──
-            if pty_master in readable:
-                try:
-                    data = os.read(pty_master, 4096)
-                    if data:
-                        cleaned = strip_ansi(data)
-                        if cleaned:
-                            try:
-                                sock.sendall(cleaned)
-                            except (BrokenPipeError, OSError):
-                                break
-                    else:
-                        print("[relay] PTY master EOF — PI exited")
-                        child_alive = False
-                        break
-                except OSError as e:
-                    if e.errno in (errno.EIO, errno.EBADF):
-                        print("[relay] PTY closed (PI exited)")
-                        child_alive = False
-                        break
-                    elif e.errno != errno.EAGAIN:
-                        raise
-
             # ── socket → PTY master (TCP client → PI stdin) ──
+            # Process socket FIRST so relay-intercepted commands (session_messages)
+            # send their response before any PI responses are forwarded.
             if sock in readable:
                 try:
                     data = sock.recv(4096)
@@ -465,7 +496,7 @@ def _bridge_loop(pty_master, sock, pid, pi_cwd=None):
                                     # Client requests a fresh session list —
                                     # rescan the session dir and send init_sessions.
                                     req_id = cmd.get('id', '')
-                                    print(f"[relay] refresh_sessions request (id={req_id}) — rescanning")
+                                    print(f"[relay] refresh_sessions request (id={req_id}) — rescanning", flush=True)
                                     if pi_cwd:
                                         try:
                                             sock.setblocking(True)
@@ -485,7 +516,7 @@ def _bridge_loop(pty_master, sock, pid, pi_cwd=None):
                                     # Handle locally — read session file and respond
                                     file_path = cmd.get('file', '')
                                     req_id = cmd.get('id', '')
-                                    print(f"[relay] intercepting session_messages: file='{file_path}' id='{req_id}'")
+                                    print(f"[relay] intercepting session_messages: file='{file_path}' id='{req_id}'", flush=True)
                                     response = read_session_messages(file_path, req_id)
                                     response_bytes = (response + '\n').encode('utf-8')
                                     # The socket is in non-blocking mode (set by
@@ -501,7 +532,7 @@ def _bridge_loop(pty_master, sock, pid, pi_cwd=None):
                                         sock.sendall(response_bytes)
                                     finally:
                                         sock.setblocking(False)
-                                    print(f"[relay] session_messages: response sent ({len(response_bytes)} bytes)")
+                                    print(f"[relay] session_messages: response sent ({len(response_bytes)} bytes)", flush=True)
                                     continue  # skip — don't forward to PI
                             except (json.JSONDecodeError, UnicodeDecodeError):
                                 pass
@@ -539,6 +570,36 @@ def _bridge_loop(pty_master, sock, pid, pi_cwd=None):
                 except (ConnectionResetError, BrokenPipeError):
                     print(f"[relay] TCP connection reset (sock_buf={len(sock_buf)} bytes)")
                     break
+
+            # ── PTY master → socket (PI stdout → TCP client) ──
+            if pty_master in readable:
+                try:
+                    data = os.read(pty_master, 4096)
+                    if data:
+                        cleaned = strip_ansi(data)
+                        if cleaned:
+                            try:
+                                sock.sendall(cleaned)
+                            except OSError as e:
+                                if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
+                                    # Non-blocking socket buffer is full — skip this
+                                    # chunk rather than killing the connection. The
+                                    # client will miss this output but stay connected.
+                                    pass
+                                else:
+                                    # BrokenPipeError or real error — exit bridge loop
+                                    break
+                    else:
+                        print("[relay] PTY master EOF — PI exited", flush=True)
+                        child_alive = False
+                        break
+                except OSError as e:
+                    if e.errno in (errno.EIO, errno.EBADF):
+                        print("[relay] PTY closed (PI exited)", flush=True)
+                        child_alive = False
+                        break
+                    elif e.errno != errno.EAGAIN:
+                        raise
     except Exception as e:
         print(f"[relay] Error: {e}")
     return child_alive

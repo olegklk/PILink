@@ -206,19 +206,25 @@ class Dispatcher:
             port = free_port()
             self._log(f"[dispatcher] spawning harness for {cwd} on port {port}")
             try:
+                # Log relay output to a file for debugging
+                import hashlib
+                cwd_hash = hashlib.md5(cwd.encode()).hexdigest()[:8]
+                log_path = f"/tmp/pi_relay_{cwd_hash}_{port}.log"
+                log_file = open(log_path, "a")
+                self._log(f"[dispatcher] relay log: {log_path}")
                 proc = subprocess.Popen(
                     [sys.executable, RELAY_SCRIPT,
                      "--persistent", "--port", str(port),
                      "--cwd", cwd],
                     stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=log_file,
                     start_new_session=True,  # detach: survives dispatcher exit
                 )
             except Exception as e:
                 self._log(f"[dispatcher] spawn failed for {cwd}: {e}")
                 return None, "failed", 0
-            self._harnesses[cwd] = {"port": port, "pid": proc.pid, "proc": proc, "cwd": cwd}
+            self._harnesses[cwd] = {"port": port, "pid": proc.pid, "proc": proc, "cwd": cwd, "log": log_path}
 
         # Wait for the relay to accept connections.
         info = self._harnesses[cwd]
