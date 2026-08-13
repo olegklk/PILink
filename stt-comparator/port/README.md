@@ -2,7 +2,7 @@
 
 **PI Link** — AI coding assistant interface for the Anbernic RG35XX Pro (ROCKNIX).
 
-Connects to a Mac running [PI](https://github.com/anthropics/pi) (Claude Code) agent via a dispatcher relay over the local network. Provides a full conversational UI with markdown rendering, session management, project switching, and model selection — all controlled from the handheld's gamepad.
+Connects to a Mac running [PI](https://pi.dev) coding agent via a dispatcher relay over the local network. Provides a full conversational UI with markdown rendering, session management, project switching, and model selection — all controlled from the handheld's gamepad.
 
 ### Architecture
 

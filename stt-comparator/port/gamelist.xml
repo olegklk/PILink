@@ -5,8 +5,8 @@
     <name>PI Link</name>
     <desc>AI coding assistant interface. Connects to Mac PI agent via dispatcher relay. Markdown UI, sessions, project switching, model selection — all from gamepad.</desc>
     <releasedate>20260722T000000</releasedate>
-    <developer>PIAssistent</developer>
-    <publisher>PIAssistent</publisher>
+    <developer>OlegKlk</developer>
+    <publisher>OlegKlk</publisher>
     <genre>Utility</genre>
     <image>./pilink/cover.png</image>
   </game>
