@@ -26,3 +26,6 @@ __pycache__/
 
 # Pi session state inside relay-ts
 _stage/relay-ts/.pi/
+
+# Compiled daemon binary (self-contained, ~72MB — build via install_daemon.sh)
+_stage/relay-ts/bin/

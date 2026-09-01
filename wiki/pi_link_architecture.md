@@ -111,7 +111,7 @@ Relay разбит на примитивы `_spawn_pi` / `_flush_leftover_and_sc
 
 #### Dispatcher (control plane)
 
-Единый процесс-диспетчер управляет всеми per-project harness-ами. Запускается вручную на Mac (`python3 _stage/relay/pi_dispatcher.py --port 9900`), позже — launchd-демон. App на обоих платформах коннектится к нему на `PI_RPC_HOST:9900` сразу при старте.
+Единый процесс-диспетчер управляет всеми per-project harness-ами. **Реализован как launchd-демон** (`com.pilink.daemon`): TypeScript-relay (`_stage/relay-ts`) скомпилирован в один self-contained бинарь (`bun build --compile`) и стартует автоматически при логине на Mac (см. [[system_startup#1-dispatcher-relay-control-plane]]). Для разработки доступен ручной запуск Python-варианта: `python3 _stage/relay/pi_dispatcher.py --port 9900`. App на обоих платформах коннектится к нему на `PI_RPC_HOST:9900` сразу при старте.
 
 - **`pi_dispatcher.py`** — JSONL control-сервер. Команды: `harness_request{cwd}` → гарантирует что harness запущен (spawn `pi_relay.py --persistent` если надо), отвечает `harness_info{port,status,pid}`; `harness_stop`, `harness_status`, `harness_list`, `ping`. Хранит per-cwd `{port,pid,proc}`, prune-ит dead, на SIGTERM убивает все.
 - App получает порт и подключается к `<PI_RPC_HOST>:<port>` для RPC (streaming). На Mac `PI_RPC_HOST=127.0.0.1`, на Anbernic `=192.168.1.2` — один и тот же код.

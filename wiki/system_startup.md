@@ -15,7 +15,19 @@ related: [[pi_link_architecture]], [[device_cheatsheet]], [[pi_rpc_protocol]]
 
 ## 1. Dispatcher relay (control plane)
 
-Dispatcher (`pi_dispatcher.py`) — JSONL control-сервер на порту 9900, управляющий per-project persistent harness-ами. Алиас `pi-relay-up` запускает dispatcher. Подробности (флаги, команды, алиас) → [[dispatcher_relay]].
+Dispatcher — JSONL control-сервер на порту 9900, управляющий per-project persistent harness-ами. В штатном режиме это **launchd-демон** `com.pilink.daemon` на базе **TypeScript-relay** (`_stage/relay-ts`), скомпилированного в один **self-contained бинарь** (`bun build --compile`). Демон стартует при логине пользователя автоматически и ждёт подключений от app — ручной запуск не нужен.
+
+Установка/обслуживание демона:
+```bash
+cd /Users/olegkolokolov/Projects/PIAssistent/_stage/relay-ts
+./install_daemon.sh install      # build + install + start LaunchAgent
+./install_daemon.sh status       # состояние launchd
+./install_daemon.sh restart      # перезапуск
+./install_daemon.sh uninstall    # остановить + удалить LaunchAgent (бинарь остаётся)
+./install_daemon.sh logs         # tail логов (~/.pi-link/logs/pi-link-daemon.out.log)
+```
+
+Алиас `pi-relay-up` (ручной запуск Python-dispatcher `pi_dispatcher.py`) остаётся **dev-fallback** для разработки, когда демон выключен. Подробности про Python-dispatcher → [[dispatcher_relay]].
 
 ---
 
@@ -28,8 +40,9 @@ cd /Users/olegkolokolov/Projects/PIAssistent
 cargo build --release --manifest-path stt-comparator/Cargo.toml
 # → stt-comparator/target/release/pi-link  (~4.4 MB, Mach-O)
 
-# Шаг 2: запустить dispatcher relay (Terminal 1)
-pi-relay-up
+# Шаг 2: dispatcher relay.
+#   Если демон установлен (launchd com.pilink.daemon), он уже слушает 9900 — этот шаг НЕ нужен.
+#   Для разработки без демона: pi-relay-up
 
 # Шаг 3: запустить PI Link (Terminal 2)
 #   На Mac default PI_RPC_HOST=127.0.0.1 — уже правильный, env не нужен

@@ -74,3 +74,21 @@ src/
 ├── harness.ts   — Per-project AgentSession + TCP server
 └── types.ts     — Protocol type definitions
 ```
+
+## Daemon (launchd)
+
+Compile to a single self-contained binary and register as a LaunchAgent that
+starts at login and waits for the Rust app on port 9900:
+
+```bash
+./install_daemon.sh install      # build + install + start LaunchAgent (com.pilink.daemon)
+./install_daemon.sh status       # launchd state
+./install_daemon.sh restart      # stop + start
+./install_daemon.sh uninstall    # stop + remove LaunchAgent (binary kept)
+./install_daemon.sh logs         # tail daemon log
+```
+
+- Builds `bin/pi-link-daemon` via `bun build --compile` (no Bun runtime needed at runtime).
+- Installs binary to `~/.pi-link/daemon/` and plist to `~/Library/LaunchAgents/`.
+- `KeepAlive` auto-restarts the daemon if it crashes; `RunAtLoad` starts it at login.
+- For development, run in-process instead: `bun run src/index.ts --port 9900`.

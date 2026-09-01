@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!--
+  PI Link daemon LaunchAgent.
+  Runs the TypeScript relay (_stage/relay-ts) compiled to a single
+  self-contained binary. Listens on PI_RPC_PORT (default 9900) and waits
+  for commands from the Rust app (PI Link).
+
+  This file is a TEMPLATE. install_daemon.sh substitutes:
+    __HOME__   -> absolute path of the user home
+    __BIN__    -> absolute path of the installed daemon binary
+    __PORT__   -> dispatcher port (default 9900)
+    __BIND__   -> bind address (default 0.0.0.0)
+
+  Install / uninstall via:  ./install_daemon.sh {install|uninstall|status|restart|logs}
+-->
+<dict>
+    <key>Label</key>
+    <string>com.pilink.daemon</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__BIN__</string>
+        <string>--port</string>
+        <string>__PORT__</string>
+        <string>--bind</string>
+        <string>__BIND__</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- Auto-restart if the daemon exits or crashes. -->
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- Interactive: no CPU/I-O throttling, so real-time RPC streaming isn't starved. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/.pi-link/logs/pi-link-daemon.out.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.pi-link/logs/pi-link-daemon.err.log</string>
+</dict>
+</plist>
