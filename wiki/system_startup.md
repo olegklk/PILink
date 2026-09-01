@@ -9,7 +9,7 @@ related: [[pi_link_architecture]], [[device_cheatsheet]], [[pi_rpc_protocol]]
 > Полные команды и алиасы для запуска системы PI Link.
 > Топология: **App** (Mac или Anbernic) → **Dispatcher relay** (Mac, порт 9900) → **PI agent** (Mac, PTY).
 >
-> ⚠️ Архитектура сменилась с «голого» `pi_relay.py` на **dispatcher** (`pi_dispatcher.py`), который управляет per-project persistent harness-ами. Алиас `pi-relay-up` обновлён вручную — теперь он запускает dispatcher, а не старый relay. См. [[pi_link_architecture#dispatcher-control-plane]].
+> ⚠️ Архитектура сменилась с Python-реализации (`pi_relay.py` + `pi_dispatcher.py`) на **TypeScript-relay** (`_stage/relay-ts`), который выполняет роль dispatcher (control plane) и управляет per-project persistent harness-ами. Алиас `pi-relay-up` запускает именно TS-relay (`bun run src/index.ts --port 9900`). См. [[pi_link_architecture#dispatcher-control-plane]].
 
 ---
 
@@ -27,7 +27,7 @@ cd /Users/olegkolokolov/Projects/PIAssistent/_stage/relay-ts
 ./install_daemon.sh logs         # tail логов (~/.pi-link/logs/pi-link-daemon.out.log)
 ```
 
-Алиас `pi-relay-up` (ручной запуск Python-dispatcher `pi_dispatcher.py`) остаётся **dev-fallback** для разработки, когда демон выключен. Подробности про Python-dispatcher → [[dispatcher_relay]].
+Алиас `pi-relay-up` (`bun run src/index.ts --port 9900` — тот же TypeScript-relay, что и демон) остаётся **dev-fallback** для разработки, когда демон выключен: запускает relay из исходников вместо установленного бинаря. Подробности про Python-dispatcher → [[dispatcher_relay]].
 
 ---
 

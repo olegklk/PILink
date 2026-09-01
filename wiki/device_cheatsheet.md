@@ -78,7 +78,7 @@ PI_LINK_PLATFORM=anbernic ./stt-comparator/target/release/pi-link
 
 ### Алиасы в `~/.zshrc`
 
-> ⚠️ **Архитектура сменилась на dispatcher.** Алиас `pi-relay-up` теперь запускает **`pi_dispatcher.py`** (control plane, управляющий per-project harness-ами), а не старый `pi_relay.py`. Полные команды и пояснения: [[system_startup]].
+> ⚠️ **Архитектура сменилась на dispatcher.** Алиас `pi-relay-up` запускает **TypeScript relay** (`bun run src/index.ts --port 9900`) — control plane, управляющий per-project harness-ами (замена `pi_relay.py` + `pi_dispatcher.py`). Полные команды и пояснения: [[system_startup]].
 
 | Алиас | Действие |
 |---|---|

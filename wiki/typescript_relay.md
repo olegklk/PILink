@@ -50,10 +50,7 @@ bun run src/index.ts --port 9900
 bun run --watch src/index.ts
 ```
 
-Заменяет алиас `pi-relay-up`. Для переключения на TS relay:
-```bash
-alias pi-relay-up-ts='cd /Users/olegkolokolov/Projects/PIAssistent/_stage/relay-ts && bun run src/index.ts --port 9900'
-```
+Алиас `pi-relay-up` в `~/.zshrc` уже запускает этот TS relay (`bun run src/index.ts --port 9900`) — отдельный алиас не нужен. Тот же relay можно установить как launchd-демон (`com.pilink.daemon`, self-contained бинарь) через `install_daemon.sh` — см. [[system_startup]].
 
 ## Протокол
 
