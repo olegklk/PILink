@@ -7,22 +7,18 @@
 //
 // Uses CursorList with arrow cursor (→) styling.
 
-use eframe::egui;
 use crate::cursor_list::CursorList;
 use crate::hint_bar::{self, HintBar};
 use crate::screen_header::ScreenHeader;
 use crate::session::{PiRpcClient, SessionEntry};
 use crate::theme::*;
+use eframe::egui;
 
 pub struct SessionsView;
 
 impl SessionsView {
     /// Draw the full-screen sessions list.
-    pub fn draw(
-        list: &mut CursorList,
-        ctx: &egui::Context,
-        rpc: &PiRpcClient,
-    ) {
+    pub fn draw(list: &mut CursorList, ctx: &egui::Context, rpc: &PiRpcClient) {
         let history = rpc.session_history();
         let count = history.len();
 
@@ -39,7 +35,7 @@ impl SessionsView {
             )
             .show(ctx, |ui| {
                 let content_h = ui.available_height() - HINT_BAR_RESERVED;
-                
+
                 ScreenHeader::new("Sessions").draw(ui, rpc);
                 ui.add_space(SECTION_SPACING_Y);
 
@@ -51,9 +47,11 @@ impl SessionsView {
                         |ui| {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(list_h / 3.0);
-                                ui.label(egui::RichText::new("No sessions yet")
-                                    .color(DIM)
-                                    .size(FONTS.ui.main_size()));
+                                ui.label(
+                                    egui::RichText::new("No sessions yet")
+                                        .color(DIM)
+                                        .size(FONTS.ui.main_size()),
+                                );
                             });
                         },
                     );
@@ -104,10 +102,7 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     let line_gap = 4.0;
     let bottom_pad = 4.0;
     let row_h = top_pad + FONTS.ui.main_size() + line_gap + FONTS.ui.dim_size() + bottom_pad;
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(avail_w, row_h),
-        egui::Sense::hover(),
-    );
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, row_h), egui::Sense::hover());
 
     let painter = ui.painter();
 
@@ -124,12 +119,8 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
 
     // Session name with ellipsis overflow
     let name_font = FONTS.ui.main_font_id();
-    let name_job = egui::text::LayoutJob::simple(
-        name.to_string(),
-        name_font,
-        name_color,
-        name_max_w,
-    );
+    let name_job =
+        egui::text::LayoutJob::simple(name.to_string(), name_font, name_color, name_max_w);
     let name_job = egui::text::LayoutJob {
         wrap: egui::text::TextWrapping {
             max_width: name_max_w,
@@ -142,7 +133,11 @@ fn render_session_row(ui: &mut egui::Ui, entry: &SessionEntry, is_cursor: bool) 
     };
     let name_galley = ui.fonts(|f| f.layout_job(name_job));
     let name_x = rect.min.x + arrow_width;
-    painter.galley(egui::pos2(name_x, rect.min.y + top_pad), name_galley, name_color);
+    painter.galley(
+        egui::pos2(name_x, rect.min.y + top_pad),
+        name_galley,
+        name_color,
+    );
 
     // --- Line 2: cost + date (colored based on focus) ---
     let secondary_color = if is_cursor { ACCENT_YELLOW } else { DIM };

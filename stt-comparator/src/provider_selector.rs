@@ -20,9 +20,9 @@ use crate::theme::{ACCENT, ACCENT_YELLOW, FONTS, MODEL_SELECTOR_ROW_GAP, MUTED, 
 
 // ── Prefix symbols ─────────────────────────────────────────────────────
 const PREFIX_SELECTED_CURSOR: &str = "▶ ";
-const PREFIX_SELECTED: &str        = "★ ";
-const PREFIX_CURSOR: &str          = "→ ";
-const PREFIX_EMPTY: &str           = "  ";
+const PREFIX_SELECTED: &str = "★ ";
+const PREFIX_CURSOR: &str = "→ ";
+const PREFIX_EMPTY: &str = "  ";
 
 // ── Actions ─────────────────────────────────────────────────────────────
 
@@ -60,10 +60,14 @@ impl ProviderSelector {
     /// Call when entering the selector to sync cursor with the currently active provider.
     pub fn sync_with_current(&mut self, providers: &[String], current: Option<&Model>) {
         self.selected_idx = match current {
-            Some(cm) => providers.iter().position(|p| p == &cm.provider).unwrap_or(0),
+            Some(cm) => providers
+                .iter()
+                .position(|p| p == &cm.provider)
+                .unwrap_or(0),
             None => 0,
         };
-        self.list.sync_with_selected(self.selected_idx, providers.len());
+        self.list
+            .sync_with_selected(self.selected_idx, providers.len());
     }
 
     /// Move cursor up with wrap-around.

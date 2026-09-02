@@ -51,8 +51,8 @@
 //   - Cursor middle    → scrollY centres cursor; locks symmetric at both ends.
 //   - Wrap-around      → scrollY jumps in one step.
 
-use eframe::egui;
 use crate::theme::{PANEL_MARGIN_H, SCROLLBAR_MARGIN};
+use eframe::egui;
 
 // ── CursorList ──────────────────────────────────────────────────────────
 
@@ -106,7 +106,11 @@ impl CursorList {
         if n == 0 {
             return;
         }
-        self.cursor = if self.cursor == 0 { n - 1 } else { self.cursor - 1 };
+        self.cursor = if self.cursor == 0 {
+            n - 1
+        } else {
+            self.cursor - 1
+        };
     }
 
     /// Move cursor down with wrap-around.
@@ -249,66 +253,61 @@ impl CursorList {
         // SCROLLBAR_MARGIN from the screen edge instead of PANEL_MARGIN_H.
         let avail_w = ui.available_width().max(0.0);
         let scroll_w = avail_w + PANEL_MARGIN_H - SCROLLBAR_MARGIN;
-        let scroll_rect = egui::Rect::from_min_size(
-            ui.cursor().min,
-            egui::vec2(scroll_w, content_h),
-        );
+        let scroll_rect =
+            egui::Rect::from_min_size(ui.cursor().min, egui::vec2(scroll_w, content_h));
 
-        ui.allocate_new_ui(
-            egui::UiBuilder::new().max_rect(scroll_rect),
-            |ui| {
-                if n == 0 {
-                    return;
-                }
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
+            if n == 0 {
+                return;
+            }
 
-                // ── Body font size → cache invalidation key ──────────────
-                let current_font_size = ui
-                    .style()
-                    .text_styles
-                    .get(&egui::TextStyle::Body)
-                    .map(|fid| fid.size);
+            // ── Body font size → cache invalidation key ──────────────
+            let current_font_size = ui
+                .style()
+                .text_styles
+                .get(&egui::TextStyle::Body)
+                .map(|fid| fid.size);
 
-                let font_changed = current_font_size != self.cached_font_size;
-                if font_changed {
-                    // Invalidate; `cached_font_size` is refreshed at end of draw.
-                    self.cached_content_h = None;
-                }
+            let font_changed = current_font_size != self.cached_font_size;
+            if font_changed {
+                // Invalidate; `cached_font_size` is refreshed at end of draw.
+                self.cached_content_h = None;
+            }
 
-                // ── Fallback pitch for the first frame only ──────────────
-                let fallback_pitch = Self::estimate_row_pitch(ui, row_spacing);
+            // ── Fallback pitch for the first frame only ──────────────
+            let fallback_pitch = Self::estimate_row_pitch(ui, row_spacing);
 
-                // ── Scroll offset (driven by previous frame's content_h) ─
-                let scroll_offset = Self::compute_scroll_offset(
-                    self.cursor,
-                    self.cached_content_h,
-                    n,
-                    content_h,
-                    row_spacing,
-                    fallback_pitch,
-                );
+            // ── Scroll offset (driven by previous frame's content_h) ─
+            let scroll_offset = Self::compute_scroll_offset(
+                self.cursor,
+                self.cached_content_h,
+                n,
+                content_h,
+                row_spacing,
+                fallback_pitch,
+            );
 
-                let sa = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .scroll_offset(egui::vec2(0.0, scroll_offset));
+            let sa = egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .scroll_offset(egui::vec2(0.0, scroll_offset));
 
-                // ── Single render pass ────────────────────────────────────
-                // Content width stays at avail_w; the extra rect width is
-                // consumed by the scrollbar only.
-                let output = sa.show(ui, |ui| {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                        ui.set_width(avail_w);
-                        ui.spacing_mut().item_spacing.y = row_spacing;
+            // ── Single render pass ────────────────────────────────────
+            // Content width stays at avail_w; the extra rect width is
+            // consumed by the scrollbar only.
+            let output = sa.show(ui, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    ui.set_width(avail_w);
+                    ui.spacing_mut().item_spacing.y = row_spacing;
 
-                        for (i, item) in items.iter().enumerate() {
-                            render_row(ui, i, item, i == self.cursor);
-                        }
-                    });
+                    for (i, item) in items.iter().enumerate() {
+                        render_row(ui, i, item, i == self.cursor);
+                    }
                 });
+            });
 
-                // ── Persist exact total content height for next frame ────
-                self.cached_content_h = Some(output.content_size.y);
-                self.cached_font_size = current_font_size;
-            },
-        );
+            // ── Persist exact total content height for next frame ────
+            self.cached_content_h = Some(output.content_size.y);
+            self.cached_font_size = current_font_size;
+        });
     }
 }

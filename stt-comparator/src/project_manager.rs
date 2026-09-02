@@ -44,10 +44,14 @@ impl ProjectConfig {
     fn from_json(json: &str) -> Self {
         let default_project = json_str_field(json, "default_project");
         let recent_projects = json_str_array(json, "recent_projects");
-        let stop_harness_on_exit = json_bool_field(json, "stop_harness_on_exit")
-            .unwrap_or(true);
+        let stop_harness_on_exit = json_bool_field(json, "stop_harness_on_exit").unwrap_or(true);
         let project_models = json_str_map(json, "project_models");
-        Self { default_project, recent_projects, stop_harness_on_exit, project_models }
+        Self {
+            default_project,
+            recent_projects,
+            stop_harness_on_exit,
+            project_models,
+        }
     }
 
     fn to_json(&self) -> String {
@@ -78,7 +82,11 @@ impl ProjectConfig {
         s.push_str("  \"project_models\": {\n");
         let entries: Vec<_> = self.project_models.iter().collect();
         for (i, (k, v)) in entries.iter().enumerate() {
-            s.push_str(&format!("    \"{}\": \"{}\"", json_escape(k), json_escape(v)));
+            s.push_str(&format!(
+                "    \"{}\": \"{}\"",
+                json_escape(k),
+                json_escape(v)
+            ));
             if i + 1 < entries.len() {
                 s.push(',');
             }
@@ -103,7 +111,10 @@ impl ProjectManager {
         let config_dir = dirs_home().join(CONFIG_DIR);
         let config_path = config_dir.join(CONFIG_FILE);
         let config = Self::load_config(&config_path);
-        Self { config, config_path }
+        Self {
+            config,
+            config_path,
+        }
     }
 
     /// Path to the currently active project (the default).
@@ -113,7 +124,9 @@ impl ProjectManager {
 
     /// Display name of the current project (last path component).
     pub fn current_project_name(&self) -> String {
-        self.config.default_project.as_deref()
+        self.config
+            .default_project
+            .as_deref()
             .map(|p| {
                 PathBuf::from(p)
                     .file_name()
@@ -133,7 +146,9 @@ impl ProjectManager {
     /// the recent list.
     pub fn select_project(&mut self, path: &str) {
         let path = path.trim().to_string();
-        if path.is_empty() { return; }
+        if path.is_empty() {
+            return;
+        }
 
         // Remove duplicates
         self.config.recent_projects.retain(|p| p != &path);
@@ -176,14 +191,19 @@ impl ProjectManager {
     /// - The default project (if set) stays at position 0.
     /// - Truncates to MAX_RECENT and persists.
     pub fn merge_discovered_dirs(&mut self, discovered: &[String]) {
-        if discovered.is_empty() { return; }
+        if discovered.is_empty() {
+            return;
+        }
 
         let default_proj = self.config.default_project.clone();
 
         // Collect user-added paths (in recent_projects but not in discovered).
         let discovered_set: std::collections::HashSet<&str> =
             discovered.iter().map(|s| s.as_str()).collect();
-        let user_added: Vec<String> = self.config.recent_projects.iter()
+        let user_added: Vec<String> = self
+            .config
+            .recent_projects
+            .iter()
             .filter(|p| !discovered_set.contains(p.as_str()))
             .cloned()
             .collect();
@@ -297,10 +317,16 @@ fn json_str_field(json: &str, key: &str) -> Option<String> {
         let mut end = 0;
         let mut escape = false;
         for (i, c) in inner.char_indices() {
-            if escape { escape = false; continue; }
+            if escape {
+                escape = false;
+                continue;
+            }
             match c {
                 '\\' => escape = true,
-                '"' => { end = i; break; }
+                '"' => {
+                    end = i;
+                    break;
+                }
                 _ => {}
             }
         }
@@ -329,13 +355,17 @@ fn json_bool_field(json: &str, key: &str) -> Option<bool> {
 /// Parses `"key": { "k1": "v1", "k2": "v2", ... }`.
 fn json_str_map(json: &str, key: &str) -> HashMap<String, String> {
     let pattern = format!("\"{}\"", key);
-    let Some(pos) = json.find(&pattern) else { return HashMap::new(); };
+    let Some(pos) = json.find(&pattern) else {
+        return HashMap::new();
+    };
     let after = &json[pos + pattern.len()..];
     let after_colon = match after.trim_start().strip_prefix(':') {
         Some(s) => s.trim_start(),
         None => return HashMap::new(),
     };
-    if !after_colon.starts_with('{') { return HashMap::new(); }
+    if !after_colon.starts_with('{') {
+        return HashMap::new();
+    }
 
     let mut result = HashMap::new();
     let mut chars = after_colon[1..].chars().peekable();
@@ -356,7 +386,11 @@ fn json_str_map(json: &str, key: &str) -> HashMap<String, String> {
                 let mut k = String::new();
                 let mut escape = false;
                 for c in chars.by_ref() {
-                    if escape { k.push(c); escape = false; continue; }
+                    if escape {
+                        k.push(c);
+                        escape = false;
+                        continue;
+                    }
                     match c {
                         '\\' => escape = true,
                         '"' => break,
@@ -377,7 +411,11 @@ fn json_str_map(json: &str, key: &str) -> HashMap<String, String> {
                     let mut v = String::new();
                     let mut escape = false;
                     for c in chars.by_ref() {
-                        if escape { v.push(c); escape = false; continue; }
+                        if escape {
+                            v.push(c);
+                            escape = false;
+                            continue;
+                        }
                         match c {
                             '\\' => escape = true,
                             '"' => break,
@@ -396,13 +434,17 @@ fn json_str_map(json: &str, key: &str) -> HashMap<String, String> {
 /// Extract a top-level array of strings from JSON.
 fn json_str_array(json: &str, key: &str) -> Vec<String> {
     let pattern = format!("\"{}\"", key);
-    let Some(pos) = json.find(&pattern) else { return Vec::new(); };
+    let Some(pos) = json.find(&pattern) else {
+        return Vec::new();
+    };
     let after = &json[pos + pattern.len()..];
     let after_colon = match after.trim_start().strip_prefix(':') {
         Some(s) => s.trim_start(),
         None => return Vec::new(),
     };
-    if !after_colon.starts_with('[') { return Vec::new(); }
+    if !after_colon.starts_with('[') {
+        return Vec::new();
+    }
 
     let mut results = Vec::new();
     let mut chars = after_colon[1..].chars().peekable();
@@ -422,7 +464,11 @@ fn json_str_array(json: &str, key: &str) -> Vec<String> {
                 let mut s = String::new();
                 let mut escape = false;
                 for c in chars.by_ref() {
-                    if escape { s.push(c); escape = false; continue; }
+                    if escape {
+                        s.push(c);
+                        escape = false;
+                        continue;
+                    }
                     match c {
                         '\\' => escape = true,
                         '"' => break,
@@ -501,14 +547,8 @@ mod tests {
             ProjectManager::display_path("/home/testuser/Projects/foo"),
             "~/Projects/foo"
         );
-        assert_eq!(
-            ProjectManager::display_path("/home/testuser"),
-            "~"
-        );
-        assert_eq!(
-            ProjectManager::display_path("/other/path"),
-            "/other/path"
-        );
+        assert_eq!(ProjectManager::display_path("/home/testuser"), "~");
+        assert_eq!(ProjectManager::display_path("/other/path"), "/other/path");
     }
 
     #[test]
@@ -551,7 +591,9 @@ mod tests {
         // Same dir is in discovered list
         let discovered = vec!["/home/user/shared".to_string()];
         pm.merge_discovered_dirs(&discovered);
-        let count = pm.recent_projects().iter()
+        let count = pm
+            .recent_projects()
+            .iter()
             .filter(|p| p.as_str() == "/home/user/shared")
             .count();
         assert_eq!(count, 1);

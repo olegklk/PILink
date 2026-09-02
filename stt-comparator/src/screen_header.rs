@@ -33,10 +33,10 @@ impl ConnectionDot {
     /// Draw the connection dot into the current UI row.
     pub fn show(ui: &mut egui::Ui, rpc: &PiRpcClient) {
         let (col, glyph) = match rpc.state() {
-            crate::session::RpcState::Connected    => (STATUS_DONE,   "●"),
-            crate::session::RpcState::Connecting   => (ACCENT_YELLOW, "◌"),
-            crate::session::RpcState::Error(_)     => (Color32::from_rgb(220, 50, 50), "✗"),
-            crate::session::RpcState::Disconnected => (MUTED,        "○"),
+            crate::session::RpcState::Connected => (STATUS_DONE, "●"),
+            crate::session::RpcState::Connecting => (ACCENT_YELLOW, "◌"),
+            crate::session::RpcState::Error(_) => (Color32::from_rgb(220, 50, 50), "✗"),
+            crate::session::RpcState::Disconnected => (MUTED, "○"),
         };
         ui.label(
             egui::RichText::new(glyph)
@@ -49,11 +49,12 @@ impl ConnectionDot {
     /// want to convey "connecting to PI / PI unreachable").
     pub fn show_from_availability(ui: &mut egui::Ui, av: &ModelAvailability<'_>) {
         let (col, glyph) = match av {
-            ModelAvailability::ConnectingRelay { .. }
-            | ModelAvailability::StartingPi { .. }       => (ACCENT_YELLOW, "◌"),
-            ModelAvailability::RelayUnavailable { .. }   => (Color32::from_rgb(220, 50, 50), "✗"),
+            ModelAvailability::ConnectingRelay { .. } | ModelAvailability::StartingPi { .. } => {
+                (ACCENT_YELLOW, "◌")
+            }
+            ModelAvailability::RelayUnavailable { .. } => (Color32::from_rgb(220, 50, 50), "✗"),
             ModelAvailability::Available(models) if models.is_empty() => (MUTED, "○"),
-            ModelAvailability::Available(_)              => (STATUS_DONE,   "●"),
+            ModelAvailability::Available(_) => (STATUS_DONE, "●"),
         };
         ui.label(
             egui::RichText::new(glyph)
@@ -142,15 +143,11 @@ impl ScreenHeader {
             ModelAvailability::ConnectingRelay { .. } => {
                 ("Connecting relay…".into(), ACCENT_YELLOW)
             }
-            ModelAvailability::StartingPi { .. } => {
-                ("Starting PI…".into(), ACCENT_YELLOW)
-            }
+            ModelAvailability::StartingPi { .. } => ("Starting PI…".into(), ACCENT_YELLOW),
             ModelAvailability::RelayUnavailable { .. } => {
                 ("PI Unreachable".into(), Color32::from_rgb(220, 50, 50))
             }
-            ModelAvailability::Available(models) if models.is_empty() => {
-                ("0 models".into(), MUTED)
-            }
+            ModelAvailability::Available(models) if models.is_empty() => ("0 models".into(), MUTED),
             ModelAvailability::Available(models) => {
                 (format!("{} models", models.len()), STATUS_DONE)
             }
@@ -192,7 +189,11 @@ pub struct PulsingDot {
 
 impl PulsingDot {
     pub fn new(color: Color32, label: &'static str) -> Self {
-        Self { color, label, size: 6.0 }
+        Self {
+            color,
+            label,
+            size: 6.0,
+        }
     }
 
     pub fn size(mut self, size: f32) -> Self {
@@ -201,23 +202,23 @@ impl PulsingDot {
     }
 
     pub fn show(&self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(self.size, self.size),
-            egui::Sense::hover(),
-        );
-        ui.painter().circle_filled(rect.center(), self.size / 2.0, self.color);
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(self.size, self.size), egui::Sense::hover());
+        ui.painter()
+            .circle_filled(rect.center(), self.size / 2.0, self.color);
 
         let t = ctx.input(|i| i.time);
         let pulse = ((t * 3.0).sin() * 0.5 + 0.5) as f32;
         let pulse_col = egui::Color32::from_rgba_unmultiplied(
-            self.color.r(), self.color.g(), self.color.b(),
+            self.color.r(),
+            self.color.g(),
+            self.color.b(),
             (pulse * STATUS_PULSE_ALPHA_MAX) as u8,
         );
-        let (rect2, _) = ui.allocate_exact_size(
-            egui::vec2(self.size, self.size),
-            egui::Sense::hover(),
-        );
-        ui.painter().circle_filled(rect2.center(), self.size / 2.0 - 0.5, pulse_col);
+        let (rect2, _) =
+            ui.allocate_exact_size(egui::vec2(self.size, self.size), egui::Sense::hover());
+        ui.painter()
+            .circle_filled(rect2.center(), self.size / 2.0 - 0.5, pulse_col);
 
         ui.label(
             egui::RichText::new(self.label)

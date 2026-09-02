@@ -14,14 +14,14 @@ use eframe::egui;
 
 /// Paths to status images (relative to crate root via include_bytes!).
 /// All images are in Images/small_93x124/ directory.
-const IMG_IDLE: &[u8]     = include_bytes!("../../Images/small_93x124/idle_thinking_small.png");
-const IMG_WORKING: &[u8]  = include_bytes!("../../Images/small_93x124/thinking_small.png");
-const IMG_WAITING: &[u8]  = include_bytes!("../../Images/small_93x124/waiting_small.png");
-const IMG_DONE: &[u8]     = include_bytes!("../../Images/small_93x124/found_it_small.png");
-const IMG_READING: &[u8]  = include_bytes!("../../Images/small_93x124/reading_small.png");
-const IMG_TOOLS: &[u8]    = include_bytes!("../../Images/small_93x124/tools_small.png");
+const IMG_IDLE: &[u8] = include_bytes!("../../Images/small_93x124/idle_thinking_small.png");
+const IMG_WORKING: &[u8] = include_bytes!("../../Images/small_93x124/thinking_small.png");
+const IMG_WAITING: &[u8] = include_bytes!("../../Images/small_93x124/waiting_small.png");
+const IMG_DONE: &[u8] = include_bytes!("../../Images/small_93x124/found_it_small.png");
+const IMG_READING: &[u8] = include_bytes!("../../Images/small_93x124/reading_small.png");
+const IMG_TOOLS: &[u8] = include_bytes!("../../Images/small_93x124/tools_small.png");
 const IMG_ASSISTANT: &[u8] = include_bytes!("../../Images/small_93x124/assistant_small.png");
-const IMG_DEBUG: &[u8]    = include_bytes!("../../Images/small_93x124/debug_small.png");
+const IMG_DEBUG: &[u8] = include_bytes!("../../Images/small_93x124/debug_small.png");
 
 /// Talking animation frames (300x400 pixel art, nearest-neighbor scaled).
 /// Played in a loop when assistant text is streaming (DisplayState::AssistantText).
@@ -166,14 +166,14 @@ impl StatusImages {
             .collect();
 
         Self {
-            idle:      load_png(ctx, IMG_IDLE, "status_idle"),
-            working:   load_png(ctx, IMG_WORKING, "status_working"),
-            waiting:   load_png(ctx, IMG_WAITING, "status_waiting"),
-            done:      load_png(ctx, IMG_DONE, "status_done"),
-            reading:   load_png(ctx, IMG_READING, "status_reading"),
-            tools:     load_png(ctx, IMG_TOOLS, "status_tools"),
+            idle: load_png(ctx, IMG_IDLE, "status_idle"),
+            working: load_png(ctx, IMG_WORKING, "status_working"),
+            waiting: load_png(ctx, IMG_WAITING, "status_waiting"),
+            done: load_png(ctx, IMG_DONE, "status_done"),
+            reading: load_png(ctx, IMG_READING, "status_reading"),
+            tools: load_png(ctx, IMG_TOOLS, "status_tools"),
             assistant: load_png(ctx, IMG_ASSISTANT, "status_assistant"),
-            debug:     load_png(ctx, IMG_DEBUG, "status_debug"),
+            debug: load_png(ctx, IMG_DEBUG, "status_debug"),
             talking_frames,
         }
     }
@@ -216,10 +216,8 @@ fn load_png(ctx: &egui::Context, bytes: &[u8], name: &str) -> egui::TextureHandl
         .expect("Failed to decode status PNG")
         .to_rgba8();
     let (w, h) = img.dimensions();
-    let color_image = egui::ColorImage::from_rgba_unmultiplied(
-        [w as usize, h as usize],
-        img.as_raw(),
-    );
+    let color_image =
+        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
     ctx.load_texture(name, color_image, egui::TextureOptions::LINEAR)
 }
 
@@ -231,9 +229,7 @@ fn load_png_nearest(ctx: &egui::Context, bytes: &[u8], name: &str) -> egui::Text
         .expect("Failed to decode talking animation PNG")
         .to_rgba8();
     let (w, h) = img.dimensions();
-    let color_image = egui::ColorImage::from_rgba_unmultiplied(
-        [w as usize, h as usize],
-        img.as_raw(),
-    );
+    let color_image =
+        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
     ctx.load_texture(name, color_image, egui::TextureOptions::NEAREST)
 }

@@ -21,9 +21,9 @@ use crate::theme::{ACCENT, ACCENT_YELLOW, FONTS, MODEL_SELECTOR_ROW_GAP, MUTED, 
 
 // ── Prefix symbols ─────────────────────────────────────────────────────
 const PREFIX_SELECTED_CURSOR: &str = "▶ ";
-const PREFIX_SELECTED: &str        = "★ ";
-const PREFIX_CURSOR: &str          = "→ ";
-const PREFIX_EMPTY: &str           = "  ";
+const PREFIX_SELECTED: &str = "★ ";
+const PREFIX_CURSOR: &str = "→ ";
+const PREFIX_EMPTY: &str = "  ";
 
 // ─ Actions ─────────────────────────────────────────────────────────────
 
@@ -54,7 +54,8 @@ impl ModelSelector {
             Some(cm) => models.iter().position(|m| m == cm).unwrap_or(0),
             None => 0,
         };
-        self.list.sync_with_selected(self.selected_idx, models.len());
+        self.list
+            .sync_with_selected(self.selected_idx, models.len());
     }
 
     /// Move cursor up with wrap-around.

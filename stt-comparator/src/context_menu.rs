@@ -7,8 +7,8 @@
 // The component owns its cursor state and reads keyboard input from ctx.
 // The caller only needs to handle the returned action.
 
-use eframe::egui;
 use crate::theme::*;
+use eframe::egui;
 
 /// One menu item: label + whether it's enabled (selectable).
 /// Optional `checked` renders a checkmark (✓) before the label to
@@ -21,7 +21,11 @@ pub struct MenuItem<'a> {
 
 impl<'a> MenuItem<'a> {
     pub const fn new(label: &'a str, enabled: bool) -> Self {
-        Self { label, enabled, checked: None }
+        Self {
+            label,
+            enabled,
+            checked: None,
+        }
     }
 
     /// Attach a checked/unchecked indicator (renders ✓ / ☐).
@@ -84,7 +88,13 @@ impl ContextMenu {
         let mut no = false;
         ctx.input(|i| {
             for ev in i.events.iter() {
-                if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } = ev
+                {
                     match key {
                         egui::Key::ArrowUp => up = true,
                         egui::Key::ArrowDown => down = true,
@@ -97,18 +107,30 @@ impl ContextMenu {
         });
 
         // ── Cursor navigation (skip disabled items) ──────────────────
-        let enabled_indices: Vec<usize> = items.iter().enumerate()
+        let enabled_indices: Vec<usize> = items
+            .iter()
+            .enumerate()
             .filter(|(_, item)| item.enabled)
             .map(|(i, _)| i)
             .collect();
 
         if up && !enabled_indices.is_empty() {
-            let pos = enabled_indices.iter().position(|&i| i == self.cursor).unwrap_or(0);
-            let prev = if pos == 0 { enabled_indices.len() - 1 } else { pos - 1 };
+            let pos = enabled_indices
+                .iter()
+                .position(|&i| i == self.cursor)
+                .unwrap_or(0);
+            let prev = if pos == 0 {
+                enabled_indices.len() - 1
+            } else {
+                pos - 1
+            };
             self.cursor = enabled_indices[prev];
         }
         if down && !enabled_indices.is_empty() {
-            let pos = enabled_indices.iter().position(|&i| i == self.cursor).unwrap_or(0);
+            let pos = enabled_indices
+                .iter()
+                .position(|&i| i == self.cursor)
+                .unwrap_or(0);
             let next = (pos + 1) % enabled_indices.len();
             self.cursor = enabled_indices[next];
         }

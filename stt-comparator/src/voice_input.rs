@@ -102,7 +102,9 @@ impl VoiceInput {
     }
 
     pub fn scroll(&mut self, delta: f32) {
-        if self.max_scroll <= 0.0 { return; }
+        if self.max_scroll <= 0.0 {
+            return;
+        }
         self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll);
         self.user_scrolled = self.scroll < self.max_scroll - 0.5;
     }
@@ -125,10 +127,7 @@ impl VoiceInput {
     /// Draw the voice input widget into the current UI flow.
     /// Uses `ui.available_size()` internally to compute the text area height
     /// from the remaining space after the status header.
-    pub fn draw(
-        &mut self,
-        ui: &mut egui::Ui,
-    ) {
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
         let phase = self.stt.phase.clone();
 
         // Status header
@@ -156,7 +155,12 @@ impl VoiceInput {
                     SttPhase::Loading => ACCENT_YELLOW,
                     _ => MUTED,
                 };
-                ui.label(egui::RichText::new(&m).color(mcol).size(FONTS.ui.dim_size()).monospace());
+                ui.label(
+                    egui::RichText::new(&m)
+                        .color(mcol)
+                        .size(FONTS.ui.dim_size())
+                        .monospace(),
+                );
             });
         });
 
@@ -198,18 +202,34 @@ impl VoiceInput {
                             SttPhase::Done => "Press A to record more",
                             SttPhase::Failed(e) => e,
                         };
-                        ui.label(egui::RichText::new(hint).color(MUTED).size(FONTS.ui.main_size()));
+                        ui.label(
+                            egui::RichText::new(hint)
+                                .color(MUTED)
+                                .size(FONTS.ui.main_size()),
+                        );
                     } else {
-                            // Render as one flowing text: buffer (white) + engine (yellow if listening)
-                            let mut job = egui::text::LayoutJob::default();
-                            job.wrap = egui::text::TextWrapping::wrap_at_width(
-                                ui.available_width().max(1.0),
-                            );
-                            let font = FONTS.ui.main_font_id();
+                        // Render as one flowing text: buffer (white) + engine (yellow if listening)
+                        let mut job = egui::text::LayoutJob::default();
+                        job.wrap =
+                            egui::text::TextWrapping::wrap_at_width(ui.available_width().max(1.0));
+                        let font = FONTS.ui.main_font_id();
 
+                        if has_buffer {
+                            job.append(
+                                &self.text_buffer,
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: font.clone(),
+                                    color: WHITE,
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                        if has_engine {
+                            // Separator space if both have content
                             if has_buffer {
                                 job.append(
-                                    &self.text_buffer,
+                                    " ",
                                     0.0,
                                     egui::TextFormat {
                                         font_id: font.clone(),
@@ -218,39 +238,30 @@ impl VoiceInput {
                                     },
                                 );
                             }
-                            if has_engine {
-                                // Separator space if both have content
-                                if has_buffer {
-                                    job.append(" ", 0.0, egui::TextFormat {
-                                        font_id: font.clone(),
-                                        color: WHITE,
-                                        ..Default::default()
-                                    });
-                                }
-                                let pcol = if listening { ACCENT_YELLOW } else { WHITE };
-                                job.append(
-                                    &engine_text,
-                                    0.0,
-                                    egui::TextFormat {
-                                        font_id: font,
-                                        color: pcol,
-                                        ..Default::default()
-                                    },
-                                );
-                            }
-                            ui.label(job);
+                            let pcol = if listening { ACCENT_YELLOW } else { WHITE };
+                            job.append(
+                                &engine_text,
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: font,
+                                    color: pcol,
+                                    ..Default::default()
+                                },
+                            );
                         }
-                    });
+                        ui.label(job);
+                    }
                 });
-                let vp_h = out.inner_rect.height();
-                let content_h = out.content_size.y;
-                self.max_scroll = (content_h - vp_h).max(0.0);
-                if self.scroll > self.max_scroll {
-                    self.scroll = self.max_scroll;
-                }
-                if self.scroll >= self.max_scroll - 0.5 {
-                    self.user_scrolled = false;
-                }
             });
+            let vp_h = out.inner_rect.height();
+            let content_h = out.content_size.y;
+            self.max_scroll = (content_h - vp_h).max(0.0);
+            if self.scroll > self.max_scroll {
+                self.scroll = self.max_scroll;
+            }
+            if self.scroll >= self.max_scroll - 0.5 {
+                self.user_scrolled = false;
+            }
+        });
     }
 }

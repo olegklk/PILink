@@ -10,17 +10,19 @@
 use eframe::egui;
 use std::cmp;
 use std::collections::HashMap;
-use std::time::Instant;
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::time::Instant;
 
-use crate::dashboard::{Dashboard, DashboardSection};
-use crate::hint_bar::{HintBar, HintButton,
-    hint_select_back, hint_voice, hint_text_mac, hint_session_text, hint_project};
-use crate::model_selector::ModelSelector;
-use crate::provider_selector::ProviderSelector;
 use crate::context_menu;
 use crate::cursor_list::CursorList;
+use crate::dashboard::{Dashboard, DashboardSection};
+use crate::hint_bar::{
+    hint_project, hint_select_back, hint_session_text, hint_text_mac, hint_voice, HintBar,
+    HintButton,
+};
+use crate::model_selector::ModelSelector;
+use crate::provider_selector::ProviderSelector;
 
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
@@ -28,9 +30,9 @@ use crate::screen_header::ScreenHeader;
 use crate::session::{Model, PiRpcClient};
 use crate::sessions_view::SessionsView;
 use crate::status_images::{DisplayState, StatusImages};
-use crate::stt::{SttPhase, kill_stt_server};
-use crate::voice_input::VoiceInput;
+use crate::stt::{kill_stt_server, SttPhase};
 use crate::theme::*;
+use crate::voice_input::VoiceInput;
 
 // ── Warmup period ───────────────────────────────────────────────────
 /// Ignore keyboard input during the first 3 seconds after startup.
@@ -61,22 +63,35 @@ pub enum Mode {
 
 enum Dialog {
     None,
-    ClearConfirm { target: ClearTarget },
+    ClearConfirm {
+        target: ClearTarget,
+    },
     /// Context menu for a project in the ProjectSelector list.
     /// `project_index` — index into `recent_projects()`.
     /// `menu` — stateful widget that owns cursor and reads keyboard input.
-    ProjectManage { project_index: usize, menu: context_menu::ContextMenu },
+    ProjectManage {
+        project_index: usize,
+        menu: context_menu::ContextMenu,
+    },
     /// Dialog asking how to send a message while agent is working.
     /// `menu` — stateful widget that owns cursor and reads keyboard input.
     /// `pending_text` — the text to send after the user chooses.
-    SendAsSteerOrFollowUp { menu: context_menu::ContextMenu, pending_text: String },
+    SendAsSteerOrFollowUp {
+        menu: context_menu::ContextMenu,
+        pending_text: String,
+    },
     /// Context menu for the text/voice input screen (NewSession / TextInput).
     /// Opened with Tab on Mac, Y on Anbernic. Holds Clear / Send entries so
     /// the typing keys (X, Y, Backspace) are never hijacked by global actions.
-    InputActions { menu: context_menu::ContextMenu, target: InputMenuTarget },
+    InputActions {
+        menu: context_menu::ContextMenu,
+        target: InputMenuTarget,
+    },
     /// Global settings menu (Tab on Mac, Select on Anbernic).
     /// Contains: stop-harness-on-exit toggle, Theme (disabled), Host IP (info).
-    Settings { menu: context_menu::ContextMenu },
+    Settings {
+        menu: context_menu::ContextMenu,
+    },
 }
 
 /// Which input screen an `InputActions` menu was opened from.
@@ -182,7 +197,6 @@ pub struct App {
     /// Tab cycles through interactive zones. Default is "none" — no cell is
     /// pre-highlighted when entering SessionView.
     session_header_focus: usize,
-
 }
 
 impl App {
@@ -233,7 +247,6 @@ impl App {
             dirs_synced: false,
             status_images: None,
             session_header_focus: SESSION_HEADER_FOCUS_NONE,
-
         }
     }
 
@@ -246,33 +259,31 @@ impl App {
     /// Writes to /tmp/pilink_debug.log on the device.
     fn init_debug_log() {
         let log_path = "/tmp/pilink_debug.log";
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)
-        {
-            let _ = writeln!(f, "\n=== PI Link started at {} ===", 
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
+            let _ = writeln!(
+                f,
+                "\n=== PI Link started at {} ===",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
-                    .unwrap_or(0));
+                    .unwrap_or(0)
+            );
         }
     }
 
     /// Append a message to the debug log file.
     fn debug_log(msg: &str) {
         let log_path = "/tmp/pilink_debug.log";
-        if let Ok(mut f) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log_path)
-        {
-            let _ = writeln!(f, "[{}] {}", 
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path) {
+            let _ = writeln!(
+                f,
+                "[{}] {}",
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
                     .unwrap_or(0),
-                msg);
+                msg
+            );
         }
     }
 
@@ -280,7 +291,11 @@ impl App {
     /// (no cell pre-highlighted). All entry points into SessionView go
     /// through here so the default is always no-focus, not the model cell.
     fn enter_session_view(&mut self) {
-        Self::debug_log(&format!("enter_session_view: state={:?} loading_history={}", self.rpc.state(), self.rpc.is_loading_history()));
+        Self::debug_log(&format!(
+            "enter_session_view: state={:?} loading_history={}",
+            self.rpc.state(),
+            self.rpc.is_loading_history()
+        ));
         self.session_header_focus = SESSION_HEADER_FOCUS_NONE;
         self.mode = Mode::SessionView;
     }
@@ -290,9 +305,7 @@ impl App {
     fn schedule_model_restore(&mut self) {
         if let Some(path) = self.project_manager.current_project_path() {
             if let Some((provider, model_id)) = self.project_manager.model_for_project(path) {
-                self.pending_model_restore = Some(
-                    crate::session::Model::new(&provider, &model_id)
-                );
+                self.pending_model_restore = Some(crate::session::Model::new(&provider, &model_id));
             }
         }
     }
@@ -304,8 +317,12 @@ impl App {
     // ── key dispatch ────────────────────────────────────────────────────
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        if !self.warmed_up() { return; }
-        if self.is_in_dialog() { return; } // dialogs handled separately
+        if !self.warmed_up() {
+            return;
+        }
+        if self.is_in_dialog() {
+            return;
+        } // dialogs handled separately
 
         let mut toggle = false;
         let mut up = false;
@@ -334,7 +351,13 @@ impl App {
         // simply ignored so Backspace edits text normally.
         ctx.input(|i| {
             for ev in i.events.iter() {
-                if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } = ev
+                {
                     match key {
                         egui::Key::Enter | egui::Key::Space => toggle = true,
                         egui::Key::Escape => back = true,
@@ -369,11 +392,17 @@ impl App {
                 //   Anbernic : → = cycle forward, ← = cycle backward
                 match crate::platform::current() {
                     crate::platform::Platform::Mac => {
-                        if tab { self.dashboard.cycle_focus(history_count); }
+                        if tab {
+                            self.dashboard.cycle_focus(history_count);
+                        }
                     }
                     crate::platform::Platform::Anbernic => {
-                        if right { self.dashboard.cycle_focus(history_count); }
-                        if left { self.dashboard.cycle_focus_backward(history_count); }
+                        if right {
+                            self.dashboard.cycle_focus(history_count);
+                        }
+                        if left {
+                            self.dashboard.cycle_focus_backward(history_count);
+                        }
                     }
                 }
 
@@ -389,7 +418,8 @@ impl App {
                     match self.dashboard.focused_section() {
                         DashboardSection::ModelName => {
                             // Step 1: open provider selector
-                            self.cached_providers = ProviderSelector::extract_providers(self.rpc.available_models());
+                            self.cached_providers =
+                                ProviderSelector::extract_providers(self.rpc.available_models());
                             self.provider_selector.sync_with_current(
                                 &self.cached_providers,
                                 self.rpc.current_model(),
@@ -399,8 +429,10 @@ impl App {
                         }
                         DashboardSection::Sessions => {
                             let cursor = self.dashboard.session_cursor();
-                            let visible_sessions = history_count.min(crate::dashboard::DASHBOARD_MAX_SESSIONS);
-                            let has_all_sessions = history_count > crate::dashboard::DASHBOARD_MAX_SESSIONS;
+                            let visible_sessions =
+                                history_count.min(crate::dashboard::DASHBOARD_MAX_SESSIONS);
+                            let has_all_sessions =
+                                history_count > crate::dashboard::DASHBOARD_MAX_SESSIONS;
 
                             if cursor < visible_sessions {
                                 // Open the selected session
@@ -418,7 +450,8 @@ impl App {
                                 }
                             } else if has_all_sessions && cursor == visible_sessions {
                                 // "All Sessions (NN)" → SessionsView
-                                self.sessions_list.set_cursor(0, self.rpc.session_history().len());
+                                self.sessions_list
+                                    .set_cursor(0, self.rpc.session_history().len());
                                 self.mode = Mode::SessionsView;
                             } else {
                                 // "+New Session"
@@ -449,24 +482,36 @@ impl App {
             }
             Mode::ProviderSelector => {
                 let n = self.cached_providers.len();
-                if up { self.provider_selector.focus_up(n); }
-                if down { self.provider_selector.focus_down(n); }
-                if page_up { self.provider_selector.page_up(n); }
-                if page_down { self.provider_selector.page_down(n); }
+                if up {
+                    self.provider_selector.focus_up(n);
+                }
+                if down {
+                    self.provider_selector.focus_down(n);
+                }
+                if page_up {
+                    self.provider_selector.page_up(n);
+                }
+                if page_down {
+                    self.provider_selector.page_down(n);
+                }
                 if toggle {
-                    if let Some(provider) = self.provider_selector.cursor_provider(&self.cached_providers).map(|s| s.to_string()) {
+                    if let Some(provider) = self
+                        .provider_selector
+                        .cursor_provider(&self.cached_providers)
+                        .map(|s| s.to_string())
+                    {
                         self.selected_provider = Some(provider.clone());
                         // Build filtered model list for this provider
-                        let filtered: Vec<Model> = self.rpc.available_models()
+                        let filtered: Vec<Model> = self
+                            .rpc
+                            .available_models()
                             .iter()
                             .filter(|m| m.provider == provider)
                             .cloned()
                             .collect();
                         // Sync model selector cursor with current model if it belongs to this provider
-                        self.model_selector.sync_with_current(
-                            &filtered,
-                            self.rpc.current_model(),
-                        );
+                        self.model_selector
+                            .sync_with_current(&filtered, self.rpc.current_model());
                         self.mode = Mode::ModelSelector;
                     }
                 }
@@ -482,22 +527,40 @@ impl App {
             }
             Mode::ModelSelector => {
                 // Work with filtered models (only from selected provider)
-                let filtered: Vec<Model> = self.rpc.available_models()
+                let filtered: Vec<Model> = self
+                    .rpc
+                    .available_models()
                     .iter()
                     .filter(|m| Some(&m.provider) == self.selected_provider.as_ref())
                     .cloned()
                     .collect();
                 let n = filtered.len();
-                if up { self.model_selector.focus_up(n); }
-                if down { self.model_selector.focus_down(n); }
-                if page_up { self.model_selector.page_up(n); }
-                if page_down { self.model_selector.page_down(n); }
+                if up {
+                    self.model_selector.focus_up(n);
+                }
+                if down {
+                    self.model_selector.focus_down(n);
+                }
+                if page_up {
+                    self.model_selector.page_up(n);
+                }
+                if page_down {
+                    self.model_selector.page_down(n);
+                }
                 if toggle {
                     if let Some(m) = self.model_selector.cursor_model(&filtered).cloned() {
                         self.rpc.set_model(m.clone());
                         // Save as per-project default model
-                        if let Some(path) = self.project_manager.current_project_path().map(|s| s.to_string()) {
-                            self.project_manager.set_model_for_project(&path, &m.provider, &m.model);
+                        if let Some(path) = self
+                            .project_manager
+                            .current_project_path()
+                            .map(|s| s.to_string())
+                        {
+                            self.project_manager.set_model_for_project(
+                                &path,
+                                &m.provider,
+                                &m.model,
+                            );
                         }
                     }
                     // Return to the screen we came from
@@ -515,13 +578,22 @@ impl App {
             }
             Mode::SessionsView => {
                 let n = self.rpc.session_history().len();
-                if up { self.sessions_list.focus_up(n); }
-                if down { self.sessions_list.focus_down(n); }
-                if page_up { self.sessions_list.page_up(n); }
-                if page_down { self.sessions_list.page_down(n); }
+                if up {
+                    self.sessions_list.focus_up(n);
+                }
+                if down {
+                    self.sessions_list.focus_down(n);
+                }
+                if page_up {
+                    self.sessions_list.page_up(n);
+                }
+                if page_down {
+                    self.sessions_list.page_down(n);
+                }
                 if toggle {
                     // Open the selected session
-                    if let Some(entry) = self.rpc.session_history().get(self.sessions_list.cursor()) {
+                    if let Some(entry) = self.rpc.session_history().get(self.sessions_list.cursor())
+                    {
                         let file_path = entry.file.clone();
                         let cost = entry.total_cost;
                         let last_tokens = entry.last_tokens;
@@ -550,24 +622,31 @@ impl App {
                     self.session_scroll_offset = (self.session_scroll_offset - LINE_STEP).max(0.0);
                     self.session_auto_scroll_bottom = false;
                 }
-                if down { self.session_scroll_offset += LINE_STEP; }
+                if down {
+                    self.session_scroll_offset += LINE_STEP;
+                }
                 if page_up {
-                    self.session_scroll_offset = (self.session_scroll_offset - self.session_page_step).max(0.0);
+                    self.session_scroll_offset =
+                        (self.session_scroll_offset - self.session_page_step).max(0.0);
                     self.session_auto_scroll_bottom = false;
                 }
-                if page_down { self.session_scroll_offset += self.session_page_step; }
+                if page_down {
+                    self.session_scroll_offset += self.session_page_step;
+                }
                 // Focus cycling through interactive header zones:
                 //   Mac      : Tab → cycle forward (unchanged)
                 //   Anbernic : → = cycle forward, ← = cycle backward
                 match crate::platform::current() {
                     crate::platform::Platform::Mac => {
                         if tab {
-                            self.session_header_focus = (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
+                            self.session_header_focus =
+                                (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
                         }
                     }
                     crate::platform::Platform::Anbernic => {
                         if right {
-                            self.session_header_focus = (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
+                            self.session_header_focus =
+                                (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
                         }
                         if left {
                             if self.session_header_focus == 0 {
@@ -583,7 +662,8 @@ impl App {
                     match self.session_header_focus {
                         0 => {
                             // Model name focused → open ProviderSelector (step 1)
-                            self.cached_providers = ProviderSelector::extract_providers(self.rpc.available_models());
+                            self.cached_providers =
+                                ProviderSelector::extract_providers(self.rpc.available_models());
                             self.provider_selector.sync_with_current(
                                 &self.cached_providers,
                                 self.rpc.current_model(),
@@ -612,7 +692,10 @@ impl App {
                     } else if self.session_view_from_sessions_list {
                         // Return to the session list we came from, restoring cursor
                         self.session_view_from_sessions_list = false;
-                        self.sessions_list.set_cursor(self.sessions_list_saved_cursor, self.rpc.session_history().len());
+                        self.sessions_list.set_cursor(
+                            self.sessions_list_saved_cursor,
+                            self.rpc.session_history().len(),
+                        );
                         self.mode = Mode::SessionsView;
                     } else {
                         self.mode = Mode::Dashboard;
@@ -626,7 +709,9 @@ impl App {
                 // Update engine first (immutable borrows are fine)
                 if let Some(ref mut vi) = self.new_session_input {
                     vi.update_engine();
-                    if toggle && voice_ok { vi.toggle(); }
+                    if toggle && voice_ok {
+                        vi.toggle();
+                    }
                 }
 
                 // Open the input actions menu (Clear / Send):
@@ -693,7 +778,7 @@ impl App {
                         // [+] → open keyboard input screen
                         self.osk_state.clear();
                         self.path_error_alert = None; // clear stale alert
-                        // Restore draft if exists.
+                                                      // Restore draft if exists.
                         if let Some(draft) = self.path_draft.take() {
                             self.osk_state.text.push_str(&draft);
                         }
@@ -706,7 +791,11 @@ impl App {
                     let c = self.project_selector_cursor;
                     if c < projects.len() {
                         let path = projects[c].clone();
-                        let running = self.harness_running.get(path.as_str()).copied().unwrap_or(false);
+                        let running = self
+                            .harness_running
+                            .get(path.as_str())
+                            .copied()
+                            .unwrap_or(false);
                         // Start cursor on first enabled item (skip Stop if harness not running)
                         let initial_cursor = if running { 0 } else { 1 };
                         self.project_manage_path = Some(path);
@@ -771,10 +860,18 @@ impl App {
                     // Direction keys: hold-repeat for fast navigation in text.
                     let mut any_dir = false;
                     ctx.input(|i| {
-                        if i.key_down(egui::Key::ArrowLeft)  { any_dir = true; }
-                        if i.key_down(egui::Key::ArrowRight) { any_dir = true; }
-                        if i.key_down(egui::Key::ArrowUp)    { any_dir = true; }
-                        if i.key_down(egui::Key::ArrowDown)  { any_dir = true; }
+                        if i.key_down(egui::Key::ArrowLeft) {
+                            any_dir = true;
+                        }
+                        if i.key_down(egui::Key::ArrowRight) {
+                            any_dir = true;
+                        }
+                        if i.key_down(egui::Key::ArrowUp) {
+                            any_dir = true;
+                        }
+                        if i.key_down(egui::Key::ArrowDown) {
+                            any_dir = true;
+                        }
                     });
                     if any_dir {
                         let initial = 0.35_f64;
@@ -782,16 +879,25 @@ impl App {
                         ctx.input(|i| {
                             // Fire moves every event (egui provides key repeat events).
                             for ev in i.events.iter() {
-                                if let egui::Event::Key { key, pressed: true, .. } = ev {
+                                if let egui::Event::Key {
+                                    key, pressed: true, ..
+                                } = ev
+                                {
                                     // Throttle: if key is newly pressed move immediately;
                                     // if it's a repeat move only if enough time passed.
                                     let ok_move = true; // repeat events already throttled
                                     if ok_move {
                                         match key {
-                                            egui::Key::ArrowLeft  => self.osk_state.move_cursor_left(),
-                                            egui::Key::ArrowRight => self.osk_state.move_cursor_right(),
-                                            egui::Key::ArrowUp    => self.osk_state.move_cursor_up(),
-                                            egui::Key::ArrowDown  => self.osk_state.move_cursor_down(),
+                                            egui::Key::ArrowLeft => {
+                                                self.osk_state.move_cursor_left()
+                                            }
+                                            egui::Key::ArrowRight => {
+                                                self.osk_state.move_cursor_right()
+                                            }
+                                            egui::Key::ArrowUp => self.osk_state.move_cursor_up(),
+                                            egui::Key::ArrowDown => {
+                                                self.osk_state.move_cursor_down()
+                                            }
                                             _ => {}
                                         }
                                     }
@@ -806,7 +912,13 @@ impl App {
                     // A key: long-press → uppercase insert.
                     ctx.input(|i| {
                         for ev in i.events.iter() {
-                            if let egui::Event::Key { key, pressed, repeat: false, .. } = ev {
+                            if let egui::Event::Key {
+                                key,
+                                pressed,
+                                repeat: false,
+                                ..
+                            } = ev
+                            {
                                 let is_a = *key == egui::Key::Enter || *key == egui::Key::Space;
                                 if is_a {
                                     if *pressed {
@@ -820,7 +932,9 @@ impl App {
                     });
 
                     // Y = delete char before cursor
-                    if clear { self.osk_state.delete_before_cursor(); }
+                    if clear {
+                        self.osk_state.delete_before_cursor();
+                    }
 
                     // X = open context menu (Send / Clear)
                     if submit {
@@ -838,23 +952,38 @@ impl App {
                         }
                         self.mode = Mode::ProjectSelector;
                     }
-
                 } else {
                     // ── KEYBOARD MODE: default ─────────────────────────────
                     // Hold-repeat for grid cursor movement.
                     let mut any_dir = false;
                     ctx.input(|i| {
-                        if i.key_down(egui::Key::ArrowLeft)   { any_dir = true; }
-                        if i.key_down(egui::Key::ArrowRight)  { any_dir = true; }
-                        if i.key_down(egui::Key::ArrowUp)     { any_dir = true; }
-                        if i.key_down(egui::Key::ArrowDown)   { any_dir = true; }
+                        if i.key_down(egui::Key::ArrowLeft) {
+                            any_dir = true;
+                        }
+                        if i.key_down(egui::Key::ArrowRight) {
+                            any_dir = true;
+                        }
+                        if i.key_down(egui::Key::ArrowUp) {
+                            any_dir = true;
+                        }
+                        if i.key_down(egui::Key::ArrowDown) {
+                            any_dir = true;
+                        }
                     });
                     if any_dir {
                         ctx.input(|i| {
-                            if i.key_down(egui::Key::ArrowLeft)   { self.osk_state.tick_left(current_time); }
-                            if i.key_down(egui::Key::ArrowRight)  { self.osk_state.tick_right(current_time); }
-                            if i.key_down(egui::Key::ArrowUp)     { self.osk_state.tick_up(current_time); }
-                            if i.key_down(egui::Key::ArrowDown)   { self.osk_state.tick_down(current_time); }
+                            if i.key_down(egui::Key::ArrowLeft) {
+                                self.osk_state.tick_left(current_time);
+                            }
+                            if i.key_down(egui::Key::ArrowRight) {
+                                self.osk_state.tick_right(current_time);
+                            }
+                            if i.key_down(egui::Key::ArrowUp) {
+                                self.osk_state.tick_up(current_time);
+                            }
+                            if i.key_down(egui::Key::ArrowDown) {
+                                self.osk_state.tick_down(current_time);
+                            }
                         });
                     } else {
                         self.osk_state.clear_held();
@@ -863,7 +992,13 @@ impl App {
                     // A key: long-press = capital, short = lowercase.
                     ctx.input(|i| {
                         for ev in i.events.iter() {
-                            if let egui::Event::Key { key, pressed, repeat: false, .. } = ev {
+                            if let egui::Event::Key {
+                                key,
+                                pressed,
+                                repeat: false,
+                                ..
+                            } = ev
+                            {
                                 let is_a = *key == egui::Key::Enter || *key == egui::Key::Space;
                                 if is_a {
                                     if *pressed {
@@ -877,7 +1012,9 @@ impl App {
                     });
 
                     // Y = backspace
-                    if clear { self.osk_state.backspace(); }
+                    if clear {
+                        self.osk_state.backspace();
+                    }
 
                     // X = open context menu (Send / Clear)
                     if submit {
@@ -904,7 +1041,9 @@ impl App {
                 // Update STT engine
                 if let Some(ref mut vi) = self.text_input {
                     vi.update_engine();
-                    if toggle && voice_ok { vi.toggle(); }
+                    if toggle && voice_ok {
+                        vi.toggle();
+                    }
                 }
 
                 // Open the input actions menu (Clear / Send):
@@ -944,22 +1083,36 @@ impl App {
     }
 
     fn handle_dialog_keys(&mut self, ctx: &egui::Context) {
-        if !self.is_in_dialog() { return; }
-
-        // Context menus own their cursor state and read keys via ctx.input() inside show().
-        // Don't consume the dialog state here — let draw_dialog do it.
-        if matches!(self.dialog, Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. } | Dialog::Settings { .. }) {
+        if !self.is_in_dialog() {
             return;
         }
 
-        let mut yes = false;  // A = confirm
-        let mut no = false;   // B = cancel
+        // Context menus own their cursor state and read keys via ctx.input() inside show().
+        // Don't consume the dialog state here — let draw_dialog do it.
+        if matches!(
+            self.dialog,
+            Dialog::ProjectManage { .. }
+                | Dialog::SendAsSteerOrFollowUp { .. }
+                | Dialog::InputActions { .. }
+                | Dialog::Settings { .. }
+        ) {
+            return;
+        }
+
+        let mut yes = false; // A = confirm
+        let mut no = false; // B = cancel
         let mut up = false;
         let mut down = false;
 
         ctx.input(|i| {
             for ev in i.events.iter() {
-                if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } = ev
+                {
                     match key {
                         egui::Key::Enter | egui::Key::Space => yes = true,
                         egui::Key::Escape => no = true,
@@ -998,7 +1151,10 @@ impl App {
                 }
             }
 
-            Dialog::ProjectManage { .. } | Dialog::SendAsSteerOrFollowUp { .. } | Dialog::InputActions { .. } | Dialog::Settings { .. } => {
+            Dialog::ProjectManage { .. }
+            | Dialog::SendAsSteerOrFollowUp { .. }
+            | Dialog::InputActions { .. }
+            | Dialog::Settings { .. } => {
                 // Unreachable — early return above prevents context menus from entering mem::replace.
             }
             Dialog::None => {}
@@ -1143,7 +1299,9 @@ impl App {
                                     if remaining == 0 {
                                         self.project_selector_cursor = 0;
                                     } else {
-                                        self.project_selector_cursor = self.project_selector_cursor.min(remaining.saturating_sub(1));
+                                        self.project_selector_cursor = self
+                                            .project_selector_cursor
+                                            .min(remaining.saturating_sub(1));
                                     }
                                 }
                                 _ => {}
@@ -1155,7 +1313,10 @@ impl App {
                     }
                 }
             }
-            Dialog::SendAsSteerOrFollowUp { ref mut menu, pending_text } => {
+            Dialog::SendAsSteerOrFollowUp {
+                ref mut menu,
+                pending_text,
+            } => {
                 let items = vec![
                     context_menu::MenuItem::new("Send as Steering", true),
                     context_menu::MenuItem::new("Send as Follow-up", true),
@@ -1249,7 +1410,8 @@ impl App {
                                         InputMenuTarget::NewSession => {
                                             let current_text = self.current_input_text();
                                             if !current_text.is_empty() {
-                                                if let Some(mut vi) = self.new_session_input.take() {
+                                                if let Some(mut vi) = self.new_session_input.take()
+                                                {
                                                     vi.kill_server();
                                                 }
                                                 self.text_input_buffer = None;
@@ -1285,7 +1447,9 @@ impl App {
                                                     // Use switch_session_live() which skips get_messages
                                                     // (avoids infinite loading if get_messages never arrives).
                                                     if self.rpc.is_view_mode() {
-                                                        if let Some(file) = self.rpc.current_session_file() {
+                                                        if let Some(file) =
+                                                            self.rpc.current_session_file()
+                                                        {
                                                             self.rpc.switch_session_live(&file);
                                                         }
                                                     }
@@ -1313,11 +1477,17 @@ impl App {
                                                     }
                                                     Some(false) => {
                                                         // Path does not exist — save as draft, return to ProjectSelector.
-                                                        eprintln!("[PI Link] path does not exist: {}", path);
+                                                        eprintln!(
+                                                            "[PI Link] path does not exist: {}",
+                                                            path
+                                                        );
                                                         self.path_draft = Some(path.clone());
                                                         self.osk_state.clear();
                                                         self.path_error_alert = Some((
-                                                            format!("✗ Path does not exist: {}", path),
+                                                            format!(
+                                                                "✗ Path does not exist: {}",
+                                                                path
+                                                            ),
                                                             Instant::now(),
                                                         ));
                                                         self.mode = Mode::ProjectSelector;
@@ -1338,7 +1508,8 @@ impl App {
                                         }
                                     }
                                     // Only clear the dialog if we didn't hand off to SendAsSteerOrFollowUp.
-                                    if !matches!(self.dialog, Dialog::SendAsSteerOrFollowUp { .. }) {
+                                    if !matches!(self.dialog, Dialog::SendAsSteerOrFollowUp { .. })
+                                    {
                                         self.dialog = Dialog::None;
                                     }
                                 }
@@ -1346,9 +1517,12 @@ impl App {
                                     // Clear
                                     match target {
                                         InputMenuTarget::NewSession => {
-                                            if crate::platform::current() == crate::platform::Platform::Anbernic {
+                                            if crate::platform::current()
+                                                == crate::platform::Platform::Anbernic
+                                            {
                                                 // Anbernic: switch to voice input
-                                                if let Some(mut vi) = self.new_session_input.take() {
+                                                if let Some(mut vi) = self.new_session_input.take()
+                                                {
                                                     vi.kill_server();
                                                 }
                                                 self.new_session_input = Some(VoiceInput::new());
@@ -1364,7 +1538,9 @@ impl App {
                                             }
                                         }
                                         InputMenuTarget::FollowUp => {
-                                            if crate::platform::current() == crate::platform::Platform::Anbernic {
+                                            if crate::platform::current()
+                                                == crate::platform::Platform::Anbernic
+                                            {
                                                 // Anbernic: switch to voice input
                                                 if let Some(mut vi) = self.text_input.take() {
                                                     vi.kill_server();
@@ -1376,7 +1552,8 @@ impl App {
                                                 if let Some(ref mut vi) = self.text_input {
                                                     vi.clear_all();
                                                 }
-                                                if let Some(ref mut tb) = self.text_followup_buffer {
+                                                if let Some(ref mut tb) = self.text_followup_buffer
+                                                {
                                                     tb.clear();
                                                 }
                                             }
@@ -1439,20 +1616,15 @@ impl App {
 
     fn draw_provider_selector(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::default()
-                    .fill(BG)
-                    .inner_margin(egui::Margin {
-                        left: PANEL_MARGIN_H,
-                        right: PANEL_MARGIN_H,
-                        top: PANEL_MARGIN_TOP,
-                        bottom: PANEL_MARGIN_BOTTOM,
-                    }),
-            )
+            .frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin {
+                left: PANEL_MARGIN_H,
+                right: PANEL_MARGIN_H,
+                top: PANEL_MARGIN_TOP,
+                bottom: PANEL_MARGIN_BOTTOM,
+            }))
             .show(ctx, |ui| {
                 let av = self.rpc.model_availability();
-                ScreenHeader::new("Select Provider")
-                    .draw_with_availability(ui, &av);
+                ScreenHeader::new("Select Provider").draw_with_availability(ui, &av);
                 ui.add_space(SECTION_SPACING_Y);
 
                 let _content_h = ui.available_height() - HINT_BAR_RESERVED;
@@ -1465,12 +1637,15 @@ impl App {
                             ui.label(
                                 egui::RichText::new("Connecting to PI relay")
                                     .color(ACCENT_YELLOW)
-                                    .size(FONTS.ui.main_size()).strong(),
+                                    .size(FONTS.ui.main_size())
+                                    .strong(),
                             );
                             ui.add_space(12.0);
                             ui.label(
                                 egui::RichText::new(spinner)
-                                    .color(WHITE).size(FONTS.ui.main_size() * 2.0).strong(),
+                                    .color(WHITE)
+                                    .size(FONTS.ui.main_size() * 2.0)
+                                    .strong(),
                             );
                         });
                     }
@@ -1482,12 +1657,15 @@ impl App {
                             ui.label(
                                 egui::RichText::new(&title)
                                     .color(ACCENT_YELLOW)
-                                    .size(FONTS.ui.main_size()).strong(),
+                                    .size(FONTS.ui.main_size())
+                                    .strong(),
                             );
                             ui.add_space(12.0);
                             ui.label(
                                 egui::RichText::new(spinner)
-                                    .color(WHITE).size(FONTS.ui.main_size() * 2.0).strong(),
+                                    .color(WHITE)
+                                    .size(FONTS.ui.main_size() * 2.0)
+                                    .strong(),
                             );
                         });
                     }
@@ -1513,7 +1691,9 @@ impl App {
                             },
                         );
                     }
-                    crate::session::ModelAvailability::Available(_) if self.cached_providers.is_empty() => {
+                    crate::session::ModelAvailability::Available(_)
+                        if self.cached_providers.is_empty() =>
+                    {
                         ui.allocate_ui(
                             egui::vec2(ui.available_width().max(0.0), _content_h.max(0.0)),
                             |ui| {
@@ -1526,7 +1706,8 @@ impl App {
                         );
                     }
                     crate::session::ModelAvailability::Available(_) => {
-                        self.provider_selector.draw(ui, &self.cached_providers, _content_h);
+                        self.provider_selector
+                            .draw(ui, &self.cached_providers, _content_h);
                     }
                 }
 
@@ -1542,7 +1723,9 @@ impl App {
 
     fn draw_model_selector(&mut self, ctx: &egui::Context) {
         // Build filtered model list for the selected provider
-        let filtered: Vec<Model> = self.rpc.available_models()
+        let filtered: Vec<Model> = self
+            .rpc
+            .available_models()
             .iter()
             .filter(|m| Some(&m.provider) == self.selected_provider.as_ref())
             .cloned()
@@ -1552,20 +1735,15 @@ impl App {
         let header_title = format!("Select Model — {}", provider_label);
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::default()
-                    .fill(BG)
-                    .inner_margin(egui::Margin {
-                        left: PANEL_MARGIN_H,
-                        right: PANEL_MARGIN_H,
-                        top: PANEL_MARGIN_TOP,
-                        bottom: PANEL_MARGIN_BOTTOM,
-                    }),
-            )
+            .frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin {
+                left: PANEL_MARGIN_H,
+                right: PANEL_MARGIN_H,
+                top: PANEL_MARGIN_TOP,
+                bottom: PANEL_MARGIN_BOTTOM,
+            }))
             .show(ctx, |ui| {
                 let av = self.rpc.model_availability();
-                ScreenHeader::new(&header_title)
-                    .draw_with_availability(ui, &av);
+                ScreenHeader::new(&header_title).draw_with_availability(ui, &av);
                 ui.add_space(SECTION_SPACING_Y);
 
                 let _content_h = ui.available_height() - HINT_BAR_RESERVED;
@@ -1578,12 +1756,15 @@ impl App {
                             ui.label(
                                 egui::RichText::new("Connecting to PI relay")
                                     .color(ACCENT_YELLOW)
-                                    .size(FONTS.ui.main_size()).strong(),
+                                    .size(FONTS.ui.main_size())
+                                    .strong(),
                             );
                             ui.add_space(12.0);
                             ui.label(
                                 egui::RichText::new(spinner)
-                                    .color(WHITE).size(FONTS.ui.main_size() * 2.0).strong(),
+                                    .color(WHITE)
+                                    .size(FONTS.ui.main_size() * 2.0)
+                                    .strong(),
                             );
                         });
                     }
@@ -1595,12 +1776,15 @@ impl App {
                             ui.label(
                                 egui::RichText::new(&title)
                                     .color(ACCENT_YELLOW)
-                                    .size(FONTS.ui.main_size()).strong(),
+                                    .size(FONTS.ui.main_size())
+                                    .strong(),
                             );
                             ui.add_space(12.0);
                             ui.label(
                                 egui::RichText::new(spinner)
-                                    .color(WHITE).size(FONTS.ui.main_size() * 2.0).strong(),
+                                    .color(WHITE)
+                                    .size(FONTS.ui.main_size() * 2.0)
+                                    .strong(),
                             );
                         });
                     }
@@ -1624,14 +1808,26 @@ impl App {
                                     );
                                     ui.add_space(4.0);
                                     ui.label(
-                                        egui::RichText::new(format!("  PI_RPC_HOST={}", std::env::var("PI_RPC_HOST").unwrap_or_else(|_| crate::platform::current().default_rpc_host().into())))
-                                            .color(MUTED)
-                                            .size(FONTS.ui.dim_size()),
+                                        egui::RichText::new(format!(
+                                            "  PI_RPC_HOST={}",
+                                            std::env::var("PI_RPC_HOST").unwrap_or_else(|_| {
+                                                crate::platform::current().default_rpc_host().into()
+                                            })
+                                        ))
+                                        .color(MUTED)
+                                        .size(FONTS.ui.dim_size()),
                                     );
                                     ui.label(
-                                        egui::RichText::new(format!("  PI_RPC_PORT={}", std::env::var("PI_RPC_PORT").unwrap_or_else(|_| crate::platform::current().default_rpc_port().to_string())))
-                                            .color(MUTED)
-                                            .size(FONTS.ui.dim_size()),
+                                        egui::RichText::new(format!(
+                                            "  PI_RPC_PORT={}",
+                                            std::env::var("PI_RPC_PORT").unwrap_or_else(|_| {
+                                                crate::platform::current()
+                                                    .default_rpc_port()
+                                                    .to_string()
+                                            })
+                                        ))
+                                        .color(MUTED)
+                                        .size(FONTS.ui.dim_size()),
                                     );
                                 });
                             },
@@ -1681,16 +1877,12 @@ impl App {
         };
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::default()
-                    .fill(BG)
-                    .inner_margin(egui::Margin {
-                        left: PANEL_MARGIN_H,
-                        right: PANEL_MARGIN_H,
-                        top: PANEL_MARGIN_TOP,
-                        bottom: PANEL_MARGIN_BOTTOM,
-                    }),
-            )
+            .frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin {
+                left: PANEL_MARGIN_H,
+                right: PANEL_MARGIN_H,
+                top: PANEL_MARGIN_TOP,
+                bottom: PANEL_MARGIN_BOTTOM,
+            }))
             .show(ctx, |ui| {
                 // ── Multi-zone header ─────────────────────────────────────
                 //
@@ -1699,17 +1891,17 @@ impl App {
                 // Left and right columns are each split vertically into two zones.
                 // All zones have 2px border with rounded corners.
                 // Interactive zones (left column) can be focused with Tab.
-                let model_text = self.rpc.current_model()
+                let model_text = self
+                    .rpc
+                    .current_model()
                     .map(|m| m.display_name())
                     .unwrap_or_else(|| "\u{2026}".to_string());
                 let tokens_text = self.rpc.token_usage().display_tokens();
                 let cost_text = self.rpc.token_usage().display_cost();
                 // Resolve display state: system override (loading_history) wins,
                 // otherwise use the real-time tracked state from streaming events.
-                let display_state = DisplayState::resolve(
-                    self.rpc.display_state(),
-                    self.rpc.is_loading_history(),
-                );
+                let display_state =
+                    DisplayState::resolve(self.rpc.display_state(), self.rpc.is_loading_history());
                 use crate::status_images::StatusColorKind;
                 let (status_text, status_col) = match display_state.status_color_kind() {
                     StatusColorKind::Working => (display_state.label(), STATUS_WORKING),
@@ -1730,10 +1922,8 @@ impl App {
                 let focus = self.session_header_focus;
 
                 // Allocate the full header area
-                let (header_rect, _) = ui.allocate_exact_size(
-                    egui::vec2(header_w, header_h),
-                    egui::Sense::hover(),
-                );
+                let (header_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(header_w, header_h), egui::Sense::hover());
                 let painter = ui.painter();
 
                 // Column X positions
@@ -1747,7 +1937,11 @@ impl App {
                     egui::vec2(side_w, half_h),
                 );
                 let lt_border_col = if focus == 0 { ACCENT_YELLOW } else { ACCENT };
-                painter.rect_stroke(lt_rect, rounding, egui::Stroke::new(border_w, lt_border_col));
+                painter.rect_stroke(
+                    lt_rect,
+                    rounding,
+                    egui::Stroke::new(border_w, lt_border_col),
+                );
                 // Model name: provider (gray, 1 line) + model name (white, max 2 lines)
                 {
                     let text_rect = lt_rect.shrink(pad);
@@ -1825,7 +2019,11 @@ impl App {
                     egui::vec2(side_w, half_h),
                 );
                 let lb_border_col = if focus == 1 { ACCENT_YELLOW } else { ACCENT };
-                painter.rect_stroke(lb_rect, rounding, egui::Stroke::new(border_w, lb_border_col));
+                painter.rect_stroke(
+                    lb_rect,
+                    rounding,
+                    egui::Stroke::new(border_w, lb_border_col),
+                );
                 // Thinking level text, centered, color by level
                 {
                     let text_rect = lb_rect.shrink(pad);
@@ -1834,11 +2032,15 @@ impl App {
                     // Color based on thinking level
                     let think_col = match self.rpc.thinking_level() {
                         crate::session::ThinkingLevel::Off => DIM,
-                        crate::session::ThinkingLevel::Minimal => egui::Color32::from_rgb(180, 100, 255), // bright purple
+                        crate::session::ThinkingLevel::Minimal => {
+                            egui::Color32::from_rgb(180, 100, 255)
+                        } // bright purple
                         crate::session::ThinkingLevel::Low => ACCENT_PURPLE,
                         crate::session::ThinkingLevel::Medium => ACCENT_GREEN,
                         crate::session::ThinkingLevel::High => ACCENT_YELLOW,
-                        crate::session::ThinkingLevel::XHigh => egui::Color32::from_rgb(255, 165, 0), // orange
+                        crate::session::ThinkingLevel::XHigh => {
+                            egui::Color32::from_rgb(255, 165, 0)
+                        } // orange
                         crate::session::ThinkingLevel::Max => ACCENT_RED,
                     };
                     painter.text(
@@ -1866,10 +2068,7 @@ impl App {
                     egui::pos2(center_x, header_rect.center().y - img_size / 2.0),
                     egui::vec2(img_size, img_size),
                 );
-                painter.rect_stroke(
-                    center_rect, rounding,
-                    egui::Stroke::new(border_w, ACCENT),
-                );
+                painter.rect_stroke(center_rect, rounding, egui::Stroke::new(border_w, ACCENT));
                 // Draw status image centered in the square.
                 // For AssistantText we use the talking animation (looped frames)
                 // instead of the static assistant image.
@@ -1889,7 +2088,12 @@ impl App {
                         center_rect.center().y - draw_size.y / 2.0,
                     );
                     let draw_rect = egui::Rect::from_min_size(draw_pos, draw_size);
-                    painter.image(tex.id(), draw_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                    painter.image(
+                        tex.id(),
+                        draw_rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
                 }
 
                 // ── Right-top: Status + connection dot ─────────────────
@@ -1897,10 +2101,7 @@ impl App {
                     egui::pos2(right_x, header_rect.min.y),
                     egui::vec2(side_w, half_h),
                 );
-                painter.rect_stroke(
-                    rt_rect, rounding,
-                    egui::Stroke::new(border_w, ACCENT),
-                );
+                painter.rect_stroke(rt_rect, rounding, egui::Stroke::new(border_w, ACCENT));
                 // Status text + connection dot, centered
                 {
                     let text_rect = rt_rect.shrink(pad);
@@ -1942,10 +2143,7 @@ impl App {
                     egui::pos2(right_x, rt_rect.max.y + gap),
                     egui::vec2(side_w, half_h),
                 );
-                painter.rect_stroke(
-                    rb_rect, rounding,
-                    egui::Stroke::new(border_w, ACCENT),
-                );
+                painter.rect_stroke(rb_rect, rounding, egui::Stroke::new(border_w, ACCENT));
                 {
                     let text_rect = rb_rect.shrink(pad);
                     // Line 1: tokens "41k/1M (4%)" — white, centered
@@ -1997,14 +2195,8 @@ impl App {
 
                     // Content area shrunk by the border padding.
                     let content_rect = egui::Rect::from_min_max(
-                        egui::pos2(
-                            border_rect.min.x + pad,
-                            border_rect.min.y + pad,
-                        ),
-                        egui::pos2(
-                            border_rect.max.x - pad,
-                            border_rect.max.y - pad,
-                        ),
+                        egui::pos2(border_rect.min.x + pad, border_rect.min.y + pad),
+                        egui::pos2(border_rect.max.x - pad, border_rect.max.y - pad),
                     );
 
                     // ScrollArea rect: extend past the panel margin so the
@@ -2023,25 +2215,24 @@ impl App {
                     // a ScrollArea there.
                     let scroll_in = self.session_scroll_offset;
                     let page_step = content_rect.height();
-                    let scroll_result = ui.allocate_new_ui(
-                        egui::UiBuilder::new().max_rect(scroll_rect),
-                        |ui| {
+                    let scroll_result =
+                        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(scroll_rect), |ui| {
                             // ─ Wrap width: capture BEFORE running children ──
-                    //
-                    // If a long un-wrapped child (ToolResult traceback, code block,
-                    // monospace inline code) stretches the ScrollArea's internal
-                    // `content_width`, egui remembers it across frames because of
-                    // `auto_shrink(false)`. After that `ui.available_width()`
-                    // returns the stretched value for every following LayoutJob
-                    // — causing paragraphs to wrap at the wrong column and leak
-                    // past the cyan border.
-                    //
-                    // Fix: capture the real border width up-front and pass it
-                    // to every message renderer; also lock the child ui's width
-                    // so `available_width` stays pinned for nested layouts.
-                    let wrap_width = content_rect.width().max(0.0);
+                            //
+                            // If a long un-wrapped child (ToolResult traceback, code block,
+                            // monospace inline code) stretches the ScrollArea's internal
+                            // `content_width`, egui remembers it across frames because of
+                            // `auto_shrink(false)`. After that `ui.available_width()`
+                            // returns the stretched value for every following LayoutJob
+                            // — causing paragraphs to wrap at the wrong column and leak
+                            // past the cyan border.
+                            //
+                            // Fix: capture the real border width up-front and pass it
+                            // to every message renderer; also lock the child ui's width
+                            // so `available_width` stays pinned for nested layouts.
+                            let wrap_width = content_rect.width().max(0.0);
 
-                    egui::ScrollArea::vertical()
+                            egui::ScrollArea::vertical()
                                 .auto_shrink([false, false])
                                 .vertical_scroll_offset(scroll_in)
                                 .show(ui, |ui| {
@@ -2049,16 +2240,16 @@ impl App {
                                         egui::Layout::top_down(egui::Align::LEFT),
                                         |ui| {
                                             ui.set_width(wrap_width);
-                                            ui.spacing_mut().item_spacing.y =
-                                                MESSAGE_SPACING_Y;
-                                            for (msg_idx, msg) in session.messages.iter().enumerate() {
+                                            ui.spacing_mut().item_spacing.y = MESSAGE_SPACING_Y;
+                                            for (msg_idx, msg) in
+                                                session.messages.iter().enumerate()
+                                            {
                                                 render_message(ui, msg, ctx, wrap_width, msg_idx);
                                             }
                                         },
                                     );
                                 })
-                        },
-                    );
+                        });
                     // Persist current scroll offset so keyboard ↑/↓/Q/Z and
                     // mouse-wheel updates stick between frames.
                     let new_offset = scroll_result.inner.state.offset.y;
@@ -2101,14 +2292,18 @@ impl App {
         if !self.dirs_synced {
             self.dirs_synced = true;
             if let Some(dirs) = self.rpc.fetch_project_dirs() {
-                eprintln!("[PI Link] discovered {} project dirs from PI agent sessions", dirs.len());
+                eprintln!(
+                    "[PI Link] discovered {} project dirs from PI agent sessions",
+                    dirs.len()
+                );
                 self.project_manager.merge_discovered_dirs(&dirs);
             }
         }
 
         // Refresh the per-project harness-running cache from the dispatcher
         // (throttled ~1.5s). The dispatcher is the source of truth.
-        let stale = self.harness_running_at
+        let stale = self
+            .harness_running_at
             .map(|t| t.elapsed().as_secs_f32() > 1.5)
             .unwrap_or(true);
         if stale {
@@ -2392,24 +2587,26 @@ impl App {
     }
 
     fn draw_keyboard_input(&mut self, ctx: &egui::Context) {
-        use crate::on_screen_keyboard::{LANG_TOGGLE, BACKSPACE, NEWLINE, CLEAR, MAX_VISIBLE_LINES};
         use crate::hint_bar::{hint_keyboard_edit, hint_keyboard_normal};
+        use crate::on_screen_keyboard::{
+            BACKSPACE, CLEAR, LANG_TOGGLE, MAX_VISIBLE_LINES, NEWLINE,
+        };
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::default()
-                    .fill(BG)
-                    .inner_margin(egui::Margin {
-                        left: PANEL_MARGIN_H,
-                        right: PANEL_MARGIN_H,
-                        top: PANEL_MARGIN_TOP,
-                        bottom: PANEL_MARGIN_BOTTOM,
-                    }),
-            )
+            .frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin {
+                left: PANEL_MARGIN_H,
+                right: PANEL_MARGIN_H,
+                top: PANEL_MARGIN_TOP,
+                bottom: PANEL_MARGIN_BOTTOM,
+            }))
             .show(ctx, |ui| {
                 // Header shows language + mode.
                 let lang_str = self.osk_state.lang().label();
-                let mode_str = if self.osk_state.is_editing() { "Edit" } else { "Keyboard" };
+                let mode_str = if self.osk_state.is_editing() {
+                    "Edit"
+                } else {
+                    "Keyboard"
+                };
                 ScreenHeader::new(&format!("Add Project · {} · {}", lang_str, mode_str))
                     .draw(ui, &self.rpc);
                 ui.add_space(SECTION_SPACING_Y);
@@ -2437,15 +2634,27 @@ impl App {
 
                 // Dynamic field height: 1 line initially, grows up to MAX_VISIBLE_LINES.
                 let total_vlines = self.osk_state.visual_lines().len();
-                let visible_vlines = if total_vlines == 0 { 1 } else { cmp::min(total_vlines, MAX_VISIBLE_LINES) };
+                let visible_vlines = if total_vlines == 0 {
+                    1
+                } else {
+                    cmp::min(total_vlines, MAX_VISIBLE_LINES)
+                };
                 let field_h = visible_vlines as f32 * line_h;
 
                 // Render the field.
                 egui::Frame::default()
                     .fill(SECTION_FOCUS_BG)
                     .stroke(egui::Stroke::new(
-                        if self.osk_state.is_editing() { 2.5 } else { 2.0 },
-                        if self.osk_state.is_editing() { ACCENT } else { ACCENT_YELLOW },
+                        if self.osk_state.is_editing() {
+                            2.5
+                        } else {
+                            2.0
+                        },
+                        if self.osk_state.is_editing() {
+                            ACCENT
+                        } else {
+                            ACCENT_YELLOW
+                        },
                     ))
                     .rounding(egui::Rounding::same(PROJECT_INPUT_ROUNDING))
                     .inner_margin(egui::Margin::same(PROJECT_INPUT_PADDING))
@@ -2518,7 +2727,11 @@ impl App {
                             ui.painter().text(
                                 egui::pos2(rect.min.x, rect.center().y),
                                 egui::Align2::LEFT_CENTER,
-                                if editing { "(edit empty text)" } else { "(type path with keyboard below)" },
+                                if editing {
+                                    "(edit empty text)"
+                                } else {
+                                    "(type path with keyboard below)"
+                                },
                                 egui::FontId::proportional(font_size_input * 0.7),
                                 DIM,
                             );
@@ -2574,84 +2787,92 @@ impl App {
                     ui.allocate_ui(egui::vec2(available_width, cell_h + spacing), |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                        for (col_idx, &ch) in row_chars.iter().enumerate() {
-                            let is_cursor = !editing
-                                && self.osk_state.row == row_idx
-                                && self.osk_state.col == col_idx;
+                            for (col_idx, &ch) in row_chars.iter().enumerate() {
+                                let is_cursor = !editing
+                                    && self.osk_state.row == row_idx
+                                    && self.osk_state.col == col_idx;
 
-                            let in_long_press = is_cursor && a_will_upper;
+                                let in_long_press = is_cursor && a_will_upper;
 
-                            let fill = if dim_keyboard {
-                                SECTION_BG  // dim fill when in edit mode
-                            } else if in_long_press {
-                                ACCENT_YELLOW.linear_multiply(0.35)
-                            } else if is_cursor {
-                                SECTION_FOCUS_BG
-                            } else {
-                                SECTION_BG
-                            };
-                            let stroke_col = if dim_keyboard {
-                                DIM.linear_multiply(0.5)
-                            } else if in_long_press {
-                                ACCENT_YELLOW
-                            } else if is_cursor {
-                                ACCENT_YELLOW
-                            } else {
-                                DIM
-                            };
-                            let stroke_w = if is_cursor {
-                                KEYBOARD_CELL_BORDER_W_FOCUS
-                            } else { KEYBOARD_CELL_BORDER_W };
-
-                            let cell_frame = egui::Frame::default()
-                                .fill(fill)
-                                .stroke(egui::Stroke::new(stroke_w, stroke_col))
-                                .rounding(egui::Rounding::same(KEYBOARD_CELL_ROUNDING));
-
-                            cell_frame.show(ui, |ui| {
-                                // Set exact width and height for the cell content
-                                ui.set_width(cell_w);
-                                ui.set_height(cell_h);
-
-                                let (label, is_special) = match ch {
-                                    BACKSPACE   => ("DEL", true),
-                                    CLEAR       => ("CLR", true),
-                                    LANG_TOGGLE => (self.osk_state.lang().label(), true),
-                                    NEWLINE     => ("NL", true),
-                                    ' '         => ("spc", true),
-                                    '~'         => ("~", true),
-                                    _           => (&ch.to_string() as &str, false),
-                                };
-
-                                let display_label = if is_cursor && a_will_upper && !is_special {
-                                    ch.to_uppercase().to_string()
-                                } else {
-                                    label.to_string()
-                                };
-
-                                let font_size = if is_special {
-                                    FONTS.ui.dim_size()
-                                } else {
-                                    FONTS.ui.main_size()
-                                };
-                                let text_col = if dim_keyboard {
-                                    MUTED
+                                let fill = if dim_keyboard {
+                                    SECTION_BG // dim fill when in edit mode
+                                } else if in_long_press {
+                                    ACCENT_YELLOW.linear_multiply(0.35)
                                 } else if is_cursor {
-                                    ACCENT
+                                    SECTION_FOCUS_BG
                                 } else {
-                                    WHITE
+                                    SECTION_BG
+                                };
+                                let stroke_col = if dim_keyboard {
+                                    DIM.linear_multiply(0.5)
+                                } else if in_long_press {
+                                    ACCENT_YELLOW
+                                } else if is_cursor {
+                                    ACCENT_YELLOW
+                                } else {
+                                    DIM
+                                };
+                                let stroke_w = if is_cursor {
+                                    KEYBOARD_CELL_BORDER_W_FOCUS
+                                } else {
+                                    KEYBOARD_CELL_BORDER_W
                                 };
 
-                                // Center text in the cell
-                                ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
-                                    ui.label(
-                                        egui::RichText::new(&display_label)
-                                            .color(text_col)
-                                            .font(egui::FontId::proportional(font_size))
+                                let cell_frame = egui::Frame::default()
+                                    .fill(fill)
+                                    .stroke(egui::Stroke::new(stroke_w, stroke_col))
+                                    .rounding(egui::Rounding::same(KEYBOARD_CELL_ROUNDING));
+
+                                cell_frame.show(ui, |ui| {
+                                    // Set exact width and height for the cell content
+                                    ui.set_width(cell_w);
+                                    ui.set_height(cell_h);
+
+                                    let (label, is_special) = match ch {
+                                        BACKSPACE => ("DEL", true),
+                                        CLEAR => ("CLR", true),
+                                        LANG_TOGGLE => (self.osk_state.lang().label(), true),
+                                        NEWLINE => ("NL", true),
+                                        ' ' => ("spc", true),
+                                        '~' => ("~", true),
+                                        _ => (&ch.to_string() as &str, false),
+                                    };
+
+                                    let display_label = if is_cursor && a_will_upper && !is_special
+                                    {
+                                        ch.to_uppercase().to_string()
+                                    } else {
+                                        label.to_string()
+                                    };
+
+                                    let font_size = if is_special {
+                                        FONTS.ui.dim_size()
+                                    } else {
+                                        FONTS.ui.main_size()
+                                    };
+                                    let text_col = if dim_keyboard {
+                                        MUTED
+                                    } else if is_cursor {
+                                        ACCENT
+                                    } else {
+                                        WHITE
+                                    };
+
+                                    // Center text in the cell
+                                    ui.with_layout(
+                                        egui::Layout::centered_and_justified(
+                                            egui::Direction::TopDown,
+                                        ),
+                                        |ui| {
+                                            ui.label(
+                                                egui::RichText::new(&display_label)
+                                                    .color(text_col)
+                                                    .font(egui::FontId::proportional(font_size)),
+                                            );
+                                        },
                                     );
                                 });
-                            });
-                        }
+                            }
                         }); // ui.horizontal
                     }); // ui.allocate_ui
                     ui.add_space(2.0);
@@ -2684,16 +2905,12 @@ impl App {
         let use_voice = self.voice_is_usable_text_input();
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::default()
-                    .fill(BG)
-                    .inner_margin(egui::Margin {
-                        left: PANEL_MARGIN_H,
-                        right: PANEL_MARGIN_H,
-                        top: PANEL_MARGIN_TOP,
-                        bottom: PANEL_MARGIN_BOTTOM,
-                    }),
-            )
+            .frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin {
+                left: PANEL_MARGIN_H,
+                right: PANEL_MARGIN_H,
+                top: PANEL_MARGIN_TOP,
+                bottom: PANEL_MARGIN_BOTTOM,
+            }))
             .show(ctx, |ui| {
                 let content_h = ui.available_height() - HINT_BAR_RESERVED;
 
@@ -2715,7 +2932,12 @@ impl App {
                                 .trailing_text("Follow-up", ACCENT_PURPLE)
                                 .draw(ui, &self.rpc);
                             ui.add_space(VOICE_TEXT_PADDING);
-                            draw_text_edit_fill(ui, &mut self.text_followup_buffer, "Type your message…", &mut self.text_edit_needs_focus);
+                            draw_text_edit_fill(
+                                ui,
+                                &mut self.text_followup_buffer,
+                                "Type your message…",
+                                &mut self.text_edit_needs_focus,
+                            );
                         }
                     },
                 );
@@ -2731,7 +2953,6 @@ impl App {
     }
 }
 
-
 fn key_back_str() -> &'static str {
     match crate::platform::current() {
         crate::platform::Platform::Mac => "Esc",
@@ -2745,10 +2966,18 @@ fn key_back_str() -> &'static str {
 /// Font size is controlled by `FONTS.ui.text_input` (scale × main base).
 /// The TextEdit is wrapped in a ScrollArea so long text scrolls vertically
 /// instead of overflowing past the HintBar.
-fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &str, needs_focus: &mut bool) {
+fn draw_text_edit_fill(
+    ui: &mut egui::Ui,
+    buffer: &mut Option<String>,
+    hint: &str,
+    needs_focus: &mut bool,
+) {
     let avail_h = ui.available_height().max(1.0);
-    let font_size = FONTS.msg.text_input_size();    
-    let font_id = egui::FontId::new(font_size, egui::FontFamily::Name(FONTS.msg.regular.family.into()));
+    let font_size = FONTS.msg.text_input_size();
+    let font_id = egui::FontId::new(
+        font_size,
+        egui::FontFamily::Name(FONTS.msg.regular.family.into()),
+    );
 
     // Use egui's REAL row height (not an approximation like font_size * 1.4)
     // so that desired_rows maps to the exact pixel height egui will allocate.
@@ -2756,12 +2985,12 @@ fn draw_text_edit_fill(ui: &mut egui::Ui, buffer: &mut Option<String>, hint: &st
     // vertically (2 top + 2 bottom), which we subtract from the available height.
     let row_height = ui.fonts(|f| f.row_height(&font_id));
     let margin_v = 4.0; // TextEdit default vertical margin
-    // Extra top padding to prevent hint_text from being clipped at the top
-    // by the ScrollArea. The hint_text galley can be slightly taller than
-    // row_height (e.g. due to fallback font metrics for characters like '…'),
-    // causing the top pixels to extend above the visible area. After typing
-    // the first character the actual text galley replaces the hint and the
-    // layout stabilises — this padding ensures it starts correctly.
+                        // Extra top padding to prevent hint_text from being clipped at the top
+                        // by the ScrollArea. The hint_text galley can be slightly taller than
+                        // row_height (e.g. due to fallback font metrics for characters like '…'),
+                        // causing the top pixels to extend above the visible area. After typing
+                        // the first character the actual text galley replaces the hint and the
+                        // layout stabilises — this padding ensures it starts correctly.
     let top_pad = 2.0;
     let avail_for_rows = (avail_h - top_pad).max(row_height);
     let rows = (((avail_for_rows - margin_v) / row_height).floor() as usize).max(1);
@@ -2820,7 +3049,13 @@ fn read_menu_keys(ctx: &egui::Context) -> (bool, bool, bool, bool) {
     let mut no = false;
     ctx.input(|i| {
         for ev in i.events.iter() {
-            if let egui::Event::Key { key, pressed: true, repeat: false, .. } = ev {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                ..
+            } = ev
+            {
                 match key {
                     egui::Key::ArrowUp => up = true,
                     egui::Key::ArrowDown => down = true,
@@ -2833,9 +3068,6 @@ fn read_menu_keys(ctx: &egui::Context) -> (bool, bool, bool, bool) {
     });
     (up, down, yes, no)
 }
-
-
-
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -2851,11 +3083,16 @@ impl eframe::App for App {
         if let Some(model) = self.pending_model_restore.take() {
             if self.rpc.current_model().is_some() {
                 // Handshake done — apply the saved model if it differs
-                let needs_change = self.rpc.current_model()
+                let needs_change = self
+                    .rpc
+                    .current_model()
                     .map(|m| m.provider != model.provider || m.model != model.model)
                     .unwrap_or(true);
                 if needs_change {
-                    eprintln!("[pi-link] restoring per-project model: {}", model.display_name());
+                    eprintln!(
+                        "[pi-link] restoring per-project model: {}",
+                        model.display_name()
+                    );
                     self.rpc.set_model(model);
                 }
             } else {
@@ -2903,16 +3140,12 @@ impl eframe::App for App {
             }
             Mode::NewSession => {
                 egui::CentralPanel::default()
-                    .frame(
-                        egui::Frame::default()
-                            .fill(BG)
-                            .inner_margin(egui::Margin {
-                                left: PANEL_MARGIN_H,
-                                right: PANEL_MARGIN_H,
-                                top: PANEL_MARGIN_TOP,
-                                bottom: PANEL_MARGIN_BOTTOM,
-                            }),
-                    )
+                    .frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin {
+                        left: PANEL_MARGIN_H,
+                        right: PANEL_MARGIN_H,
+                        top: PANEL_MARGIN_TOP,
+                        bottom: PANEL_MARGIN_BOTTOM,
+                    }))
                     .show(ctx, |ui| {
                         // Determine if VoiceInput is usable (STT loaded)
                         // or if we need to fall back to text input.
@@ -2939,7 +3172,12 @@ impl eframe::App for App {
                                     // ── Text input fallback (Mac, or STT failed) ──
                                     ScreenHeader::new("✎ Text Input").draw(ui, &self.rpc);
                                     ui.add_space(VOICE_TEXT_PADDING);
-                                    draw_text_edit_fill(ui, &mut self.text_input_buffer, "Type your prompt here…", &mut self.text_edit_needs_focus);
+                                    draw_text_edit_fill(
+                                        ui,
+                                        &mut self.text_input_buffer,
+                                        "Type your prompt here…",
+                                        &mut self.text_edit_needs_focus,
+                                    );
                                 }
                             },
                         );
@@ -3125,7 +3363,7 @@ fn render_message(
                 || msg.content.starts_with("diff --git");
             let (fill, stroke_col, text_col) = if is_diff {
                 (
-                    egui::Color32::from_rgb(20, 35, 28),  // dark green tint
+                    egui::Color32::from_rgb(20, 35, 28), // dark green tint
                     ACCENT_GREEN,
                     ACCENT_GREEN,
                 )
@@ -3141,7 +3379,10 @@ fn render_message(
                 ui.set_width(inner_w);
                 ui.label(plain_job(
                     msg.content.clone(),
-                    egui::FontId::new(FONTS.msg.mono.size(FONTS.msg.tool_result), egui::FontFamily::Monospace),
+                    egui::FontId::new(
+                        FONTS.msg.mono.size(FONTS.msg.tool_result),
+                        egui::FontFamily::Monospace,
+                    ),
                     text_col,
                     false,
                     inner_w,
@@ -3159,7 +3400,8 @@ fn render_message(
                 // Split into prefix ("⚙ toolname") and the rest (args summary).
                 // The content is built as `format!("⚙ {}{}", tool_name, args_summary)`
                 // so the args part begins right after the tool name.
-                let prefix_end = msg.content
+                let prefix_end = msg
+                    .content
                     .char_indices()
                     .nth(2) // skip ⚙ and the space
                     .and_then(|(i, _)| {
@@ -3227,7 +3469,10 @@ fn render_message(
                 ui.set_width(inner_w);
                 ui.label(plain_job(
                     msg.content.clone(),
-                    egui::FontId::new(FONTS.msg.italic.size(FONTS.msg.thinking), egui::FontFamily::Name(FONTS.msg.italic.family.into())),
+                    egui::FontId::new(
+                        FONTS.msg.italic.size(FONTS.msg.thinking),
+                        egui::FontFamily::Name(FONTS.msg.italic.family.into()),
+                    ),
                     ACCENT_PURPLE,
                     false,
                     inner_w,
@@ -3263,8 +3508,11 @@ fn render_message(
 /// - Tables — rendered as egui Grid with bold header row
 /// - Horizontal rules
 fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usize) {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, CodeBlockKind};
-    use egui::{FontId, FontFamily, text::{LayoutJob, TextFormat}};
+    use egui::{
+        text::{LayoutJob, TextFormat},
+        FontFamily, FontId,
+    };
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_STRIKETHROUGH);
@@ -3318,7 +3566,9 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
         let start = paragraph_text.len();
         paragraph_text.push_str(text);
         let end = paragraph_text.len();
-        if start == end { return; }
+        if start == end {
+            return;
+        }
         sections.push(egui::text::LayoutSection {
             leading_space: 0.0,
             byte_range: start..end,
@@ -3326,7 +3576,10 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                 let mut fmt = TextFormat::default();
                 fmt.font_id = match family_override {
                     Some(family) => FontId::new(size, family.clone()),
-                    None => FontId::new(size, FontFamily::Name(crate::theme::FONTS.msg.regular.family.into())),
+                    None => FontId::new(
+                        size,
+                        FontFamily::Name(crate::theme::FONTS.msg.regular.family.into()),
+                    ),
                 };
                 fmt.color = color;
                 fmt
@@ -3347,7 +3600,9 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
         sections: &mut Vec<egui::text::LayoutSection>,
         wrap_width: f32,
     ) {
-        if paragraph_text.is_empty() { return; }
+        if paragraph_text.is_empty() {
+            return;
+        }
         let mut job = LayoutJob::default();
         job.text = std::mem::take(paragraph_text);
         job.sections = std::mem::take(sections);
@@ -3394,7 +3649,9 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
         match event {
             // ── Block-level ─
             Event::Start(Tag::Paragraph) => {
-                if paragraph_count > 0 { ui.add_space(2.0); }
+                if paragraph_count > 0 {
+                    ui.add_space(2.0);
+                }
                 paragraph_count += 1;
             }
             Event::End(TagEnd::Paragraph) => {
@@ -3461,10 +3718,8 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                                         ui.fonts(|fonts| fonts.layout_job(job))
                                     })
                                     .collect();
-                                let row_h = galleys
-                                    .iter()
-                                    .map(|g| g.size().y)
-                                    .fold(0.0_f32, f32::max);
+                                let row_h =
+                                    galleys.iter().map(|g| g.size().y).fold(0.0_f32, f32::max);
                                 for galley in &galleys {
                                     // Frame per cell (not a widget inside Grid,
                                     // so it can't shift columns): thin border +
@@ -3511,12 +3766,20 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
             }
             Event::End(TagEnd::TableCell) => {}
             Event::Start(Tag::Heading { level, .. }) => {
-                if paragraph_count > 0 { ui.add_space(6.0); }
+                if paragraph_count > 0 {
+                    ui.add_space(6.0);
+                }
                 paragraph_count += 1;
                 heading_size = match level {
-                    pulldown_cmark::HeadingLevel::H1 => FONTS.msg.heading.size(FONTS.msg.heading_h1),
-                    pulldown_cmark::HeadingLevel::H2 => FONTS.msg.heading.size(FONTS.msg.heading_h2),
-                    pulldown_cmark::HeadingLevel::H3 => FONTS.msg.heading.size(FONTS.msg.heading_h3),
+                    pulldown_cmark::HeadingLevel::H1 => {
+                        FONTS.msg.heading.size(FONTS.msg.heading_h1)
+                    }
+                    pulldown_cmark::HeadingLevel::H2 => {
+                        FONTS.msg.heading.size(FONTS.msg.heading_h2)
+                    }
+                    pulldown_cmark::HeadingLevel::H3 => {
+                        FONTS.msg.heading.size(FONTS.msg.heading_h3)
+                    }
                     _ => FONTS.msg.body_size(),
                 };
                 heading_family = Some(FontFamily::Name(FONTS.msg.heading.family.into()));
@@ -3557,7 +3820,10 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     let mut job = egui::text::LayoutJob::single_section(
                         code_block_text.clone(),
                         egui::text::TextFormat {
-                            font_id: egui::FontId::new(FONTS.msg.mono.size(FONTS.msg.code), egui::FontFamily::Monospace),
+                            font_id: egui::FontId::new(
+                                FONTS.msg.mono.size(FONTS.msg.code),
+                                egui::FontFamily::Monospace,
+                            ),
                             color: WHITE,
                             background: egui::Color32::TRANSPARENT,
                             italics: false,
@@ -3633,22 +3899,19 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                         FONTS.msg.body_size()
                     };
                     let family: Option<&FontFamily> = if in_bold {
-                        Some(&FontFamily::Name(crate::theme::FONTS.msg.bold.family.into()))
+                        Some(&FontFamily::Name(
+                            crate::theme::FONTS.msg.bold.family.into(),
+                        ))
                     } else if in_italic && !in_bold {
-                        Some(&FontFamily::Name(crate::theme::FONTS.msg.italic.family.into()))
+                        Some(&FontFamily::Name(
+                            crate::theme::FONTS.msg.italic.family.into(),
+                        ))
                     } else if heading_size > 0.0 {
                         heading_family.as_ref()
                     } else {
-                        None 
+                        None
                     };
-                    md_push(
-                        &mut paragraph_text,
-                        &mut sections,
-                        family,
-                        color,
-                        size,
-                        &t,
-                    );
+                    md_push(&mut paragraph_text, &mut sections, family, color, size, &t);
                 }
             }
             Event::Code(code) => {
@@ -3693,28 +3956,33 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                         FONTS.msg.body_size()
                     };
                     let family: Option<&FontFamily> = if in_bold {
-                        Some(&FontFamily::Name(crate::theme::FONTS.msg.bold.family.into()))
+                        Some(&FontFamily::Name(
+                            crate::theme::FONTS.msg.bold.family.into(),
+                        ))
                     } else if in_italic && !in_bold {
-                        Some(&FontFamily::Name(crate::theme::FONTS.msg.italic.family.into()))
+                        Some(&FontFamily::Name(
+                            crate::theme::FONTS.msg.italic.family.into(),
+                        ))
                     } else if heading_size > 0.0 {
                         heading_family.as_ref()
                     } else {
-                        None 
+                        None
                     };
-                    md_push(
-                        &mut paragraph_text,
-                        &mut sections,
-                        family,
-                        WHITE,
-                        size,
-                        " ",
-                    );
+                    md_push(&mut paragraph_text, &mut sections, family, WHITE, size, " ");
                 }
             }
-            Event::Start(Tag::Strong) => { in_bold = true; }
-            Event::End(TagEnd::Strong) => { in_bold = false; }
-            Event::Start(Tag::Emphasis) => { in_italic = true; }
-            Event::End(TagEnd::Emphasis) => { in_italic = false; }
+            Event::Start(Tag::Strong) => {
+                in_bold = true;
+            }
+            Event::End(TagEnd::Strong) => {
+                in_bold = false;
+            }
+            Event::Start(Tag::Emphasis) => {
+                in_italic = true;
+            }
+            Event::End(TagEnd::Emphasis) => {
+                in_italic = false;
+            }
             Event::Start(Tag::Strikethrough) => {}
             Event::End(TagEnd::Strikethrough) => {}
             Event::Rule => {
@@ -3724,14 +3992,14 @@ fn render_markdown(ui: &mut egui::Ui, text: &str, wrap_width: f32, msg_idx: usiz
                     egui::vec2(ui.available_width(), 1.0),
                     egui::Sense::hover(),
                 );
-                ui.painter().hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, DIM));
+                ui.painter()
+                    .hline(rect.x_range(), rect.center().y, egui::Stroke::new(1.0, DIM));
                 ui.add_space(4.0);
             }
             _ => {}
         }
     }
 }
-
 
 /// Style state for markdown rendering.
 #[derive(Clone)]
@@ -3742,7 +4010,10 @@ struct MdStyle {
 
 impl Default for MdStyle {
     fn default() -> Self {
-        Self { size: FONTS.msg.body_size(), color: WHITE }
+        Self {
+            size: FONTS.msg.body_size(),
+            color: WHITE,
+        }
     }
 }
 
@@ -3761,4 +4032,3 @@ mod message_rendering_tests {
         assert_eq!(s.size, FONTS.msg.body_size());
     }
 }
-

@@ -22,10 +22,18 @@ pub const CHUNK_SAMPLES: usize = 8000;
 pub const SERVER_PORT: u16 = 6001;
 pub const MODEL_DIR: &str = "sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16";
 
-pub fn model_encoder() -> String { format!("{}/{}/encoder.int8.onnx", SHERPA_ROOT, MODEL_DIR) }
-pub fn model_decoder() -> String { format!("{}/{}/decoder.onnx", SHERPA_ROOT, MODEL_DIR) }
-pub fn model_joiner()  -> String { format!("{}/{}/joiner.int8.onnx",  SHERPA_ROOT, MODEL_DIR) }
-pub fn model_tokens()  -> String { format!("{}/{}/tokens.txt",        SHERPA_ROOT, MODEL_DIR) }
+pub fn model_encoder() -> String {
+    format!("{}/{}/encoder.int8.onnx", SHERPA_ROOT, MODEL_DIR)
+}
+pub fn model_decoder() -> String {
+    format!("{}/{}/decoder.onnx", SHERPA_ROOT, MODEL_DIR)
+}
+pub fn model_joiner() -> String {
+    format!("{}/{}/joiner.int8.onnx", SHERPA_ROOT, MODEL_DIR)
+}
+pub fn model_tokens() -> String {
+    format!("{}/{}/tokens.txt", SHERPA_ROOT, MODEL_DIR)
+}
 
 // ── phase ───────────────────────────────────────────────────────────────
 
@@ -70,7 +78,9 @@ impl StreamState {
     pub fn full_text(&self) -> String {
         let mut t = self.final_segments.clone();
         if !self.partial.is_empty() {
-            if !t.is_empty() && !t.ends_with(' ') { t.push(' '); }
+            if !t.is_empty() && !t.ends_with(' ') {
+                t.push(' ');
+            }
             t.push_str(&self.partial);
         }
         t
@@ -167,7 +177,8 @@ fn ensure_server() -> ServerStatus {
                         &format!("127.0.0.1:{}", SERVER_PORT).parse().unwrap(),
                         Duration::from_millis(100),
                     )
-                    .is_ok() {
+                    .is_ok()
+                    {
                         ServerStatus::Ready
                     } else {
                         ServerStatus::Starting
@@ -197,7 +208,9 @@ fn ensure_server() -> ServerStatus {
 pub fn kill_stt_server() {
     if let Some(cell) = STT_SERVER.get() {
         if let Ok(mut guard) = cell.lock() {
-            if let ServerState::Running(mut child) = std::mem::replace(&mut *guard, ServerState::NotSpawned) {
+            if let ServerState::Running(mut child) =
+                std::mem::replace(&mut *guard, ServerState::NotSpawned)
+            {
                 eprintln!("[STT] killing server on app exit");
                 let _ = child.kill();
                 let _ = child.wait();
@@ -308,8 +321,17 @@ impl SttEngine {
 
         let mut arecord = match Command::new("arecord")
             .args([
-                "-D", ARECORD_DEV, "-r", "16000", "-f", "S16_LE",
-                "-c", "1", "-t", "raw", "-q",
+                "-D",
+                ARECORD_DEV,
+                "-r",
+                "16000",
+                "-f",
+                "S16_LE",
+                "-c",
+                "1",
+                "-t",
+                "raw",
+                "-q",
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -363,14 +385,18 @@ impl SttEngine {
                         Err(_) => break,
                     }
                 }
-                if filled == 0 { break; }
+                if filled == 0 {
+                    break;
+                }
                 let nsamp = filled / 2;
                 let mut f32b: Vec<u8> = Vec::with_capacity(nsamp * 4);
                 for i in (0..filled).step_by(2) {
                     let v = i16::from_le_bytes([buf[i], buf[i + 1]]);
                     f32b.extend_from_slice(&((v as f32) / 32768.0).to_le_bytes());
                 }
-                if ws_send_binary(&mut sock, &f32b).is_err() { break; }
+                if ws_send_binary(&mut sock, &f32b).is_err() {
+                    break;
+                }
                 {
                     let mut s = state_send.lock().unwrap();
                     s.samples_sent += nsamp as u64;
@@ -387,7 +413,9 @@ impl SttEngine {
                 while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
                     match ws_recv_text(&mut sock) {
                         Ok(text) => {
-                            if text == "Done!" || text.is_empty() { break; }
+                            if text == "Done!" || text.is_empty() {
+                                break;
+                            }
                             let parsed = parse_partial(&text);
                             let mut s = state.lock().unwrap();
                             if let Some(seg) = parsed.segment {
@@ -475,7 +503,10 @@ impl SttEngine {
             let mut s = self.state.lock().unwrap();
             s.clear();
         }
-        if matches!(self.phase, SttPhase::Done | SttPhase::Failed(_) | SttPhase::Ready) {
+        if matches!(
+            self.phase,
+            SttPhase::Done | SttPhase::Failed(_) | SttPhase::Ready
+        ) {
             self.phase = SttPhase::Ready;
         }
     }
@@ -559,7 +590,8 @@ fn ws_handshake(sock: &mut TcpStream) -> Result<(), String> {
          Sec-WebSocket-Version: 13\r\n\r\n",
         key_b64
     );
-    sock.write_all(req.as_bytes()).map_err(|e| format!("write: {e}"))?;
+    sock.write_all(req.as_bytes())
+        .map_err(|e| format!("write: {e}"))?;
     sock.set_read_timeout(Some(Duration::from_secs(5))).ok();
     let mut buf = [0u8; 1024];
     let n = sock.read(&mut buf).map_err(|e| format!("read: {e}"))?;
@@ -620,8 +652,7 @@ fn ws_recv_text(sock: &mut TcpStream) -> Result<String, String> {
     }
     let mut mask = [0u8; 4];
     if masked {
-        sock.read_exact(&mut mask)
-            .map_err(|e| format!("m: {e}"))?;
+        sock.read_exact(&mut mask).map_err(|e| format!("m: {e}"))?;
     }
     let mut payload = vec![0u8; len];
     sock.read_exact(&mut payload)
@@ -641,14 +672,21 @@ fn ws_recv_text(sock: &mut TcpStream) -> Result<String, String> {
 }
 
 fn base64_encode(input: &[u8]) -> String {
-    const T: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     let mut i = 0;
     while i < input.len() {
         let b0 = input[i] as u32;
-        let b1 = if i + 1 < input.len() { input[i + 1] as u32 } else { 0 };
-        let b2 = if i + 2 < input.len() { input[i + 2] as u32 } else { 0 };
+        let b1 = if i + 1 < input.len() {
+            input[i + 1] as u32
+        } else {
+            0
+        };
+        let b2 = if i + 2 < input.len() {
+            input[i + 2] as u32
+        } else {
+            0
+        };
         let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(T[((n >> 18) & 63) as usize] as char);
         out.push(T[((n >> 12) & 63) as usize] as char);

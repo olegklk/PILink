@@ -18,9 +18,9 @@
 //
 //          HintBar::show_from_slice(ui, &HINT_SELECT_BACK);
 
-use eframe::egui;
 use crate::platform::{self, Platform};
 use crate::theme::*;
+use eframe::egui;
 
 // ── platform-specific key labels ────────────────────────────────────────
 //
@@ -95,7 +95,6 @@ fn key_tab() -> &'static str {
     "Tab"
 }
 
-
 // ── button descriptor ───────────────────────────────────────────────────
 
 /// One button entry: key label (e.g. "A", "B", "↑↓", "X") + action text.
@@ -110,7 +109,11 @@ pub struct HintButton {
 
 impl HintButton {
     pub const fn new(key: &'static str, label: &'static str) -> Self {
-        Self { key, label, key_color: None }
+        Self {
+            key,
+            label,
+            key_color: None,
+        }
     }
 
     pub const fn with_color(mut self, color: egui::Color32) -> Self {
@@ -173,7 +176,10 @@ impl HintBar {
                 top: HINT_BAR_PADDING_V,
                 bottom: HINT_BAR_PADDING_V,
             })
-            .stroke(egui::Stroke::new(HINT_BAR_BORDER_WIDTH, HINT_BAR_BORDER_COLOR))
+            .stroke(egui::Stroke::new(
+                HINT_BAR_BORDER_WIDTH,
+                HINT_BAR_BORDER_COLOR,
+            ))
             .show(ui, |ui| {
                 ui.set_width(full_w);
                 ui.set_height(HINT_BAR_HEIGHT - HINT_BAR_PADDING_V * 2.0);
@@ -240,7 +246,7 @@ pub fn hint_navigate() -> Vec<HintButton> {
 pub fn hint_sessions() -> Vec<HintButton> {
     vec![
         HintButton::new(key_select(), "Open"),
-        HintButton::new(key_back(), "Back")
+        HintButton::new(key_back(), "Back"),
     ]
 }
 
@@ -332,7 +338,7 @@ pub fn hint_project() -> Vec<HintButton> {
             HintButton::new("B", "Exit"),
         ],
         Platform::Mac => vec![
-            HintButton::new(key_select(), "Open"),            
+            HintButton::new(key_select(), "Open"),
             HintButton::new(key_tab(), "Settings"),
             HintButton::new(key_clear(), "Manage"),
             HintButton::new(key_back(), "Exit"),
@@ -364,7 +370,7 @@ pub fn hint_keyboard_edit() -> Vec<HintButton> {
             HintButton::new("B", "Back"),
         ],
         Platform::Mac => vec![
-            HintButton::new(key_edit(), "Done"),            
+            HintButton::new(key_edit(), "Done"),
             HintButton::new(key_clear(), "Del"),
             HintButton::new(key_select(), "Char"),
             HintButton::new(key_submit(), "Menu"),

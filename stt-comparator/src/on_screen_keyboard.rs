@@ -296,15 +296,21 @@ impl OskState {
     pub fn visual_to_char(vline: usize, vcol: usize, text: &str, chars_per_line: usize) -> usize {
         let cpl = cmp::max(chars_per_line, 1);
         let chars: Vec<char> = text.chars().collect();
-        if chars.is_empty() { return 0; }
+        if chars.is_empty() {
+            return 0;
+        }
 
         let mut char_idx = 0usize;
         let mut cur_vline = 0usize;
         let mut cur_vcol = 0usize;
 
         loop {
-            if (cur_vline, cur_vcol) == (vline, vcol) { return char_idx; }
-            if char_idx >= chars.len() { return char_idx; }
+            if (cur_vline, cur_vcol) == (vline, vcol) {
+                return char_idx;
+            }
+            if char_idx >= chars.len() {
+                return char_idx;
+            }
             let ch = chars[char_idx];
             char_idx += 1;
             if ch == '\n' {
@@ -382,14 +388,17 @@ impl OskState {
     /// If col is 0 (beginning of current visual line), jump to END of previous visual line.
     pub fn move_cursor_up(&mut self) {
         let (line, col) = Self::char_to_visual(self.cursor_pos, &self.text, self.chars_per_line);
-        if line == 0 { return; }
+        if line == 0 {
+            return;
+        }
         // If at start of current line, go to end of previous line (natural D-pad behavior).
         let target_col = if col == 0 {
             self.prev_visual_line_col(line - 1)
         } else {
             cmp::min(col, self.prev_visual_line_col(line - 1))
         };
-        self.cursor_pos = Self::visual_to_char(line - 1, target_col, &self.text, self.chars_per_line);
+        self.cursor_pos =
+            Self::visual_to_char(line - 1, target_col, &self.text, self.chars_per_line);
         self.update_visual_scroll();
     }
 
@@ -397,7 +406,9 @@ impl OskState {
     pub fn move_cursor_down(&mut self) {
         let all = self.visual_lines();
         let (line, col) = Self::char_to_visual(self.cursor_pos, &self.text, self.chars_per_line);
-        if line + 1 >= all.len() { return; }
+        if line + 1 >= all.len() {
+            return;
+        }
         let next_vcol = all[line + 1].chars().count();
         let new_col = cmp::min(col, next_vcol);
         self.cursor_pos = Self::visual_to_char(line + 1, new_col, &self.text, self.chars_per_line);
@@ -407,7 +418,9 @@ impl OskState {
     /// Return the character count of visual line right before the given one.
     /// Returns the number of chars in the line (so the cursor can be placed anywhere up to the end).
     fn prev_visual_line_col(&self, vline: usize) -> usize {
-        self.visual_lines().get(vline).map_or(0, |l| l.chars().count())
+        self.visual_lines()
+            .get(vline)
+            .map_or(0, |l| l.chars().count())
     }
 
     /// Convert a char-index to a byte offset in `self.text`.
@@ -421,7 +434,9 @@ impl OskState {
 
     /// Delete the char immediately BEFORE cursor_pos (backspace).
     pub fn delete_before_cursor(&mut self) {
-        if self.cursor_pos == 0 { return; }
+        if self.cursor_pos == 0 {
+            return;
+        }
         let byte_pos = self.byte_at_char(self.cursor_pos - 1);
         let next_byte = self.byte_at_char(self.cursor_pos);
         self.text.drain(byte_pos..next_byte);
@@ -441,7 +456,11 @@ impl OskState {
 
     pub fn move_left(&mut self) {
         let cols = self.layout()[self.row].len();
-        self.col = if self.col == 0 { cols - 1 } else { self.col - 1 };
+        self.col = if self.col == 0 {
+            cols - 1
+        } else {
+            self.col - 1
+        };
         self.desired_col = self.col;
     }
 
@@ -488,10 +507,10 @@ impl OskState {
 
     fn apply_move_grid(&mut self, dir: HeldDir) {
         match dir {
-            HeldDir::Left  => self.move_left(),
+            HeldDir::Left => self.move_left(),
             HeldDir::Right => self.move_right(),
-            HeldDir::Up    => self.move_up(),
-            HeldDir::Down  => self.move_down(),
+            HeldDir::Up => self.move_up(),
+            HeldDir::Down => self.move_down(),
         }
     }
 
@@ -515,10 +534,18 @@ impl OskState {
         }
     }
 
-    pub fn tick_left(&mut self, t: f64)  { self.tick_dir(HeldDir::Left, t); }
-    pub fn tick_right(&mut self, t: f64) { self.tick_dir(HeldDir::Right, t); }
-    pub fn tick_up(&mut self, t: f64)    { self.tick_dir(HeldDir::Up, t); }
-    pub fn tick_down(&mut self, t: f64)  { self.tick_dir(HeldDir::Down, t); }
+    pub fn tick_left(&mut self, t: f64) {
+        self.tick_dir(HeldDir::Left, t);
+    }
+    pub fn tick_right(&mut self, t: f64) {
+        self.tick_dir(HeldDir::Right, t);
+    }
+    pub fn tick_up(&mut self, t: f64) {
+        self.tick_dir(HeldDir::Up, t);
+    }
+    pub fn tick_down(&mut self, t: f64) {
+        self.tick_dir(HeldDir::Down, t);
+    }
 
     /// Clear any active hold-repeat state (call when all direction keys released).
     pub fn clear_held(&mut self) {
@@ -547,7 +574,11 @@ impl OskState {
             return;
         }
         let long = (time - start) >= LONG_PRESS_THRESHOLD;
-        let out_ch = if long { ch.to_uppercase().next().unwrap_or(ch) } else { ch };
+        let out_ch = if long {
+            ch.to_uppercase().next().unwrap_or(ch)
+        } else {
+            ch
+        };
         match self.mode {
             OskMode::Keyboard => {
                 self.text.push(out_ch);
@@ -576,12 +607,10 @@ impl OskState {
 
     fn activate_char(&mut self, ch: char) {
         match ch {
-            BACKSPACE => {
-                match self.mode {
-                    OskMode::Keyboard => self.backspace(),
-                    OskMode::InputEdit => self.delete_before_cursor(),
-                }
-            }
+            BACKSPACE => match self.mode {
+                OskMode::Keyboard => self.backspace(),
+                OskMode::InputEdit => self.delete_before_cursor(),
+            },
             CLEAR => {
                 self.text.clear();
                 self.cursor_pos = 0;
@@ -592,18 +621,14 @@ impl OskState {
                 self.lang = self.lang.toggle();
                 self.desired_col = self.col;
             }
-            NEWLINE => {
-                match self.mode {
-                    OskMode::Keyboard => self.text.push('\n'),
-                    OskMode::InputEdit => self.insert_at_cursor('\n'),
-                }
-            }
-            _ => {
-                match self.mode {
-                    OskMode::Keyboard => self.text.push(ch),
-                    OskMode::InputEdit => self.insert_at_cursor(ch),
-                }
-            }
+            NEWLINE => match self.mode {
+                OskMode::Keyboard => self.text.push('\n'),
+                OskMode::InputEdit => self.insert_at_cursor('\n'),
+            },
+            _ => match self.mode {
+                OskMode::Keyboard => self.text.push(ch),
+                OskMode::InputEdit => self.insert_at_cursor(ch),
+            },
         }
     }
 
@@ -834,7 +859,10 @@ mod tests {
     fn test_visual_scroll() {
         let mut osk = OskState::new();
         // 8 lines of 5 chars each: total 40 chars + 7 \n = 47 chars
-        osk.text = (0..8).map(|i| format!("{:0>5}", i)).collect::<Vec<_>>().join("\n");
+        osk.text = (0..8)
+            .map(|i| format!("{:0>5}", i))
+            .collect::<Vec<_>>()
+            .join("\n");
         osk.chars_per_line = 5;
         osk.mode = OskMode::InputEdit;
         osk.cursor_pos = 0;
@@ -845,10 +873,13 @@ mod tests {
         osk.update_visual_scroll();
         // Total visual lines > MAX_VISIBLE_LINES → scrolled to end.
         let vlines = osk.visual_lines();
-        let (last_line, _) = OskState::char_to_visual(osk.cursor_pos(), &osk.text, osk.chars_per_line);
-        assert!(last_line >= osk.scroll_line + MAX_VISIBLE_LINES - 1 ||
-                last_line == osk.scroll_line + MAX_VISIBLE_LINES - 1 ||
-                vlines.len() <= MAX_VISIBLE_LINES);
+        let (last_line, _) =
+            OskState::char_to_visual(osk.cursor_pos(), &osk.text, osk.chars_per_line);
+        assert!(
+            last_line >= osk.scroll_line + MAX_VISIBLE_LINES - 1
+                || last_line == osk.scroll_line + MAX_VISIBLE_LINES - 1
+                || vlines.len() <= MAX_VISIBLE_LINES
+        );
     }
 
     #[test]

@@ -133,7 +133,7 @@ mod rumble {
     #[repr(C)]
     #[allow(dead_code)]
     struct FfEffect {
-        kind: u16,            // type
+        kind: u16, // type
         id: i16,
         direction: u16,
         trigger_button: u16,
@@ -151,7 +151,7 @@ mod rumble {
     struct InputEvent {
         time_sec: i64,
         time_usec: i64,
-        kind: u16,  // type
+        kind: u16, // type
         code: u16,
         value: i32,
     }
@@ -178,11 +178,19 @@ mod rumble {
                 continue;
             };
             let fd = file.as_raw_fd();
-            let mut id = InputId { bustype: 0, vendor: 0, product: 0, version: 0 };
+            let mut id = InputId {
+                bustype: 0,
+                vendor: 0,
+                product: 0,
+                version: 0,
+            };
             let name_ok = unsafe {
                 let mut name = [0u8; 256];
                 let n = libc::ioctl(fd, EVIOCGNAME as libc::c_ulong, name.as_mut_ptr());
-                n > 0 && String::from_utf8_lossy(&name[..n as usize]).to_lowercase().contains("gamepad")
+                n > 0
+                    && String::from_utf8_lossy(&name[..n as usize])
+                        .to_lowercase()
+                        .contains("gamepad")
             };
             let id_ok = unsafe { ioctl(fd, EVIOCGID, &mut id).is_ok() }
                 && id.vendor == H700_VENDOR
@@ -242,7 +250,11 @@ mod rumble {
                 (&ev_stop as *const InputEvent) as *const u8,
                 std::mem::size_of::<InputEvent>(),
             );
-            let _ = libc::write(fd, stop_bytes.as_ptr() as *const libc::c_void, stop_bytes.len());
+            let _ = libc::write(
+                fd,
+                stop_bytes.as_ptr() as *const libc::c_void,
+                stop_bytes.len(),
+            );
             let _ = libc::ioctl(fd, EVIOCRMFF as libc::c_ulong, &fx.id);
         }
     }

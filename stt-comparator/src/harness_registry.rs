@@ -71,7 +71,10 @@ pub fn harness_dir() -> PathBuf {
     let home = std::env::var("HOME")
         .or_else(|_| std::env::var("USERPROFILE"))
         .unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".pi").join("agent").join("harnesses")
+    PathBuf::from(home)
+        .join(".pi")
+        .join("agent")
+        .join("harnesses")
 }
 
 /// Registry file for a given cwd.
@@ -130,7 +133,9 @@ fn field_str(json: &str, key: &str) -> Option<String> {
                         }
                     }
                 }
-                Some(other) => { out.push(other); }
+                Some(other) => {
+                    out.push(other);
+                }
                 None => break,
             }
         } else {
@@ -236,7 +241,11 @@ pub fn write_harness(info: &HarnessInfo) {
     let _ = fs::create_dir_all(&dir);
     let path = harness_file(&info.cwd);
     if let Err(e) = fs::write(&path, to_json(info)) {
-        eprintln!("[harness] failed to write registry {}: {}", path.display(), e);
+        eprintln!(
+            "[harness] failed to write registry {}: {}",
+            path.display(),
+            e
+        );
     }
 }
 
@@ -250,10 +259,7 @@ pub fn pid_alive(pid: i32) -> bool {
     if pid <= 0 {
         return false;
     }
-    let status = Command::new("kill")
-        .arg("-0")
-        .arg(pid.to_string())
-        .status();
+    let status = Command::new("kill").arg("-0").arg(pid.to_string()).status();
     matches!(status, Ok(s) if s.success())
 }
 

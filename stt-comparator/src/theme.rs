@@ -10,31 +10,31 @@ pub const SCREEN_W: f32 = 640.0;
 pub const SCREEN_H: f32 = 480.0;
 
 // ─ palette (dark retro console, slight cyan tint) ──────────────────────
-pub const BG: Color32           = Color32::from_rgb(18, 20, 28);
-pub const PANEL_BG: Color32     = Color32::from_rgb(28, 32, 44);
-pub const SECTION_BG: Color32   = Color32::from_rgb(35, 40, 55);
+pub const BG: Color32 = Color32::from_rgb(18, 20, 28);
+pub const PANEL_BG: Color32 = Color32::from_rgb(28, 32, 44);
+pub const SECTION_BG: Color32 = Color32::from_rgb(35, 40, 55);
 pub const SECTION_FOCUS_BG: Color32 = Color32::from_rgb(50, 55, 75);
 
 // ─ accent colours ──────────────────────────────────────────────────────
-pub const ACCENT: Color32       = Color32::from_rgb(96, 220, 250);   // cyan — retro LCD
-pub const ACCENT_RED: Color32   = Color32::from_rgb(239, 68, 68);
+pub const ACCENT: Color32 = Color32::from_rgb(96, 220, 250); // cyan — retro LCD
+pub const ACCENT_RED: Color32 = Color32::from_rgb(239, 68, 68);
 pub const ACCENT_GREEN: Color32 = Color32::from_rgb(150, 210, 150);
-pub const ACCENT_YELLOW: Color32 = Color32::from_rgb(251, 220, 36);  // warm gold
+pub const ACCENT_YELLOW: Color32 = Color32::from_rgb(251, 220, 36); // warm gold
 pub const ACCENT_PURPLE: Color32 = Color32::from_rgb(200, 150, 200);
-pub const USER_MSG_BG: Color32  = Color32::from_rgb(6, 120, 150);   // bluish tint for user messages
+pub const USER_MSG_BG: Color32 = Color32::from_rgb(6, 120, 150); // bluish tint for user messages
 
-pub const WHITE: Color32         = Color32::from_rgb(240, 245, 255);  // soft white
-pub const MUTED: Color32         = Color32::from_rgb(148, 163, 184);
-pub const DIM: Color32           = Color32::from_rgb(100, 110, 130);
+pub const WHITE: Color32 = Color32::from_rgb(240, 245, 255); // soft white
+pub const MUTED: Color32 = Color32::from_rgb(148, 163, 184);
+pub const DIM: Color32 = Color32::from_rgb(100, 110, 130);
 
 /// Background of the Mac text-input field (TextEdit).  Solid black so the
 /// white typed text reads like a classic console input.
 pub const TEXT_INPUT_BG: Color32 = Color32::from_rgb(8, 8, 12);
 
 // ─ session status colours ───────────────────────────────────────────
-pub const STATUS_WORKING: Color32  = Color32::from_rgb(59, 130, 246);   // blue
-pub const STATUS_WAITING: Color32  = Color32::from_rgb(168, 85, 247);   // purple
-pub const STATUS_DONE: Color32     = Color32::from_rgb(96, 220, 250);    // green
+pub const STATUS_WORKING: Color32 = Color32::from_rgb(59, 130, 246); // blue
+pub const STATUS_WAITING: Color32 = Color32::from_rgb(168, 85, 247); // purple
+pub const STATUS_DONE: Color32 = Color32::from_rgb(96, 220, 250); // green
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 // Font system
@@ -71,11 +71,16 @@ pub struct FontSpec {
 
 impl FontSpec {
     /// Pixel size at the given scale.
-    pub const fn size(self, scale: f32) -> f32 { self.base * scale }
+    pub const fn size(self, scale: f32) -> f32 {
+        self.base * scale
+    }
 
     /// `FontId` with `FontFamily::Name(self.family)` at the given scale.
     pub fn font_id(self, scale: f32) -> egui::FontId {
-        egui::FontId::new(self.base * scale, egui::FontFamily::Name(self.family.into()))
+        egui::FontId::new(
+            self.base * scale,
+            egui::FontFamily::Name(self.family.into()),
+        )
     }
 }
 
@@ -86,19 +91,19 @@ impl FontSpec {
 
 pub struct MsgFonts {
     pub regular: FontSpec,
-    pub bold: FontSpec,    
+    pub bold: FontSpec,
     pub italic: FontSpec,
     pub mono: FontSpec,
     pub heading: FontSpec,
 
     // Scale multipliers — all × regular.base unless noted otherwise.
-    pub user: f32,           // user message body + ❯ prefix glyph
-    pub assistant: f32,      // assistant markdown body text
-    pub tool: f32,           // tool call text
-    pub tool_result: f32,    // tool result text
-    pub system: f32,         // system messages (⚙ tool calls, status text)
-    pub thinking: f32,       // thinking blocks
-    pub table: f32,          // table cells
+    pub user: f32,        // user message body + ❯ prefix glyph
+    pub assistant: f32,   // assistant markdown body text
+    pub tool: f32,        // tool call text
+    pub tool_result: f32, // tool result text
+    pub system: f32,      // system messages (⚙ tool calls, status text)
+    pub thinking: f32,    // thinking blocks
+    pub table: f32,       // table cells
     /// × ui.font.base (code blocks use FontFamily::Monospace = UI font).
     pub code: f32,
     /// × regular.base — inline code inside paragraphs (e.g. `Spacer()`).
@@ -118,19 +123,33 @@ pub struct MsgFonts {
 
 impl MsgFonts {
     /// Regular text FontId at the given scale.
-    pub fn regular_id(&self, scale: f32) -> egui::FontId { self.regular.font_id(scale) }
+    pub fn regular_id(&self, scale: f32) -> egui::FontId {
+        self.regular.font_id(scale)
+    }
     /// Bold text FontId at the given scale.
-    pub fn bold_id(&self, scale: f32) -> egui::FontId { self.bold.font_id(scale) }
+    pub fn bold_id(&self, scale: f32) -> egui::FontId {
+        self.bold.font_id(scale)
+    }
     /// Italic text FontId at the given scale.
-    pub fn italic_id(&self, scale: f32) -> egui::FontId { self.italic.font_id(scale) }
+    pub fn italic_id(&self, scale: f32) -> egui::FontId {
+        self.italic.font_id(scale)
+    }
     /// Body text size for assistant messages (most common message size).
-    pub fn body_size(&self) -> f32 { self.regular.size(self.assistant) }
+    pub fn body_size(&self) -> f32 {
+        self.regular.size(self.assistant)
+    }
     /// Mono text size for code blocks.
-    pub fn mono_size(&self) -> f32 { self.mono.size(self.code) }
+    pub fn mono_size(&self) -> f32 {
+        self.mono.size(self.code)
+    }
     /// Text Input size.
-    pub fn text_input_size(&self) -> f32 { self.regular.size(self.text_input) }
+    pub fn text_input_size(&self) -> f32 {
+        self.regular.size(self.text_input)
+    }
     /// Heading text size for H1, H2, H3 in markdown.
-    pub fn heading_size(&self) -> f32 { self.heading.size(self.code) }
+    pub fn heading_size(&self) -> f32 {
+        self.heading.size(self.code)
+    }
 }
 
 // ── UI chrome fonts ──────────────────────────────────────────────────────
@@ -152,13 +171,21 @@ pub struct UiFonts {
 
 impl UiFonts {
     /// Main text pixel size.
-    pub fn main_size(&self) -> f32 { self.font.size(self.main) }
+    pub fn main_size(&self) -> f32 {
+        self.font.size(self.main)
+    }
     /// Dim text pixel size.
-    pub fn dim_size(&self) -> f32 { self.font.size(self.dim) }
+    pub fn dim_size(&self) -> f32 {
+        self.font.size(self.dim)
+    }
     /// Text-input field pixel size.
-    pub fn text_input_size(&self) -> f32 { self.font.size(self.text_input) }
+    pub fn text_input_size(&self) -> f32 {
+        self.font.size(self.text_input)
+    }
     /// Provider/Model selector list pixel size (2 px larger than main).
-    pub fn selector_size(&self) -> f32 { self.font.size(self.selector) }
+    pub fn selector_size(&self) -> f32 {
+        self.font.size(self.selector)
+    }
     /// `FontId::proportional` at main size (Proportional = UI font).
     pub fn main_font_id(&self) -> egui::FontId {
         egui::FontId::proportional(self.main_size())
@@ -185,9 +212,13 @@ pub struct HeaderFonts {
 
 impl HeaderFonts {
     /// Header FontId at configured scale.
-    pub fn font_id(&self) -> egui::FontId { self.font.font_id(self.scale) }
+    pub fn font_id(&self) -> egui::FontId {
+        self.font.font_id(self.scale)
+    }
     /// Header pixel size.
-    pub fn size(&self) -> f32 { self.font.size(self.scale) }
+    pub fn size(&self) -> f32 {
+        self.font.size(self.scale)
+    }
 }
 
 // ── HintBar fonts ────────────────────────────────────────────────────────
@@ -205,9 +236,13 @@ pub struct HintBarFonts {
 
 impl HintBarFonts {
     /// Key bracket pixel size.
-    pub fn key_size(&self) -> f32 { self.font.size(self.key) }
+    pub fn key_size(&self) -> f32 {
+        self.font.size(self.key)
+    }
     /// Label text pixel size.
-    pub fn label_size(&self) -> f32 { self.font.size(self.label) }
+    pub fn label_size(&self) -> f32 {
+        self.font.size(self.label)
+    }
 }
 
 // ── Master config ────────────────────────────────────────────────────────
@@ -216,7 +251,7 @@ pub struct FontConfig {
     pub msg: MsgFonts,
     pub ui: UiFonts,
     pub header: HeaderFonts,
-    pub hint_bar: HintBarFonts,    
+    pub hint_bar: HintBarFonts,
 }
 
 /// Global font configuration — the single place to adjust after changing
@@ -224,9 +259,9 @@ pub struct FontConfig {
 ///
 /// Default pixel sizes produced by this config:
 ///
-/// | Context                | Formula                    | 
+/// | Context                | Formula                    |
 /// |------------------------|----------------------------|
-/// | Message body (user/asst)| msg.regular.base × K      | 
+/// | Message body (user/asst)| msg.regular.base × K      |
 /// | Tool / system / thinking| msg.regular.base × k      |
 /// | Code blocks            | ui.font.base × k           |
 /// | Markdown H1            | msg.bold.base × k          |
@@ -239,49 +274,77 @@ pub struct FontConfig {
 /// | Text-input field (Mac) | ui.font.base × k           |
 pub const FONTS: FontConfig = FontConfig {
     msg: MsgFonts {
-        regular: FontSpec { family: "msg_regular", base: 16.0 },
-        bold:    FontSpec { family: "msg_bold",    base: 16.0 },
-        italic:  FontSpec { family: "msg_italic",  base: 16.0 },
-        mono:  FontSpec { family: "msg_mono",  base: 16.0 },
-        heading:  FontSpec { family: "msg_heading",  base: 16.0 },
+        regular: FontSpec {
+            family: "msg_regular",
+            base: 16.0,
+        },
+        bold: FontSpec {
+            family: "msg_bold",
+            base: 16.0,
+        },
+        italic: FontSpec {
+            family: "msg_italic",
+            base: 16.0,
+        },
+        mono: FontSpec {
+            family: "msg_mono",
+            base: 16.0,
+        },
+        heading: FontSpec {
+            family: "msg_heading",
+            base: 16.0,
+        },
 
-        user:       1.5,
-        assistant:  1.5,
-        tool:       1.8,
+        user: 1.5,
+        assistant: 1.5,
+        tool: 1.8,
         tool_result: 1.3,
-        system:     1.2,
-        thinking:   1.4,
-        table:      1.4,
-        code:       1.3,    
-        inline_code: 1.5,   // × regular.base (Monospace renders larger visually)
-        inline_bold: 1.5,   // × bold.base (same as regular body by default)
-        text_input: 1.8,   // × bold.base (same as regular body by default)
+        system: 1.2,
+        thinking: 1.4,
+        table: 1.4,
+        code: 1.3,
+        inline_code: 1.5, // × regular.base (Monospace renders larger visually)
+        inline_bold: 1.5, // × bold.base (same as regular body by default)
+        text_input: 1.8,  // × bold.base (same as regular body by default)
         heading_h1: 2.0,
         heading_h2: 1.8,
         heading_h3: 1.6,
     },
     ui: UiFonts {
-        font: FontSpec { family: "UiFont", base: 18.0 },
+        font: FontSpec {
+            family: "UiFont",
+            base: 18.0,
+        },
         main: 1.0,
-        dim:  0.85,
-        text_input: 1.2,   // Mac text-input field 
-        selector: 20.0 / 18.0,  // 18px + 2 = 20px (provider/model selector rows)
+        dim: 0.85,
+        text_input: 1.2,       // Mac text-input field
+        selector: 20.0 / 18.0, // 18px + 2 = 20px (provider/model selector rows)
     },
     header: HeaderFonts {
-        font: FontSpec { family: "UiHeadingFont", base: 20.0 },
+        font: FontSpec {
+            family: "UiHeadingFont",
+            base: 20.0,
+        },
         scale: 1.3,
     },
     hint_bar: HintBarFonts {
-        font: FontSpec { family: "UiFont", base: 18.0 },
-        key:   1.0,
+        font: FontSpec {
+            family: "UiFont",
+            base: 18.0,
+        },
+        key: 1.0,
         label: 1.0,
     },
 };
 
 /// Detect decorative arrow/glyph characters in key labels.
 pub fn is_glyph_key(s: &str) -> bool {
-    s.chars()
-        .any(|c| matches!(c, '↑' | '↓' | '←' | '→' | '❯' | '⎾' | '⎿' | '★' | '▶' | '⌫' | '➤'))
+    s.chars().any(|c| {
+        matches!(
+            c,
+            '↑' | '↓' | '←' | '→' | '❯' | '⎾' | '⎿' | '★' | '▶' | '⌫' | '➤'
+        )
+    })
 }
 
 // ── Repaint interval in milliseconds.
@@ -518,7 +581,11 @@ pub fn frame_panel() -> egui::Frame {
 
 /// Focusable card/section — focused gets yellow border.
 pub fn frame_section(focused: bool) -> egui::Frame {
-    let bg = if focused { SECTION_FOCUS_BG } else { SECTION_BG };
+    let bg = if focused {
+        SECTION_FOCUS_BG
+    } else {
+        SECTION_BG
+    };
     let stroke_col = if focused { ACCENT_YELLOW } else { ACCENT };
     let stroke_w = if focused { 2.0 } else { 1.0 };
     egui::Frame::default()
