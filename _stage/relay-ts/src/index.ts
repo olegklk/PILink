@@ -16,6 +16,9 @@ import * as net from "node:net";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
+import * as dgram from "node:dgram";
+import { spawn, type ChildProcess } from "node:child_process";
+import Bonjour from "bonjour-service";
 import { Harness, type HarnessInfo } from "./harness.js";
 import type { DispatcherCommand, DispatcherResponse } from "./types.js";
 
@@ -29,6 +32,13 @@ function getArg(name: string, defaultVal: string): string {
 
 const PORT = parseInt(getArg("port", "9900"), 10);
 const BIND = getArg("bind", "0.0.0.0");
+
+// Reverse UDP discovery: the app broadcasts PILINK_DISCOVERY_REQ on this port;
+// we reply with PILINK_DISPATCHER <port> so the app learns our reachable IP
+// (from the reply source) without hardcoding it.
+const DISCOVERY_PORT = parseInt(getArg("discovery-port", "4900"), 10);
+const REQ_MAGIC = "PILINK_DISCOVERY_REQ";
+const REP_MAGIC = "PILINK_DISPATCHER";
 
 // ── PI agent sessions directory (for project_dirs discovery) ──
 
@@ -240,6 +250,13 @@ function scanProjectDirs(): string[] {
 async function shutdown(signal: string): Promise<void> {
   console.log(`\n[dispatcher] ${signal} received, shutting down...`);
 
+  stopMdnsAdvertising();
+  try {
+    udpDiscovery?.close();
+  } catch {
+    // best-effort
+  }
+
   // Stop all harnesses
   const stops = Array.from(harnesses.values()).map((h) => h.stop());
   await Promise.all(stops);
@@ -252,6 +269,77 @@ async function shutdown(signal: string): Promise<void> {
 
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGTERM", () => shutdown("SIGTERM"));
+
+// ── mDNS advertisement (_pilink._tcp) ──
+
+let mdnsAdvert: ChildProcess | undefined;
+let bonjour: Bonjour | undefined;
+
+// Advertise _pilink._tcp so the Anbernic app can auto-discover this dispatcher
+// over mDNS/Bonjour — no need to hardcode this Mac's IP in the app.
+//
+// On macOS we register via the system Bonjour daemon (`dns-sd`). Raw mDNS
+// responders (bonjour-service) don't answer QUERIES from remote hosts on macOS,
+// because mDNSResponder owns port 5353; only the native registration is
+// resolvable from the device. On non-macOS we fall back to bonjour-service,
+// which works where no system daemon holds 5353.
+function startMdnsAdvertising(port: number): void {
+  if (process.platform === "darwin") {
+    const child = spawn(
+      "/usr/bin/dns-sd",
+      ["-R", "PI Link Dispatcher", "_pilink._tcp", "local", String(port)],
+      { stdio: "ignore" },
+    );
+    child.on("error", (err) =>
+      console.error(`  mDNS: dns-sd failed to start: ${err.message}`),
+    );
+    mdnsAdvert = child;
+    console.log(`  mDNS: advertising _pilink._tcp via dns-sd (port ${port}) ✓`);
+    return;
+  }
+
+  try {
+    bonjour = new Bonjour();
+    bonjour.publish({ name: "PI Link Dispatcher", type: "pilink", port, probe: false });
+    console.log(`  mDNS: advertising _pilink._tcp via bonjour-service (port ${port}) ✓`);
+  } catch (err) {
+    console.error(`  mDNS: failed to advertise: ${err}`);
+  }
+}
+
+function stopMdnsAdvertising(): void {
+  if (process.platform === "darwin") {
+    mdnsAdvert?.kill();
+  } else {
+    try {
+      bonjour?.unpublishAll();
+      bonjour?.destroy();
+    } catch {
+      // best-effort: don't block shutdown on mDNS teardown
+    }
+  }
+}
+
+// ── Reverse UDP discovery listener ──
+
+let udpDiscovery: dgram.Socket | undefined;
+
+function startUdpDiscovery(): void {
+  const udp = dgram.createSocket("udp4");
+  udp.on("error", (err) => {
+    console.error(`[discovery] UDP error: ${err.message}`);
+  });
+  udp.on("message", (msg, rinfo) => {
+    if (msg.toString().trim() === REQ_MAGIC) {
+      const reply = Buffer.from(`${REP_MAGIC} ${PORT}`);
+      udp.send(reply, rinfo.port, rinfo.address, () => {});
+    }
+  });
+  udpDiscovery = udp;
+  udp.bind(DISCOVERY_PORT, BIND, () => {
+    console.log(`[discovery] reverse-UDP listener on ${BIND}:${DISCOVERY_PORT} ✓`);
+  });
+}
 
 // ── Start ──
 
@@ -266,4 +354,7 @@ server.listen(PORT, BIND, () => {
   console.log(`  SDK: @earendil-works/pi-coding-agent (in-process)`);
   console.log(`  No PTY, no subprocess, no BlockingIOError ✓`);
   console.log(``);
+
+  startMdnsAdvertising(PORT);
+  startUdpDiscovery();
 });

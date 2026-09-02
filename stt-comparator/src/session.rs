@@ -23,7 +23,10 @@ pub struct Model {
 
 impl Model {
     pub fn new(provider: &str, model: &str) -> Self {
-        Self { provider: provider.into(), model: model.into() }
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+        }
     }
 
     pub fn display_name(&self) -> String {
@@ -58,33 +61,35 @@ impl ThinkingLevel {
     /// Short label shown in the UI header.
     pub fn label(&self) -> &'static str {
         match self {
-            ThinkingLevel::Off      => "think:off",
-            ThinkingLevel::Minimal  => "think:min",
-            ThinkingLevel::Low      => "think:low",
-            ThinkingLevel::Medium   => "think:med",
-            ThinkingLevel::High     => "think:high",
-            ThinkingLevel::XHigh    => "think:xhi",
-            ThinkingLevel::Max      => "think:max",
+            ThinkingLevel::Off => "think:off",
+            ThinkingLevel::Minimal => "think:min",
+            ThinkingLevel::Low => "think:low",
+            ThinkingLevel::Medium => "think:med",
+            ThinkingLevel::High => "think:high",
+            ThinkingLevel::XHigh => "think:xhi",
+            ThinkingLevel::Max => "think:max",
         }
     }
 
     /// Parse from the RPC string (get_state `thinkingLevel` or cycle_thinking_level `level`).
     pub fn from_rpc(s: &str) -> Self {
         match s {
-            "off"      => ThinkingLevel::Off,
-            "minimal"  => ThinkingLevel::Minimal,
-            "low"      => ThinkingLevel::Low,
-            "medium"   => ThinkingLevel::Medium,
-            "high"     => ThinkingLevel::High,
-            "xhigh"    => ThinkingLevel::XHigh,
-            "max"      => ThinkingLevel::Max,
-            _          => ThinkingLevel::Off,
+            "off" => ThinkingLevel::Off,
+            "minimal" => ThinkingLevel::Minimal,
+            "low" => ThinkingLevel::Low,
+            "medium" => ThinkingLevel::Medium,
+            "high" => ThinkingLevel::High,
+            "xhigh" => ThinkingLevel::XHigh,
+            "max" => ThinkingLevel::Max,
+            _ => ThinkingLevel::Off,
         }
     }
 }
 
 impl Default for ThinkingLevel {
-    fn default() -> Self { ThinkingLevel::Medium }
+    fn default() -> Self {
+        ThinkingLevel::Medium
+    }
 }
 
 // ── Token usage ─────────────────────────────────────────────────────────
@@ -160,7 +165,10 @@ impl TokenUsage {
                 format!("{:.0}k", self.limit as f64 / 1000.0)
             };
             if self.cost_usd > 0.0 {
-                format!("{}/{} ({:.0}%) ${:.2}", used_str, limit_str, pct, self.cost_usd)
+                format!(
+                    "{}/{} ({:.0}%) ${:.2}",
+                    used_str, limit_str, pct, self.cost_usd
+                )
             } else {
                 format!("{}/{} ({:.0}%)", used_str, limit_str, pct)
             }
@@ -226,11 +234,11 @@ impl MessageRole {
     /// Label shown in debug output.
     pub fn label(&self) -> &str {
         match self {
-            MessageRole::System      => "system",
-            MessageRole::User        => "user",
-            MessageRole::Assistant   => "assistant",
-            MessageRole::ToolResult  => "tool",
-            MessageRole::Thinking    => "thinking",
+            MessageRole::System => "system",
+            MessageRole::User => "user",
+            MessageRole::Assistant => "assistant",
+            MessageRole::ToolResult => "tool",
+            MessageRole::Thinking => "thinking",
         }
     }
 }
@@ -284,9 +292,18 @@ impl SessionEntry {
             let hour = &ts[11..13];
             let min = &ts[14..16];
             let month_name = match month {
-                "01" => "Jan", "02" => "Feb", "03" => "Mar", "04" => "Apr",
-                "05" => "May", "06" => "Jun", "07" => "Jul", "08" => "Aug",
-                "09" => "Sep", "10" => "Oct", "11" => "Nov", "12" => "Dec",
+                "01" => "Jan",
+                "02" => "Feb",
+                "03" => "Mar",
+                "04" => "Apr",
+                "05" => "May",
+                "06" => "Jun",
+                "07" => "Jul",
+                "08" => "Aug",
+                "09" => "Sep",
+                "10" => "Oct",
+                "11" => "Nov",
+                "12" => "Dec",
                 _ => month,
             };
             format!("{} {} {}:{}", month_name, day, hour, min)
@@ -496,6 +513,7 @@ pub struct PiRpcClient {
 impl PiRpcClient {
     /// Create a new client (disconnected). Connect on first poll().
     pub fn new() -> Self {
+        crate::discovery::start_background_discovery();
         let config = RpcConfig::default();
         let dispatcher_host = config.host.clone();
         let dispatcher_port = config.port;
@@ -562,7 +580,9 @@ impl PiRpcClient {
 
     // ── Public interface (same as before, plus new methods) ──
 
-    pub fn state(&self) -> &RpcState { &self.state }
+    pub fn state(&self) -> &RpcState {
+        &self.state
+    }
 
     /// Short string describing the connection state (for diagnostic logging).
     pub fn state_description(&self) -> String {
@@ -572,12 +592,25 @@ impl PiRpcClient {
             RpcState::Disconnected => "Disconnected".into(),
             RpcState::Error(e) => format!("Error({})", e),
         };
-        format!("{} stream={} view_mode={}", s, self.stream.is_some(), self.view_mode)
+        format!(
+            "{} stream={} view_mode={}",
+            s,
+            self.stream.is_some(),
+            self.view_mode
+        )
     }
-    pub fn current_model(&self) -> Option<&Model> { self.current_model.as_ref() }
-    pub fn available_models(&self) -> &[Model] { &self.available_models }
-    pub fn token_usage(&self) -> &TokenUsage { &self.token_usage }
-    pub fn thinking_level(&self) -> ThinkingLevel { self.thinking_level }
+    pub fn current_model(&self) -> Option<&Model> {
+        self.current_model.as_ref()
+    }
+    pub fn available_models(&self) -> &[Model] {
+        &self.available_models
+    }
+    pub fn token_usage(&self) -> &TokenUsage {
+        &self.token_usage
+    }
+    pub fn thinking_level(&self) -> ThinkingLevel {
+        self.thinking_level
+    }
 
     /// Cycle thinking level — sends `cycle_thinking_level` command.
     /// PI returns the new level in the response: {"data":{"level":"high"}}.
@@ -606,10 +639,16 @@ impl PiRpcClient {
         self.token_usage.cost_usd = cost;
         self.token_usage.used = last_tokens;
     }
-    pub fn current_session(&self) -> Option<&Session> { self.current_session.as_ref() }
-    pub fn has_session(&self) -> bool { self.current_session.is_some() }
+    pub fn current_session(&self) -> Option<&Session> {
+        self.current_session.as_ref()
+    }
+    pub fn has_session(&self) -> bool {
+        self.current_session.is_some()
+    }
     /// True when the current session is in view mode (loaded via relay, not PI).
-    pub fn is_view_mode(&self) -> bool { self.view_mode }
+    pub fn is_view_mode(&self) -> bool {
+        self.view_mode
+    }
 
     /// File path of the current session (from history), if known.
     /// Used to switch PI to this session before sending a prompt.
@@ -618,8 +657,12 @@ impl PiRpcClient {
     }
 
     /// Session history from the relay's init scan (newest first).
-    pub fn session_history(&self) -> &[SessionEntry] { &self.history }
-    pub fn has_history(&self) -> bool { !self.history.is_empty() }
+    pub fn session_history(&self) -> &[SessionEntry] {
+        &self.history
+    }
+    pub fn has_history(&self) -> bool {
+        !self.history.is_empty()
+    }
 
     /// Request a fresh session list from the relay.
     ///
@@ -629,16 +672,23 @@ impl PiRpcClient {
     /// without needing a full reconnect.
     pub fn refresh_session_history(&mut self) {
         if self.state == RpcState::Connected {
-            eprintln!("[pi-rpc @{}ms] requesting session history refresh", self.elapsed_ms());
+            eprintln!(
+                "[pi-rpc @{}ms] requesting session history refresh",
+                self.elapsed_ms()
+            );
             self.send_raw(r#"{"id":"refresh-sessions","type":"refresh_sessions"}"#);
         }
     }
     /// True while historical session messages are being loaded from relay.
-    pub fn is_loading_history(&self) -> bool { self.loading_history }
+    pub fn is_loading_history(&self) -> bool {
+        self.loading_history
+    }
 
     /// Real-time display state — reflects what the agent is currently doing
     /// (thinking, reading, bash, etc.) based on streaming events.
-    pub fn display_state(&self) -> &DisplayState { &self.display_state }
+    pub fn display_state(&self) -> &DisplayState {
+        &self.display_state
+    }
 
     /// Load session messages from file via relay (relay reads .jsonl directly).
     /// Used in "view mode" — fast, no PI involvement, but no accurate
@@ -695,13 +745,26 @@ impl PiRpcClient {
             r#"{{"id":"req-{}","type":"session_messages","file":"{}"}}"#,
             req_id, escaped
         );
-        eprintln!("[pi-rpc @{}ms] session_messages request: id=req-{} file='{}'",
-                  self.elapsed_ms(), req_id, file_path);
+        eprintln!(
+            "[pi-rpc @{}ms] session_messages request: id=req-{} file='{}'",
+            self.elapsed_ms(),
+            req_id,
+            file_path
+        );
         // Also log to file for Anbernic debugging
         let _ = std::fs::OpenOptions::new()
-            .create(true).append(true).open("/tmp/pilink_debug.log")
-            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] session_messages request: id=req-{} file='{}'",
-                self.elapsed_ms(), req_id, file_path));
+            .create(true)
+            .append(true)
+            .open("/tmp/pilink_debug.log")
+            .and_then(|mut f| {
+                writeln!(
+                    f,
+                    "[pi-rpc @{}ms] session_messages request: id=req-{} file='{}'",
+                    self.elapsed_ms(),
+                    req_id,
+                    file_path
+                )
+            });
         self.send_raw(&cmd);
         self.loading_history = true;
     }
@@ -710,12 +773,15 @@ impl PiRpcClient {
     /// After switching, get_messages + get_session_stats return data for
     /// the loaded session, giving us accurate token/cost in the header.
     pub fn switch_session(&mut self, session_path: &str) {
-        if self.state != RpcState::Connected { return; }
+        if self.state != RpcState::Connected {
+            return;
+        }
         self.view_mode = false;
         let escaped = json_escape(session_path);
         let cmd = format!(
             r#"{{"id":"req-{}","type":"switch_session","sessionPath":"{}"}}"#,
-            self.next_req_id(), escaped
+            self.next_req_id(),
+            escaped
         );
         self.send_raw(&cmd);
         // After switch_session response, we'll send get_messages + get_session_stats.
@@ -749,13 +815,16 @@ impl PiRpcClient {
     /// never arrives, leaving `loading_history=true` forever and blocking
     /// the prompt from being sent.
     pub fn switch_session_live(&mut self, session_path: &str) {
-        if self.state != RpcState::Connected { return; }
+        if self.state != RpcState::Connected {
+            return;
+        }
         self.view_mode = false;
         self.skip_get_messages_after_switch = true;
         let escaped = json_escape(session_path);
         let cmd = format!(
             r#"{{"id":"req-{}","type":"switch_session","sessionPath":"{}"}}"#,
-            self.next_req_id(), escaped
+            self.next_req_id(),
+            escaped
         );
         self.send_raw(&cmd);
         self.pending_session_load = Some(session_path.to_string());
@@ -792,7 +861,9 @@ impl PiRpcClient {
         if self.state == RpcState::Connected {
             let cmd = format!(
                 r#"{{"id":"req-{}","type":"set_model","provider":"{}","modelId":"{}"}}"#,
-                self.next_req_id(), model.provider, model.model
+                self.next_req_id(),
+                model.provider,
+                model.model
             );
             self.send_raw(&cmd);
             // Re-request state for contextWindow + stats for accumulated tokens/cost.
@@ -827,14 +898,19 @@ impl PiRpcClient {
                     title: prompt.chars().take(60).collect(),
                     status: SessionStatus::Done,
                     messages: vec![
-                        Message { role: MessageRole::User, content: prompt.to_string() },
+                        Message {
+                            role: MessageRole::User,
+                            content: prompt.to_string(),
+                        },
                         Message {
                             role: MessageRole::System,
-                            content: format!("Cannot connect to PI daemon: {}",
+                            content: format!(
+                                "Cannot connect to PI daemon: {}",
                                 match &self.state {
                                     RpcState::Error(e) => e.as_str(),
                                     _ => "unknown error",
-                                }),
+                                }
+                            ),
                         },
                     ],
                     scroll_position: 0,
@@ -856,8 +932,14 @@ impl PiRpcClient {
             title,
             status: SessionStatus::Working,
             messages: vec![
-                Message { role: MessageRole::User, content: prompt.to_string() },
-                Message { role: MessageRole::Assistant, content: String::new() },
+                Message {
+                    role: MessageRole::User,
+                    content: prompt.to_string(),
+                },
+                Message {
+                    role: MessageRole::Assistant,
+                    content: String::new(),
+                },
             ],
             scroll_position: 0,
         });
@@ -875,8 +957,11 @@ impl PiRpcClient {
             r#"{{"id":"req-{}","type":"new_session"}}"#,
             self.next_req_id()
         );
-        eprintln!("[pi-rpc @{}ms] start_session: sending new_session (prompt={} chars)",
-                  self.elapsed_ms(), prompt.len());
+        eprintln!(
+            "[pi-rpc @{}ms] start_session: sending new_session (prompt={} chars)",
+            self.elapsed_ms(),
+            prompt.len()
+        );
         self.send_raw(&cmd);
     }
 
@@ -901,7 +986,8 @@ impl PiRpcClient {
         let escaped = json_escape(content);
         let cmd = format!(
             r#"{{"id":"req-{}","type":"steer","message":"{}"}}"#,
-            self.next_req_id(), escaped
+            self.next_req_id(),
+            escaped
         );
         self.send_raw(&cmd);
     }
@@ -933,7 +1019,8 @@ impl PiRpcClient {
         let escaped = json_escape(content);
         let cmd = format!(
             r#"{{"id":"req-{}","type":"follow_up","message":"{}"}}"#,
-            self.next_req_id(), escaped
+            self.next_req_id(),
+            escaped
         );
         self.send_raw(&cmd);
     }
@@ -973,7 +1060,8 @@ impl PiRpcClient {
         let escaped = json_escape(content);
         let cmd = format!(
             r#"{{"id":"req-{}","type":"prompt","message":"{}"}}"#,
-            self.next_req_id(), escaped
+            self.next_req_id(),
+            escaped
         );
         self.send_raw(&cmd);
     }
@@ -1062,17 +1150,24 @@ impl PiRpcClient {
         if self.models_handshake_done {
             return ModelAvailability::Available(&self.available_models);
         }
-        let elapsed = self.first_poll_at
+        let elapsed = self
+            .first_poll_at
             .map(|t| t.elapsed().as_secs_f32())
             .unwrap_or(0.0);
         if elapsed > MODEL_HANDSHAKE_TIMEOUT_SECS {
-            ModelAvailability::RelayUnavailable { elapsed_secs: elapsed }
+            ModelAvailability::RelayUnavailable {
+                elapsed_secs: elapsed,
+            }
         } else if matches!(self.state, RpcState::Connected) {
             // TCP connected but PI hasn't responded yet → PI daemon is starting
-            ModelAvailability::StartingPi { elapsed_secs: elapsed }
+            ModelAvailability::StartingPi {
+                elapsed_secs: elapsed,
+            }
         } else {
             // TCP still connecting → relay phase
-            ModelAvailability::ConnectingRelay { elapsed_secs: elapsed }
+            ModelAvailability::ConnectingRelay {
+                elapsed_secs: elapsed,
+            }
         }
     }
 
@@ -1115,8 +1210,13 @@ impl PiRpcClient {
                         }
                     }
                     // Request current state and available models from PI
-                    eprintln!("[pi-rpc @{}ms] sending handshake: get_available_models + get_state", self.elapsed_ms());
-                    self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
+                    eprintln!(
+                        "[pi-rpc @{}ms] sending handshake: get_available_models + get_state",
+                        self.elapsed_ms()
+                    );
+                    self.send_raw(&format!(
+                        r#"{{"id":"init-models","type":"get_available_models"}}"#
+                    ));
                     self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
 
                     // Resend a pending historical-session load whose original
@@ -1154,7 +1254,9 @@ impl PiRpcClient {
                                 });
                             }
                         }
-                        self.send_raw(&format!(r#"{{"id":"init-models","type":"get_available_models"}}"#));
+                        self.send_raw(&format!(
+                            r#"{{"id":"init-models","type":"get_available_models"}}"#
+                        ));
                         self.send_raw(&format!(r#"{{"id":"init-state","type":"get_state"}}"#));
                         if let Some(file) = self.pending_session_load.clone() {
                             eprintln!("[pi-rpc @{}ms] reconnect (Error→Connected): resending load_session_messages: file='{}'",
@@ -1197,15 +1299,20 @@ impl PiRpcClient {
                 Ok(n) => {
                     self.read_buf.extend_from_slice(&buf[..n]);
                 }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
+                Err(ref e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
                 {
                     break; // No more data available
                 }
                 Err(e) => {
-                    eprintln!("[pi-rpc @{}ms] Read error: {} (loading_history={}, pending_load={})",
-                              self.elapsed_ms(), e, self.loading_history,
-                              self.pending_session_load.as_deref().unwrap_or("none"));
+                    eprintln!(
+                        "[pi-rpc @{}ms] Read error: {} (loading_history={}, pending_load={})",
+                        self.elapsed_ms(),
+                        e,
+                        self.loading_history,
+                        self.pending_session_load.as_deref().unwrap_or("none")
+                    );
                     self.state = RpcState::Error(format!("Read error: {}", e));
                     self.stream = None;
                     self.loading_history = false;
@@ -1264,12 +1371,16 @@ impl PiRpcClient {
     /// unreachable / times out.
     fn dispatcher_rpc(&self, cmd: &str) -> Option<String> {
         use std::io::{Read, Write};
+        // Prefer the mDNS-discovered dispatcher host over the configured one
+        // (PI_RPC_HOST / platform default), so the daemon is found even when
+        // the Mac's IP changed. Result is process-global and cached.
+        let host =
+            crate::discovery::discovered_host().unwrap_or_else(|| self.dispatcher_host.clone());
         let mut s = TcpStream::connect_timeout(
-            &format!("{}:{}", self.dispatcher_host, self.dispatcher_port)
-                .parse()
-                .ok()?,
+            &format!("{}:{}", host, self.dispatcher_port).parse().ok()?,
             Duration::from_secs(3),
-        ).ok()?;
+        )
+        .ok()?;
         s.set_read_timeout(Some(Duration::from_secs(15))).ok();
         s.set_write_timeout(Some(Duration::from_secs(2))).ok();
         s.write_all((cmd.to_string() + "\n").as_bytes()).ok()?;
@@ -1280,7 +1391,9 @@ impl PiRpcClient {
                 Ok(0) => break,
                 Ok(n) => {
                     buf.extend_from_slice(&chunk[..n]);
-                    if buf.contains(&b'\n') { break; }
+                    if buf.contains(&b'\n') {
+                        break;
+                    }
                 }
                 Err(_) => break,
             }
@@ -1293,9 +1406,7 @@ impl PiRpcClient {
     /// (and status) if the dispatcher answered with a live harness.
     fn dispatcher_harness_request(&self, cwd: &str) -> Option<(u16, String)> {
         let escaped = json_escape(cwd);
-        let req = format!(
-            r#"{{"type":"harness_request","cwd":"{}"}}"#, escaped
-        );
+        let req = format!(r#"{{"type":"harness_request","cwd":"{}"}}"#, escaped);
         let resp = self.dispatcher_rpc(&req)?;
         // Expect {"type":"harness_info","cwd":...,"port":NNNN,"status":"running",...}
         if json_str_field(&resp, "type").as_deref() != Some("harness_info") {
@@ -1303,8 +1414,26 @@ impl PiRpcClient {
         }
         let port = json_num_field(&resp, "port")? as u16;
         let status = json_str_field(&resp, "status").unwrap_or_default();
-        if port == 0 { return None; }
+        if port == 0 {
+            return None;
+        }
         Some((port, status))
+    }
+
+    /// Point this client at the mDNS-discovered dispatcher host, if found.
+    /// Discovery runs once in the background (started in `new()`); we wait a
+    /// short while here so the first connect uses the discovered address
+    /// instead of a possibly-stale configured one (PI_RPC_HOST / default).
+    fn apply_discovery(&mut self) {
+        let Some(host) = crate::discovery::await_discovered_host(Duration::from_millis(3200))
+        else {
+            return;
+        };
+        if self.dispatcher_host != host {
+            eprintln!("[discovery] using mDNS-discovered dispatcher host {}", host);
+            self.dispatcher_host = host.clone();
+            self.config.host = host;
+        }
     }
 
     /// Connect to the harness for `cwd`. Asks the dispatcher (which spawns the
@@ -1313,6 +1442,7 @@ impl PiRpcClient {
     /// client is put into an error state with a message telling the user to
     /// start the dispatcher — the app never spawns relays itself.
     pub fn connect_by_cwd(&mut self, cwd: &str) {
+        self.apply_discovery();
         let cwd = Self::expand_tilde(cwd);
 
         // Fast path: if we're already connected to this exact project,
@@ -1338,7 +1468,10 @@ impl PiRpcClient {
                 (p, self.dispatcher_host.clone())
             }
             None => {
-                eprintln!("[harness] dispatcher unreachable at {}:{}", self.dispatcher_host, self.dispatcher_port);
+                eprintln!(
+                    "[harness] dispatcher unreachable at {}:{}",
+                    self.dispatcher_host, self.dispatcher_port
+                );
                 self.state = RpcState::Error(format!(
                     "PI dispatcher not running at {}:{} — start it: python3 _stage/relay/pi_dispatcher.py --port {}",
                     self.dispatcher_host, self.dispatcher_port, self.dispatcher_port
@@ -1373,14 +1506,25 @@ impl PiRpcClient {
         match TcpStream::connect_timeout(&addr, Duration::from_secs(5)) {
             Ok(stream) => {
                 stream.set_nonblocking(true).ok();
-                stream.set_read_timeout(Some(Duration::from_millis(10))).ok();
+                stream
+                    .set_read_timeout(Some(Duration::from_millis(10)))
+                    .ok();
                 stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
                 self.stream = Some(stream);
                 self.state = RpcState::Connected;
                 eprintln!("[harness] connected to harness for {} at {}", cwd, addr_str);
                 let _ = std::fs::OpenOptions::new()
-                    .create(true).append(true).open("/tmp/pilink_debug.log")
-                    .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] TCP CONNECTED to {}", self.elapsed_ms(), addr_str));
+                    .create(true)
+                    .append(true)
+                    .open("/tmp/pilink_debug.log")
+                    .and_then(|mut f| {
+                        writeln!(
+                            f,
+                            "[pi-rpc @{}ms] TCP CONNECTED to {}",
+                            self.elapsed_ms(),
+                            addr_str
+                        )
+                    });
                 self.send_init_message();
                 self.init_sent = true;
                 self.send_raw(r#"{"id":"init-models","type":"get_available_models"}"#);
@@ -1434,7 +1578,9 @@ impl PiRpcClient {
             return None;
         }
         // Parse the "entries":[{...}] array using the existing helpers.
-        let Some(arr) = json_extract_array_raw(&resp, "entries") else { return Some(Vec::new()); };
+        let Some(arr) = json_extract_array_raw(&resp, "entries") else {
+            return Some(Vec::new());
+        };
         let mut out = Vec::new();
         for entry in split_json_array(&arr) {
             let cwd = json_str_field(&entry, "cwd").unwrap_or_default();
@@ -1454,10 +1600,7 @@ impl PiRpcClient {
     /// dispatcher is unreachable.
     pub fn validate_path(&self, path: &str) -> Option<bool> {
         let escaped = json_escape(path);
-        let req = format!(
-            r#"{{"type":"path_validate","path":"{}"}}"#,
-            escaped
-        );
+        let req = format!(r#"{{"type":"path_validate","path":"{}"}}"#, escaped);
         let resp = self.dispatcher_rpc(&req)?;
         if json_str_field(&resp, "type").as_deref() != Some("path_valid") {
             return None;
@@ -1505,7 +1648,11 @@ impl PiRpcClient {
         if let Some(ref path) = self.project_path {
             let expanded = Self::expand_tilde(path);
             let msg = format!(r#"{{"type":"init","cwd":"{}"}}"#, json_escape(&expanded));
-            eprintln!("[pi-rpc @{}ms] Sending init: cwd={}", self.elapsed_ms(), expanded);
+            eprintln!(
+                "[pi-rpc @{}ms] Sending init: cwd={}",
+                self.elapsed_ms(),
+                expanded
+            );
             self.send_raw(&msg);
         }
     }
@@ -1513,7 +1660,11 @@ impl PiRpcClient {
     fn try_connect(&mut self) {
         use std::net::ToSocketAddrs;
         let addr_str = format!("{}:{}", self.config.host, self.config.port);
-        eprintln!("[pi-rpc @{}ms] Connecting to {}…", self.elapsed_ms(), addr_str);
+        eprintln!(
+            "[pi-rpc @{}ms] Connecting to {}…",
+            self.elapsed_ms(),
+            addr_str
+        );
 
         // Resolve host:port → SocketAddr (handles both IP and hostname)
         let socket_addr = addr_str
@@ -1522,7 +1673,10 @@ impl PiRpcClient {
             .and_then(|mut addrs| addrs.next());
 
         let Some(addr) = socket_addr else {
-            self.state = RpcState::Error(format!("Cannot resolve {}:{}", self.config.host, self.config.port));
+            self.state = RpcState::Error(format!(
+                "Cannot resolve {}:{}",
+                self.config.host, self.config.port
+            ));
             return;
         };
 
@@ -1530,14 +1684,20 @@ impl PiRpcClient {
             Ok(stream) => {
                 // Set non-blocking with short read timeout for poll()-based reading
                 stream.set_nonblocking(true).ok();
-                stream.set_read_timeout(Some(Duration::from_millis(10))).ok();
+                stream
+                    .set_read_timeout(Some(Duration::from_millis(10)))
+                    .ok();
                 stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
 
                 self.stream = Some(stream);
                 self.state = RpcState::Connected;
                 self.read_buf.clear();
                 self.init_sent = false;
-                eprintln!("[pi-rpc @{}ms] Connected to PI relay at {}", self.elapsed_ms(), addr);
+                eprintln!(
+                    "[pi-rpc @{}ms] Connected to PI relay at {}",
+                    self.elapsed_ms(),
+                    addr
+                );
             }
             Err(e) => {
                 eprintln!("[pi-rpc] Connection failed: {}", e);
@@ -1567,7 +1727,9 @@ impl PiRpcClient {
             };
 
             let trimmed = line_str.trim();
-            if trimmed.is_empty() { continue; }
+            if trimmed.is_empty() {
+                continue;
+            }
 
             self.handle_event(trimmed);
         }
@@ -1577,9 +1739,18 @@ impl PiRpcClient {
         let event_type = json_str_field(json, "type");
         // Log all events for debugging
         let _ = std::fs::OpenOptions::new()
-            .create(true).append(true).open("/tmp/pilink_debug.log")
-            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] ← event: type={:?} json_len={}",
-                self.elapsed_ms(), event_type, json.len()));
+            .create(true)
+            .append(true)
+            .open("/tmp/pilink_debug.log")
+            .and_then(|mut f| {
+                writeln!(
+                    f,
+                    "[pi-rpc @{}ms] ← event: type={:?} json_len={}",
+                    self.elapsed_ms(),
+                    event_type,
+                    json.len()
+                )
+            });
 
         match event_type.as_deref() {
             Some("init_sessions") => self.handle_init_sessions(json),
@@ -1609,7 +1780,9 @@ impl PiRpcClient {
                 // Only add "Retrying" if there isn't already one at the end
                 // (PI can retry multiple times, don't accumulate messages).
                 if let Some(ref mut s) = self.current_session {
-                    let already_retrying = s.messages.last()
+                    let already_retrying = s
+                        .messages
+                        .last()
                         .map(|m| m.content.contains("Retrying"))
                         .unwrap_or(false);
                     if !already_retrying {
@@ -1649,7 +1822,11 @@ impl PiRpcClient {
             _ => {
                 // Log unknown event types for debugging
                 if let Some(ref et) = event_type {
-                    eprintln!("[pi-rpc @{}ms] ← unhandled event type: {}", self.elapsed_ms(), et);
+                    eprintln!(
+                        "[pi-rpc @{}ms] ← unhandled event type: {}",
+                        self.elapsed_ms(),
+                        et
+                    );
                 }
             }
         }
@@ -1780,9 +1957,7 @@ impl PiRpcClient {
                 if let Some(d) = delta {
                     if let Some(ref mut s) = self.current_session {
                         if let Some(last) = s.messages.last_mut() {
-                            if last.role == MessageRole::System
-                                && last.content.starts_with("⚙")
-                            {
+                            if last.role == MessageRole::System && last.content.starts_with("⚙") {
                                 let snippet = truncate_at_char_boundary(&d, 80);
                                 if !last.content.contains("(") {
                                     last.content.push_str(" (");
@@ -1837,9 +2012,19 @@ impl PiRpcClient {
         let id = json_str_field(json, "id");
         // Log all responses for debugging
         let _ = std::fs::OpenOptions::new()
-            .create(true).append(true).open("/tmp/pilink_debug.log")
-            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] handle_response: command={:?} id={:?} json_len={}",
-                self.elapsed_ms(), command, id, json.len()));
+            .create(true)
+            .append(true)
+            .open("/tmp/pilink_debug.log")
+            .and_then(|mut f| {
+                writeln!(
+                    f,
+                    "[pi-rpc @{}ms] handle_response: command={:?} id={:?} json_len={}",
+                    self.elapsed_ms(),
+                    command,
+                    id,
+                    json.len()
+                )
+            });
 
         match command.as_deref() {
             Some("get_state") => {
@@ -1847,19 +2032,34 @@ impl PiRpcClient {
                 // Only update model from init-state (handshake), not from model-refresh
                 // (which comes after set_model and may return stale data).
                 let is_init = id.as_deref() == Some("init-state");
-                eprintln!("[pi-rpc @{}ms] get_state response: id={:?}, is_init={}", self.elapsed_ms(), id, is_init);
+                eprintln!(
+                    "[pi-rpc @{}ms] get_state response: id={:?}, is_init={}",
+                    self.elapsed_ms(),
+                    id,
+                    is_init
+                );
                 if let Some(data) = json_extract_object(json, "data") {
                     if let Some(model_obj) = json_extract_object(&data, "model") {
                         let provider = json_str_field(&model_obj, "provider")
                             .unwrap_or_else(|| "".to_string());
-                        let model_id = json_str_field(&model_obj, "id")
-                            .unwrap_or_else(|| "".to_string());
-                        eprintln!("[pi-rpc @{}ms] model_obj: provider='{}', id='{}'", self.elapsed_ms(), provider, model_id);
+                        let model_id =
+                            json_str_field(&model_obj, "id").unwrap_or_else(|| "".to_string());
+                        eprintln!(
+                            "[pi-rpc @{}ms] model_obj: provider='{}', id='{}'",
+                            self.elapsed_ms(),
+                            provider,
+                            model_id
+                        );
                         // Only update model from init-state handshake
                         if is_init && !provider.is_empty() && !model_id.is_empty() {
                             self.current_model = Some(Model::new(&provider, &model_id));
                             self.models_handshake_done = true;
-                            eprintln!("[pi-rpc @{}ms] ✓ Updated current_model to {}/{}", self.elapsed_ms(), provider, model_id);
+                            eprintln!(
+                                "[pi-rpc @{}ms] ✓ Updated current_model to {}/{}",
+                                self.elapsed_ms(),
+                                provider,
+                                model_id
+                            );
                         }
 
                         // Always update context window
@@ -1870,19 +2070,32 @@ impl PiRpcClient {
                     // Parse thinking level from get_state response
                     if let Some(tl) = json_str_field(&data, "thinkingLevel") {
                         self.thinking_level = ThinkingLevel::from_rpc(&tl);
-                        eprintln!("[pi-rpc @{}ms] thinking level: {}", self.elapsed_ms(), self.thinking_level.label());
+                        eprintln!(
+                            "[pi-rpc @{}ms] thinking level: {}",
+                            self.elapsed_ms(),
+                            self.thinking_level.label()
+                        );
                     }
                 }
-                eprintln!("[pi-rpc @{}ms] Current model: {}", 
+                eprintln!(
+                    "[pi-rpc @{}ms] Current model: {}",
                     self.elapsed_ms(),
-                    self.current_model.as_ref().map(|m| m.display_name()).unwrap_or_else(|| "(none)".into()));
+                    self.current_model
+                        .as_ref()
+                        .map(|m| m.display_name())
+                        .unwrap_or_else(|| "(none)".into())
+                );
             }
             Some("cycle_thinking_level") => {
                 // PI returns the new level: {"data":{"level":"high"}}
                 if let Some(data) = json_extract_object(json, "data") {
                     if let Some(level_str) = json_str_field(&data, "level") {
                         self.thinking_level = ThinkingLevel::from_rpc(&level_str);
-                        eprintln!("[pi-rpc @{}ms] cycle_thinking_level → {}", self.elapsed_ms(), self.thinking_level.label());
+                        eprintln!(
+                            "[pi-rpc @{}ms] cycle_thinking_level → {}",
+                            self.elapsed_ms(),
+                            self.thinking_level.label()
+                        );
                     }
                 }
             }
@@ -1901,13 +2114,20 @@ impl PiRpcClient {
                         if !new_models.is_empty() {
                             self.available_models = new_models;
                             self.models_handshake_done = true;
-                            eprintln!("[pi-rpc @{}ms] {} models available", self.elapsed_ms(), self.available_models.len());
+                            eprintln!(
+                                "[pi-rpc @{}ms] {} models available",
+                                self.elapsed_ms(),
+                                self.available_models.len()
+                            );
                         } else {
                             eprintln!("[pi-rpc @{}ms] get_available_models returned empty array, keeping defaults", self.elapsed_ms());
                         }
                     }
                 } else {
-                    eprintln!("[pi-rpc @{}ms] get_available_models: no data field in response", self.elapsed_ms());
+                    eprintln!(
+                        "[pi-rpc @{}ms] get_available_models: no data field in response",
+                        self.elapsed_ms()
+                    );
                 }
             }
             Some("get_session_stats") => {
@@ -1924,8 +2144,12 @@ impl PiRpcClient {
                         }
                     }
                 }
-                eprintln!("[pi-rpc @{}ms] session_stats: used={}, cost={:.4}",
-                    self.elapsed_ms(), self.token_usage.used, self.token_usage.cost_usd);
+                eprintln!(
+                    "[pi-rpc @{}ms] session_stats: used={}, cost={:.4}",
+                    self.elapsed_ms(),
+                    self.token_usage.used,
+                    self.token_usage.cost_usd
+                );
             }
             Some("switch_session") => {
                 // PI switched to a historical session — now request messages + stats.
@@ -1947,7 +2171,10 @@ impl PiRpcClient {
                         eprintln!("[pi-rpc @{}ms] switch_session OK — requested get_messages + get_session_stats", self.elapsed_ms());
                     }
                 } else {
-                    eprintln!("[pi-rpc @{}ms] switch_session cancelled by extension", self.elapsed_ms());
+                    eprintln!(
+                        "[pi-rpc @{}ms] switch_session cancelled by extension",
+                        self.elapsed_ms()
+                    );
                     self.loading_history = false;
                     self.pending_session_load = None;
                 }
@@ -1964,16 +2191,26 @@ impl PiRpcClient {
                         let escaped = json_escape(&prompt);
                         let cmd = format!(
                             r#"{{"id":"req-{}","type":"prompt","message":"{}"}}"#,
-                            self.next_req_id(), escaped
+                            self.next_req_id(),
+                            escaped
                         );
-                        eprintln!("[pi-rpc @{}ms] new_session OK — sending prompt ({} chars)",
-                                  self.elapsed_ms(), prompt.len());
+                        eprintln!(
+                            "[pi-rpc @{}ms] new_session OK — sending prompt ({} chars)",
+                            self.elapsed_ms(),
+                            prompt.len()
+                        );
                         self.send_raw(&cmd);
                     } else {
-                        eprintln!("[pi-rpc @{}ms] new_session OK — no pending prompt", self.elapsed_ms());
+                        eprintln!(
+                            "[pi-rpc @{}ms] new_session OK — no pending prompt",
+                            self.elapsed_ms()
+                        );
                     }
                 } else {
-                    eprintln!("[pi-rpc @{}ms] new_session cancelled by extension — prompt dropped", self.elapsed_ms());
+                    eprintln!(
+                        "[pi-rpc @{}ms] new_session cancelled by extension — prompt dropped",
+                        self.elapsed_ms()
+                    );
                     self.pending_new_session_prompt = None;
                     // Mark the local session as done with an error message
                     if let Some(ref mut session) = self.current_session {
@@ -1990,15 +2227,19 @@ impl PiRpcClient {
                 // PI confirmed model change — update current model from response.
                 // The response contains the full Model object in data.
                 if let Some(data) = json_extract_object(json, "data") {
-                    let provider = json_str_field(&data, "provider")
-                        .unwrap_or_else(|| "".to_string());
-                    let model_id = json_str_field(&data, "id")
-                        .unwrap_or_else(|| "".to_string());
+                    let provider =
+                        json_str_field(&data, "provider").unwrap_or_else(|| "".to_string());
+                    let model_id = json_str_field(&data, "id").unwrap_or_else(|| "".to_string());
                     if !provider.is_empty() && !model_id.is_empty() {
                         self.current_model = Some(Model::new(&provider, &model_id));
-                        eprintln!("[pi-rpc @{}ms] set_model confirmed: {}", 
+                        eprintln!(
+                            "[pi-rpc @{}ms] set_model confirmed: {}",
                             self.elapsed_ms(),
-                            self.current_model.as_ref().map(|m| m.display_name()).unwrap_or_else(|| "(none)".into()));
+                            self.current_model
+                                .as_ref()
+                                .map(|m| m.display_name())
+                                .unwrap_or_else(|| "(none)".into())
+                        );
                     }
                     // Also update context window if present
                     if let Some(cw) = json_num_field(&data, "contextWindow") {
@@ -2015,7 +2256,12 @@ impl PiRpcClient {
             _ => {
                 // Other responses (prompt ack) — log but ignore
                 if let Some(ref cmd) = command {
-                    eprintln!("[pi-rpc @{}ms] response: {} (id: {:?})", self.elapsed_ms(), cmd, id);
+                    eprintln!(
+                        "[pi-rpc @{}ms] response: {} (id: {:?})",
+                        self.elapsed_ms(),
+                        cmd,
+                        id
+                    );
                 }
             }
         }
@@ -2033,9 +2279,18 @@ impl PiRpcClient {
                       self.elapsed_ms(), json.len(), self.pending_session_load);
             // Also log to file for Anbernic debugging
             let _ = std::fs::OpenOptions::new()
-                .create(true).append(true).open("/tmp/pilink_debug.log")
-                .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] ← get_messages response: json_len={} pending_load={:?}",
-                    self.elapsed_ms(), json.len(), self.pending_session_load));
+                .create(true)
+                .append(true)
+                .open("/tmp/pilink_debug.log")
+                .and_then(|mut f| {
+                    writeln!(
+                        f,
+                        "[pi-rpc @{}ms] ← get_messages response: json_len={} pending_load={:?}",
+                        self.elapsed_ms(),
+                        json.len(),
+                        self.pending_session_load
+                    )
+                });
             self.handle_get_messages_response(json);
             self.loading_history = false;
             // In view mode, keep pending_session_load so we know which file
@@ -2058,11 +2313,24 @@ impl PiRpcClient {
     /// Parse get_messages response and populate current_session.messages.
     /// Format: {"type":"response","command":"get_messages","data":{"messages":[...]}}
     fn handle_get_messages_response(&mut self, json: &str) {
-        eprintln!("[pi-rpc @{}ms] handle_get_messages_response: parsing json_len={}", self.elapsed_ms(), json.len());
+        eprintln!(
+            "[pi-rpc @{}ms] handle_get_messages_response: parsing json_len={}",
+            self.elapsed_ms(),
+            json.len()
+        );
         // Also log to file for Anbernic debugging
         let _ = std::fs::OpenOptions::new()
-            .create(true).append(true).open("/tmp/pilink_debug.log")
-            .and_then(|mut f| writeln!(f, "[pi-rpc @{}ms] handle_get_messages_response: json_len={}", self.elapsed_ms(), json.len()));
+            .create(true)
+            .append(true)
+            .open("/tmp/pilink_debug.log")
+            .and_then(|mut f| {
+                writeln!(
+                    f,
+                    "[pi-rpc @{}ms] handle_get_messages_response: json_len={}",
+                    self.elapsed_ms(),
+                    json.len()
+                )
+            });
         let data = match json_extract_object(json, "data") {
             Some(d) => d,
             None => {
@@ -2073,8 +2341,11 @@ impl PiRpcClient {
         };
         // Check for error field in data (relay read failure)
         if let Some(err) = json_str_field(&data, "error") {
-            eprintln!("[pi-rpc @{}ms] get_messages: relay returned error: '{}'",
-                      self.elapsed_ms(), err);
+            eprintln!(
+                "[pi-rpc @{}ms] get_messages: relay returned error: '{}'",
+                self.elapsed_ms(),
+                err
+            );
         }
         let messages_arr = match json_extract_array_raw(&data, "messages") {
             Some(a) => a,
@@ -2118,8 +2389,7 @@ impl PiRpcClient {
                     }
                 }
                 "toolResult" => {
-                    let tool_name = json_str_field(&inner, "toolName")
-                        .unwrap_or_default();
+                    let tool_name = json_str_field(&inner, "toolName").unwrap_or_default();
                     // Skip the output of `read` calls — the call header (⚙ read path)
                     // already shows what was read, the file body is just noise.
                     if tool_name == "read" {
@@ -2162,22 +2432,32 @@ impl PiRpcClient {
         }
 
         // Also try to get the session name/title from the first message or session metadata
-        let title = json_str_field(&data, "sessionName")
-            .unwrap_or_else(|| {
-                // Use the first user message as title
-                parsed.iter()
-                    .find(|m| m.role == MessageRole::User)
-                    .map(|m| m.content.chars().take(60).collect())
-                    .unwrap_or_else(|| "Session".to_string())
-            });
+        let title = json_str_field(&data, "sessionName").unwrap_or_else(|| {
+            // Use the first user message as title
+            parsed
+                .iter()
+                .find(|m| m.role == MessageRole::User)
+                .map(|m| m.content.chars().take(60).collect())
+                .unwrap_or_else(|| "Session".to_string())
+        });
 
-        eprintln!("[pi-rpc @{}ms] get_messages: parsed {} messages, title='{}', current_session={}",
-                  self.elapsed_ms(), parsed.len(), title,
-                  if self.current_session.is_some() { "Some" } else { "None" });
+        eprintln!(
+            "[pi-rpc @{}ms] get_messages: parsed {} messages, title='{}', current_session={}",
+            self.elapsed_ms(),
+            parsed.len(),
+            title,
+            if self.current_session.is_some() {
+                "Some"
+            } else {
+                "None"
+            }
+        );
 
         if parsed.is_empty() {
-            eprintln!("[pi-rpc @{}ms] ⚠ get_messages: ZERO messages parsed — session will appear empty",
-                      self.elapsed_ms());
+            eprintln!(
+                "[pi-rpc @{}ms] ⚠ get_messages: ZERO messages parsed — session will appear empty",
+                self.elapsed_ms()
+            );
         }
 
         if let Some(ref mut session) = self.current_session {
@@ -2199,7 +2479,8 @@ impl PiRpcClient {
         if let Some(pending) = self.pending_prompt.take() {
             eprintln!(
                 "[pi-rpc @{}ms] dispatching pending_prompt ({} chars) after get_messages",
-                self.elapsed_ms(), pending.len()
+                self.elapsed_ms(),
+                pending.len()
             );
             self.send_prompt(&pending);
         }
@@ -2219,14 +2500,17 @@ impl PiRpcClient {
                     '[' => depth += 1,
                     ']' => {
                         depth -= 1;
-                        if depth == 0 { end = i; break; }
+                        if depth == 0 {
+                            end = i;
+                            break;
+                        }
                     }
                     _ => {}
                 }
             }
             if end > 0 {
                 let arr_content = &after[1..end]; // without [ and ]
-                // Split by },{ — each object is one entry
+                                                  // Split by },{ — each object is one entry
                 let mut pos = 0;
                 while pos < arr_content.len() {
                     // Find next {
@@ -2240,7 +2524,10 @@ impl PiRpcClient {
                                 '{' => d += 1,
                                 '}' => {
                                     d -= 1;
-                                    if d == 0 { obj_end = abs_start + i; break; }
+                                    if d == 0 {
+                                        obj_end = abs_start + i;
+                                        break;
+                                    }
                                 }
                                 _ => {}
                             }
@@ -2250,11 +2537,22 @@ impl PiRpcClient {
                             let id = json_str_field(obj_str, "id").unwrap_or_default();
                             let name = json_str_field(obj_str, "name").unwrap_or_default();
                             let preview = json_str_field(obj_str, "preview").unwrap_or_default();
-                            let timestamp = json_str_field(obj_str, "timestamp").unwrap_or_default();
+                            let timestamp =
+                                json_str_field(obj_str, "timestamp").unwrap_or_default();
                             let file = json_str_field(obj_str, "file").unwrap_or_default();
-                            let total_cost = json_num_field_as_f64(obj_str, "total_cost").unwrap_or(0.0);
-                            let last_tokens = json_num_field(obj_str, "last_tokens").unwrap_or(0) as u64;
-                            self.history.push(SessionEntry { id, name, preview, timestamp, file, total_cost, last_tokens });
+                            let total_cost =
+                                json_num_field_as_f64(obj_str, "total_cost").unwrap_or(0.0);
+                            let last_tokens =
+                                json_num_field(obj_str, "last_tokens").unwrap_or(0) as u64;
+                            self.history.push(SessionEntry {
+                                id,
+                                name,
+                                preview,
+                                timestamp,
+                                file,
+                                total_cost,
+                                last_tokens,
+                            });
                             pos = obj_end + 1;
                         } else {
                             break;
@@ -2265,7 +2563,11 @@ impl PiRpcClient {
                 }
             }
         }
-        eprintln!("[pi-rpc @{}ms] Received {} session history entries", self.elapsed_ms(), self.history.len());
+        eprintln!(
+            "[pi-rpc @{}ms] Received {} session history entries",
+            self.elapsed_ms(),
+            self.history.len()
+        );
     }
 
     fn handle_tool_end(&mut self, json: &str) {
@@ -2287,8 +2589,7 @@ impl PiRpcClient {
 
     fn handle_extension_ui(&mut self, json: &str) {
         let method = json_str_field(json, "method");
-        let title = json_str_field(json, "title")
-            .unwrap_or_else(|| "PI asks".into());
+        let title = json_str_field(json, "title").unwrap_or_else(|| "PI asks".into());
 
         // For now, log the UI request. Full handling moves to Task 06 (AnswerSelector).
         match method.as_deref() {
@@ -2315,7 +2616,9 @@ impl PiRpcClient {
     }
 
     fn update_assistant_message(&mut self) {
-        if let (Some(idx), Some(ref mut session)) = (self.assistant_msg_idx, &mut self.current_session) {
+        if let (Some(idx), Some(ref mut session)) =
+            (self.assistant_msg_idx, &mut self.current_session)
+        {
             if let Some(msg) = session.messages.get_mut(idx) {
                 msg.content = self.streaming_text.clone();
             }
@@ -2358,8 +2661,12 @@ impl PiRpcClient {
             let mut data = json.as_bytes().to_vec();
             data.push(b'\n');
             if let Err(e) = stream.write_all(&data) {
-                eprintln!("[pi-rpc @{}ms] Write error: {} (loading_history={})",
-                          self.elapsed_ms(), e, self.loading_history);
+                eprintln!(
+                    "[pi-rpc @{}ms] Write error: {} (loading_history={})",
+                    self.elapsed_ms(),
+                    e,
+                    self.loading_history
+                );
                 self.state = RpcState::Error(format!("Write error: {}", e));
                 // The session_messages request we just tried to send is gone;
                 // let the reconnect path resend the pending load.
@@ -2434,20 +2741,26 @@ fn extract_message_text(msg_json: &str) -> String {
         match block_type.as_str() {
             "text" => {
                 if let Some(text) = json_str_field(block, "text") {
-                    if !result.is_empty() { result.push('\n'); }
+                    if !result.is_empty() {
+                        result.push('\n');
+                    }
                     result.push_str(&text);
                 }
             }
             "thinking" => {
                 if let Some(text) = json_str_field(block, "thinking") {
-                    if !result.is_empty() { result.push('\n'); }
+                    if !result.is_empty() {
+                        result.push('\n');
+                    }
                     result.push_str("💭 ");
                     result.push_str(&text);
                 }
             }
             "toolCall" => {
                 let tool_name = json_str_field(block, "name").unwrap_or_else(|| "tool".into());
-                if !result.is_empty() { result.push('\n'); }
+                if !result.is_empty() {
+                    result.push('\n');
+                }
                 result.push('[');
                 result.push_str(&tool_name);
                 result.push(']');
@@ -2502,8 +2815,7 @@ fn extract_content_blocks(msg_json: &str) -> Vec<Message> {
                 }
             }
             "toolCall" => {
-                let tool_name = json_str_field(block, "name")
-                    .unwrap_or_else(|| "tool".into());
+                let tool_name = json_str_field(block, "name").unwrap_or_else(|| "tool".into());
                 // arguments is a JSON object — produce a compact one-line
                 // summary based on tool-specific key fields.
                 let args_summary = json_extract_object(block, "arguments")
@@ -2516,8 +2828,8 @@ fn extract_content_blocks(msg_json: &str) -> Vec<Message> {
             }
             _ => {
                 // Unknown block type -- emit as System so it isn't silently lost.
-                if let Some(text) = json_str_field(block, "text")
-                    .or_else(|| json_str_field(block, "thinking"))
+                if let Some(text) =
+                    json_str_field(block, "text").or_else(|| json_str_field(block, "thinking"))
                 {
                     result.push(Message {
                         role: MessageRole::System,
@@ -2628,18 +2940,28 @@ fn find_field_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
 fn walk_json_array_bodies<F: FnMut(&str)>(array_str: &str, mut f: F) {
     let mut pos = 0;
     while pos < array_str.len() {
-        let Some(obj_rel) = array_str[pos..].find('{') else { break; };
+        let Some(obj_rel) = array_str[pos..].find('{') else {
+            break;
+        };
         let abs_start = pos + obj_rel;
         let mut d = 0;
         let mut obj_end = 0;
         for (i, c) in array_str[abs_start..].char_indices() {
             match c {
                 '{' => d += 1,
-                '}' => { d -= 1; if d == 0 { obj_end = abs_start + i; break; } }
+                '}' => {
+                    d -= 1;
+                    if d == 0 {
+                        obj_end = abs_start + i;
+                        break;
+                    }
+                }
                 _ => {}
             }
         }
-        if obj_end == 0 { break; }
+        if obj_end == 0 {
+            break;
+        }
         f(&array_str[abs_start..=obj_end]);
         pos = obj_end + 1;
     }
@@ -2672,7 +2994,10 @@ fn json_unescape(s: &str) -> String {
                         }
                     }
                 }
-                Some(other) => { out.push('\\'); out.push(other); }
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
                 None => {}
             }
         } else {
@@ -2747,7 +3072,9 @@ fn json_nested_str(json: &str, outer_key: &str, inner_key: &str) -> Option<Strin
 /// Extract a boolean field.
 fn json_bool_field(json: &str, key: &str) -> bool {
     let pattern = format!("\"{}\"", key);
-    let Some(pos) = json.find(&pattern) else { return false; };
+    let Some(pos) = json.find(&pattern) else {
+        return false;
+    };
     let after = &json[pos + pattern.len()..];
     let after_colon = match after.trim_start().strip_prefix(':') {
         Some(s) => s,
@@ -2764,7 +3091,10 @@ fn json_num_field(json: &str, key: &str) -> Option<u64> {
     let after = &json[pos + pattern.len()..];
     let after_colon = after.trim_start().strip_prefix(':')?.trim_start();
     // Read digits
-    let num_str: String = after_colon.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let num_str: String = after_colon
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     num_str.parse::<f64>().ok().map(|f| f as u64)
 }
 
@@ -2774,7 +3104,10 @@ fn json_num_field_as_f64(json: &str, key: &str) -> Option<f64> {
     let pos = json.find(&pattern)?;
     let after = &json[pos + pattern.len()..];
     let after_colon = after.trim_start().strip_prefix(':')?.trim_start();
-    let num_str: String = after_colon.chars().take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == 'e' || *c == 'E').collect();
+    let num_str: String = after_colon
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-' || *c == 'e' || *c == 'E')
+        .collect();
     num_str.parse::<f64>().ok()
 }
 
@@ -2826,7 +3159,10 @@ fn json_extract_array_raw(json: &str, key: &str) -> Option<String> {
     let mut in_string = false;
     let mut escape = false;
     for (i, c) in after_colon.char_indices() {
-        if escape { escape = false; continue; }
+        if escape {
+            escape = false;
+            continue;
+        }
         match c {
             '\\' if in_string => escape = true,
             '"' => in_string = !in_string,
@@ -2847,13 +3183,17 @@ fn json_extract_array_raw(json: &str, key: &str) -> Option<String> {
 /// Parses `"key": ["str1", "str2", ...]`.
 fn json_str_array_from(json: &str, key: &str) -> Vec<String> {
     let pattern = format!("\"{}\"", key);
-    let Some(pos) = json.find(&pattern) else { return Vec::new(); };
+    let Some(pos) = json.find(&pattern) else {
+        return Vec::new();
+    };
     let after = &json[pos + pattern.len()..];
     let after_colon = match after.trim_start().strip_prefix(':') {
         Some(s) => s.trim_start(),
         None => return Vec::new(),
     };
-    if !after_colon.starts_with('[') { return Vec::new(); }
+    if !after_colon.starts_with('[') {
+        return Vec::new();
+    }
 
     let mut results = Vec::new();
     let mut chars = after_colon[1..].chars().peekable();
@@ -2873,7 +3213,11 @@ fn json_str_array_from(json: &str, key: &str) -> Vec<String> {
                 let mut s = String::new();
                 let mut escape = false;
                 for c in chars.by_ref() {
-                    if escape { s.push(c); escape = false; continue; }
+                    if escape {
+                        s.push(c);
+                        escape = false;
+                        continue;
+                    }
                     match c {
                         '\\' => escape = true,
                         '"' => break,
@@ -2896,12 +3240,17 @@ fn split_json_array(array_json: &str) -> Vec<String> {
     let mut in_string = false;
     let mut escape = false;
     for (i, c) in array_json.char_indices() {
-        if escape { escape = false; continue; }
+        if escape {
+            escape = false;
+            continue;
+        }
         match c {
             '\\' if in_string => escape = true,
             '"' => in_string = !in_string,
             '{' if !in_string => {
-                if depth == 0 { start = Some(i); }
+                if depth == 0 {
+                    start = Some(i);
+                }
                 depth += 1;
             }
             '}' if !in_string => {
@@ -2963,14 +3312,23 @@ mod tests {
         assert_eq!(json_str_field(json, "value"), Some("тест".into()));
         // Mixed ASCII and UTF-8
         let json2 = r#"{"type":"text","text":"нужно исправить"}"#;
-        assert_eq!(json_str_field(json2, "text"), Some("нужно исправить".into()));
+        assert_eq!(
+            json_str_field(json2, "text"),
+            Some("нужно исправить".into())
+        );
     }
 
     #[test]
     fn test_json_nested_str() {
         let json = r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Hi"}}"#;
-        assert_eq!(json_nested_str(json, "assistantMessageEvent", "type"), Some("text_delta".into()));
-        assert_eq!(json_nested_str(json, "assistantMessageEvent", "delta"), Some("Hi".into()));
+        assert_eq!(
+            json_nested_str(json, "assistantMessageEvent", "type"),
+            Some("text_delta".into())
+        );
+        assert_eq!(
+            json_nested_str(json, "assistantMessageEvent", "delta"),
+            Some("Hi".into())
+        );
     }
 
     #[test]
@@ -3004,23 +3362,51 @@ mod tests {
     #[test]
     fn test_token_usage_display() {
         // Live session with usage + cost + context window
-        let tu = TokenUsage { used: 42000, limit: 200000, cost_usd: 0.12 };
+        let tu = TokenUsage {
+            used: 42000,
+            limit: 200000,
+            cost_usd: 0.12,
+        };
         assert_eq!(tu.display_short(), "42k/200k (21%) $0.12");
-        let tu_m = TokenUsage { used: 42000, limit: 2_000_000, cost_usd: 0.12 };
+        let tu_m = TokenUsage {
+            used: 42000,
+            limit: 2_000_000,
+            cost_usd: 0.12,
+        };
         assert_eq!(tu_m.display_short(), "42k/2M (2%) $0.12");
-        let tu2 = TokenUsage { used: 42000, limit: 50000, cost_usd: 0.12 };
+        let tu2 = TokenUsage {
+            used: 42000,
+            limit: 50000,
+            cost_usd: 0.12,
+        };
         assert_eq!(tu2.display_short(), "42k/50k (84%) $0.12");
         // No data at all
-        let tu_none = TokenUsage { used: 0, limit: 0, cost_usd: 0.0 };
+        let tu_none = TokenUsage {
+            used: 0,
+            limit: 0,
+            cost_usd: 0.0,
+        };
         assert_eq!(tu_none.display_short(), "\u{2014}");
         // Historical session: tokens from relay + context window + cost
-        let tu_hist = TokenUsage { used: 191000, limit: 1_000_000, cost_usd: 3.15 };
+        let tu_hist = TokenUsage {
+            used: 191000,
+            limit: 1_000_000,
+            cost_usd: 3.15,
+        };
         assert_eq!(tu_hist.display_short(), "191k/1M (19%) $3.15");
         // Historical session: only cost known (no tokens, no limit)
-        let tu_cost_only = TokenUsage { used: 0, limit: 0, cost_usd: 0.87 };
+        let tu_cost_only = TokenUsage {
+            used: 0,
+            limit: 0,
+            cost_usd: 0.87,
+        };
         assert_eq!(tu_cost_only.display_short(), "$0.87");
         // No usage yet, just context window
-        let tu_limit = TokenUsage { used: 0, limit: 200000, cost_usd: 0.0 };
+        let tu_limit = TokenUsage {
+            used: 0,
+            limit: 200000,
+            cost_usd: 0.0,
+        };
         assert_eq!(tu_limit.display_short(), "200k");
     }
 
@@ -3061,10 +3447,7 @@ mod tests {
         // ToolResult with array content
         // json_str_field now unescapes \n → actual newline
         let json = r#"{"role":"toolResult","toolCallId":"call1","toolName":"bash","content":[{"type":"text","text":"file1.rs\nfile2.rs"}]}"#;
-        assert_eq!(
-            extract_message_text(json),
-            "file1.rs\nfile2.rs",
-        );
+        assert_eq!(extract_message_text(json), "file1.rs\nfile2.rs",);
     }
 
     #[test]
@@ -3104,7 +3487,10 @@ mod tests {
                 let s = scroll.min(max_first);
                 let start = s * PAGE_SIZE;
                 let end = (start + PAGE_SIZE).min(n);
-                assert!(start <= end && end <= n, "n={n} scroll={scroll} -> {start}..{end}");
+                assert!(
+                    start <= end && end <= n,
+                    "n={n} scroll={scroll} -> {start}..{end}"
+                );
             }
         }
     }
@@ -3117,13 +3503,20 @@ mod tests {
         let path = "/tmp/gm_response_line0.json";
         let json = match std::fs::read_to_string(path) {
             Ok(s) => s,
-            Err(_) => { eprintln!("skip: {} not present", path); return; }
+            Err(_) => {
+                eprintln!("skip: {} not present", path);
+                return;
+            }
         };
         let t0 = std::time::Instant::now();
 
         // 1. command match — this is the gate that runs handle_get_messages_response
         let command = json_str_field(&json, "command");
-        assert_eq!(command.as_deref(), Some("get_messages"), "command must be get_messages");
+        assert_eq!(
+            command.as_deref(),
+            Some("get_messages"),
+            "command must be get_messages"
+        );
 
         // 2. extract data object
         let data = json_extract_object(&json, "data").expect("data object");
@@ -3143,7 +3536,11 @@ mod tests {
             total += 1;
         }
         assert_eq!(total, msgs.len());
-        assert!(msgs.len() > 1000, "expected 1138 messages, got {}", msgs.len());
+        assert!(
+            msgs.len() > 1000,
+            "expected 1138 messages, got {}",
+            msgs.len()
+        );
     }
 
     /// With no dispatcher running, connect_by_cwd must NOT spawn anything —
@@ -3159,9 +3556,15 @@ mod tests {
             pi_cmd: String::new(),
         });
         rpc.connect_by_cwd("/tmp/some-project");
-        assert!(matches!(&rpc.state, RpcState::Error(e) if e.contains("dispatcher not running")),
-            "expected dispatcher-not-running error, got {:?}", rpc.state);
-        assert!(rpc.stream.is_none(), "must not have connected without a dispatcher");
+        assert!(
+            matches!(&rpc.state, RpcState::Error(e) if e.contains("dispatcher not running")),
+            "expected dispatcher-not-running error, got {:?}",
+            rpc.state
+        );
+        assert!(
+            rpc.stream.is_none(),
+            "must not have connected without a dispatcher"
+        );
     }
 
     #[test]
@@ -3190,7 +3593,8 @@ mod tests {
 
     #[test]
     fn test_json_str_array_from() {
-        let json = r#"{"type":"project_dirs","dirs":["/home/user/proj1","/home/user/proj2","/other"]}"#;
+        let json =
+            r#"{"type":"project_dirs","dirs":["/home/user/proj1","/home/user/proj2","/other"]}"#;
         let arr = json_str_array_from(json, "dirs");
         assert_eq!(arr.len(), 3);
         assert_eq!(arr[0], "/home/user/proj1");

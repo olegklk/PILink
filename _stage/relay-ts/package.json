@@ -9,6 +9,7 @@
     "dev": "bun run --watch src/index.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-coding-agent": "*",
+    "bonjour-service": "^1.4.4"
   }
 }

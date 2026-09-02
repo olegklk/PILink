@@ -77,6 +77,28 @@ bun run --watch src/index.ts
 | Events | Forward stdout JSONL | `session.subscribe()` callback |
 | Model switching | Forward to PI stdin | `session.setModel()` direct API |
 
+## Автообнаружение демона (2026-09-02)
+
+Приложение на Anbernic находит демон автоматически, без захардкоженного IP
+(раньше ломалось при смене роутера — IP был запечён в `PI-Link.sh`/`platform.rs`).
+Два механизма, порядок: **mDNS → reverse UDP → `PI_RPC_HOST`/default**.
+
+| Механизм | Как работает | Где |
+|---|---|---|
+| **mDNS** `_pilink._tcp.local.` | демон рекламирует через системный Bonjour `dns-sd`; app резолвит крейтом `mdns-sd` | daemon: `index.ts` `startMdnsAdvertising()`; app: `discovery.rs` `discover_mdns` |
+| **Reverse UDP** порт 4900 | app шлёт broadcast `PILINK_DISCOVERY_REQ`; демон отвечает `PILINK_DISPATCHER <port>`, адрес берётся из source reply | daemon: `index.ts` `startUdpDiscovery()`; app: `discovery.rs` `discover_udp` |
+
+`PI_RPC_HOST` (в т.ч. запечённый в `PI-Link.sh`) — **только fallback**, если ни
+один механизм не нашёл демона. Фоновый поиск стартует в `PiRpcClient::new()`
+(не блокирует UI), результат кешируется process-wide; `apply_discovery()` в
+`connect_by_cwd` применяет найденный host.
+
+> ⚠️ **macOS-грабли:** raw-mDNS-респондер `bonjour-service` НЕ отвечает на QUERY
+> от чужих хостов (mDNSResponder владеет 5353). Поэтому на macOS демон
+> регистрируется через `/usr/bin/dns-sd -R "PI Link Dispatcher" _pilink._tcp
+> local <port>` (системный API). Путь именно `/usr/bin/dns-sd`. На non-macOS —
+> fallback на `bonjour-service`. См. [[../wiki/log]] 2026-09-02.
+
 ## Файлы
 
 ```

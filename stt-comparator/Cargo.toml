@@ -18,6 +18,13 @@ pulldown-cmark = { version = "0.12", default-features = false }
 # evdev FF_RUMBLE ioctls (haptics on Anbernic); unused on macOS targets
 libc = "0.2"
 
+# mDNS service discovery (_pilink._tcp) — lets the app auto-find the dispatcher
+# daemon on the LAN without hardcoding the host IP.
+mdns-sd = "0.21"
+
+# enumerate interfaces/subnet broadcasts for the reverse UDP discovery fallback
+if-addrs = "0.15"
+
 [profile.release]
 opt-level = 3
 lto = "thin"

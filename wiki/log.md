@@ -8,6 +8,52 @@ tags: [log, meta]
 > Хронология событий wiki: ingest, query, lint, commit.
 > Append-only, новые записи — сверху.
 
+## 2026-09-02 — feat | автообнаружение демона: mDNS + reverse UDP
+
+**Проблема:** приложение на Anbernic не видела демон-relay. Демон слушал сеть
+(`*:9900`, `0.0.0.0`) корректно — причина была на стороне **адреса**: в
+`PI-Link.sh` на устройстве был запечён несуществующий IP (`192.168.1.155`),
+а хардкод платформы `platform.rs` (`192.168.1.2`) устарел. Смена роутера/подсети
+(`.1.x → .31.x`, Mac теперь `192.168.31.194`) это не чинила, т.к. IP прописывался
+только при деплое.
+
+**Решение — два механизма автообнаружения** (app больше не зависит от
+захардкоженного IP):
+
+1. **mDNS** (`_pilink._tcp.local.`):
+   - демон рекламирует через системный Bonjour `dns-sd` (macOS);
+   - приложение резолвит через крейт `mdns-sd` (Rust, чистый, работает на aarch64).
+2. **Reverse UDP** (порт 4900): приложение шлёт broadcast `PILINK_DISCOVERY_REQ`,
+   демон отвечает `PILINK_DISPATCHER <port>` со своего IP; адрес берётся из source
+   reply-пакета. Fallback после mDNS.
+
+Порядок: mDNS → UDP → `PI_RPC_HOST`/default. Фоновый поиск стартует в `new()`
+(не блокирует UI), результат кешируется process-wide; `apply_discovery()` в
+`connect_by_cwd` применяет найденный host.
+
+**Критичный грабли (packet-capture):** на macOS raw-mDNS-респондер `bonjour-service`
+(multicast-dns через SO_REUSEADDR) **НЕ отвечает на QUERY от чужих хостов** —
+mDNSResponder владеет портом 5353. Локальный mdns-sd probe на Mac резолвил,
+а с устройства — нет (устройство слало `PTR? _pilink._tcp.local.`, ответа 0).
+Фикс: на macOS регистрироваться через `/usr/bin/dns-sd -R ...` (системный API).
+Путь — именно `/usr/bin/dns-sd`, НЕ `/usr/sbin`. On non-macOS — bonjour-service.
+
+**Проверено с устройства** (`mdns-sd` probe + UDP probe на Anbernic против живого демона):
+- mDNS → `192.168.31.194` за **276 ms**
+- UDP → `192.168.31.194` за **478 ms**
+
+**Файлы:** `_stage/relay-ts/src/index.ts` (dns-sd advertise + UDP listener 4900);
+`stt-comparator/src/discovery.rs` (mdns-sd + UDP, кеш, фон); `session.rs`
+(`apply_discovery`, fallback в `dispatcher_rpc`); `Cargo.toml` (+`mdns-sd`, `if-addrs`).
+
+**Деплой:** демон пересобран (`install_daemon.sh install`), слушает TCP `*:9900`,
+UDP `*:4900`, dns-sd активен. Rust app пересобран под aarch64 и задеплоен
+(пинг в `PI-Link.sh` = `192.168.31.194` как fallback). Тест-примеры (`examples/`)
+удалены.
+
+**Wiki:** [[typescript_relay]] — секция «Автообнаружение демона»; [[system_startup]],
+[[device_cheatsheet]] — приоритет discovery над `PI_RPC_HOST`.
+
 ## 2026-08-13 — fix | sounds.rs: self-heal unmute + диагностика «нет звука, вибро работает»
 
 **Инцидент:** на Anbernic сработала только вибрация, звук победы не играл.
