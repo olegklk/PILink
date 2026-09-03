@@ -2268,6 +2268,21 @@ impl App {
                         self.session_scroll_offset = max_offset;
                     } else {
                         self.session_scroll_offset = new_offset;
+                        // Re-engage auto-scroll once the user has scrolled back
+                        // to the bottom (↓/PageDown repeatedly or mouse wheel).
+                        // egui clamps the offset to the real content size, so
+                        // "at bottom" == new_offset >= max_offset. From that
+                        // moment streaming output follows automatically again.
+                        // Note: this only triggers when the view is genuinely
+                        // pinned to the bottom — a mid-content position stays
+                        // unpinned, so ↑/PageUp still disables following.
+                        if should_reengage_auto_scroll(
+                            new_offset,
+                            scroll_result.inner.content_size.y,
+                            content_rect.height(),
+                        ) {
+                            self.session_auto_scroll_bottom = true;
+                        }
                     }
                     self.session_page_step = page_step;
 
@@ -4023,6 +4038,17 @@ impl Drop for App {
     }
 }
 
+/// Should auto-scroll re-engage after this frame?
+///
+/// Mirrors the check in `draw_session_view`: egui clamps the ScrollArea
+/// offset to the real content size, so "the user is at the bottom" equals
+/// `new_offset >= max_offset`. A 1px tolerance absorbs float rounding in
+/// content-size measurement.
+fn should_reengage_auto_scroll(new_offset: f32, content_h: f32, viewport_h: f32) -> bool {
+    let max_offset = (content_h - viewport_h).max(0.0);
+    new_offset >= max_offset - 1.0
+}
+
 #[cfg(test)]
 mod message_rendering_tests {
     use super::*;
@@ -4030,5 +4056,27 @@ mod message_rendering_tests {
     fn test_md_style_default() {
         let s = MdStyle::default();
         assert_eq!(s.size, FONTS.msg.body_size());
+    }
+
+    #[test]
+    fn test_should_reengage_auto_scroll() {
+        // Mirrors draw_session_view's re-engage condition: once the user
+        // scrolls (↓/PageDown/wheel) back to the bottom, auto-scroll must
+        // follow streaming output again.
+        let content = 1000.0;
+        let viewport = 400.0;
+        let max = content - viewport; // 600.0
+        // At the bottom (exactly clamped) → re-engage.
+        assert!(should_reengage_auto_scroll(max, content, viewport));
+        // Within 1px tolerance → re-engage (float rounding guard).
+        assert!(should_reengage_auto_scroll(max - 0.5, content, viewport));
+        // One line above the bottom → stay unpinned.
+        assert!(!should_reengage_auto_scroll(max - 18.0, content, viewport));
+        // Near the top → stay unpinned.
+        assert!(!should_reengage_auto_scroll(0.0, content, viewport));
+        // Content smaller than viewport → max_offset = 0, always pinned.
+        assert!(should_reengage_auto_scroll(0.0, 300.0, 400.0));
+        // Degenerate zero content → pinned.
+        assert!(should_reengage_auto_scroll(0.0, 0.0, 400.0));
     }
 }

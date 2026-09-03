@@ -1592,3 +1592,22 @@ RG35XX Pro (H700) имеет мотор, в Rocknix он открывается 
 /dev/input/eventN. Sysfs PWM путь (RG353P) не работает на H700 (PWM2 занят).
 Звук: WAV вшит в бинарник (include_bytes!), Mac=afplay, Anbernic=aplay/paplay.
 Кросс-сборка aarch64: cargo zigbuild --release ✅. libc добавлен в зависимости.
+
+## 2026-09-02 — Диагностика: отсутствуют OpenRouter модели на устройстве
+
+- **Симптом**: ModelSelector на устройстве показывает только локальные провайдеры (qwen-free, kimi-free, nvidia-nim, locallan-llm).
+- **Причина**: launchd демон не наследует API-ключи из ~/.zshrc; PI фильтрует провайдеров по auth (`if (!auth) return []`); auth.json пуст.
+- **Страница**: [[models_availability_troubleshooting]]. Ключевой файл: pi-coding-agent chunk-OMWWHBTG.js (updateModelSnapshot), chunk-MNAIPA3J.js (getAvailable).
+
+## 2026-09-02 — Фикс реализован: провижининг auth.json в install_daemon.sh
+
+- `provision_auth()` (bun merge, idempotent, chmod 0600) вызывается в install/restart; OPENROUTER_API_KEY из env установщика → ~/.pi/agent/auth.json.
+- Sandbox: merge сохраняет чужих провайдеров, идемпотентность (mtime не меняется), ротация ключа, skip без ключа — все ветки проверены.
+- End-to-end: `env -i pi auth check` → ready; демон на пустом env отдаёт 388 моделей (openrouter 380) через harness_request → get_available_models.
+
+## 2026-09-02 — Фикс: повторное включение автоскролла в SessionView
+
+- **Симптом**: после скролла вверх автоскролл отключался, но скролл вниз до конца списка его не возвращал — стрим агента «убегал» вниз, пока не перезапустишь сессию.
+- **Фикс**: в `draw_session_view` (app.rs) каждый кадр проверяется `should_reengage_auto_scroll(new_offset, content_h, viewport_h)` — egui клампит offset к контенту, поэтому «у низа» == `new_offset >= max_offset` (толеранс 1px). Клавиатура ↓/PageDown и колесо мыши покрываются единым пост-рендер чеком.
+- Поведение: ↑/PageUp по-прежнему отключает following; возврат к низу (даже во время стрима) — включает снова. Короткие сессии (content < viewport) всегда pinned.
+- Тест: `app::message_rendering_tests::test_should_reengage_auto_scroll` (зеркальный паттерн как session_page_slice).
