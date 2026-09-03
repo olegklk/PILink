@@ -1619,3 +1619,9 @@ RG35XX Pro (H700) имеет мотор, в Rocknix он открывается 
 - **Переключение зон** (Модель/Thinking в SessionView, фокус в Dashboard) на Anbernic перенесено с ←→ на **Y** (Backspace-канал). ←→ в Dashboard по-прежнему циклят фокус.
 - **hint_bar.rs**: SessionView Anbernic показывает [←] PgUp [→] PgDn (стрелки) + [Y] Tab; метка pgUp на прочих экранах L1→**L2** (R1 pgDn без изменений — L1 дублирует).
 - Сырцы: [[../anbernic_setup.md]] §9.4, [[device_cheatsheet]].
+
+## 2026-08-11 — Hint bar: парные метки плеч L2/R2 pgUp, L1/R1 pgDn
+
+- **hint_bar.rs**: `key_page_up()` → `"L2/R2"`, `key_page_down()` → `"L1/R1"` (Anbernic) — обе пары плеч на обеих сторонах; действует на всех экранах с pgUp/pgDn (hint_select_back, hint_voice, hint_text, hint_scroll_back).
+- Регресс-тест `hint_bar::width_tests` (`anbernic_bars_fit_640px`, `mac_bars_fit_640px`): меряет фактическую ширину строки hint bar через egui layout_job с реальным шрифтом (F77 Minecraft, UiFont, 18px) против 640px. Ширины Anbernic: hint_voice 636px (самый tight), hint_select_back 583px, hint_session_text 542px — все влезают. Тест ловит переполнение при будущих сменах меток.
+- Приём замера: сумма галий `[key]`+label + HINT_BAR_BUTTON_GAP(14)/KEY_LABEL_GAP(4)/PADDING_H(10×2) — та же арифметика, что в `show_inner`.

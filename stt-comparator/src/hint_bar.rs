@@ -29,8 +29,8 @@ use eframe::egui;
 // bar's `[key]` brackets.
 //
 //   Mac       : Enter (select), Esc (back), Q (page up), Z (page down)
-//   Anbernic  : A    (select), B   (back), L2 (page up), R1 (page down)
-//               shoulders: L2/R2 → PageUp, L1/R1 → PageDown (both sides);
+//   Anbernic  : A    (select), B   (back), L2/R2 (page up), L1/R1 (page down)
+//               both shoulder pairs work on both sides (lefty/righty);
 //               in SessionView the d-pad ←/→ also page (see app.rs)
 //
 // The underlying egui key events are platform-agnostic (Enter / Escape /
@@ -54,14 +54,14 @@ fn key_back() -> &'static str {
 fn key_page_up() -> &'static str {
     match platform::current() {
         Platform::Mac => "Q",
-        Platform::Anbernic => "L2",
+        Platform::Anbernic => "L2/R2",
     }
 }
 
 fn key_page_down() -> &'static str {
     match platform::current() {
         Platform::Mac => "Z",
-        Platform::Anbernic => "R1",
+        Platform::Anbernic => "L1/R1",
     }
 }
 
@@ -400,5 +400,133 @@ pub fn hint_keyboard_normal() -> Vec<HintButton> {
             HintButton::new(key_submit(), "Menu"),
             HintButton::new(key_back(), "Back"),
         ],
+    }
+}
+
+// ── layout-width tests ──────────────────────────────────────────────────
+//
+// The Anbernic screen is 640px wide. Paired shoulder labels ("L2/R2",
+// "L1/R1") are the widest page-hint labels so far — guard every built-in
+// button set against overflowing the 640px bar (regression test for the
+// global L1/L2/R1/R2 remap).
+#[cfg(test)]
+mod width_tests {
+    use super::*;
+    use eframe::egui::FontSelection;
+
+    const SCREEN_W: f32 = 640.0;
+
+    /// Register only the fonts the hint bar uses (UiFont), mirroring main.rs.
+    fn ctx_with_fonts() -> egui::Context {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        let ui_bytes = include_bytes!("../assets/fonts/F77MinecraftRegular-0VYv.ttf");
+        fonts.font_data.insert(
+            "UiFont".into(),
+            egui::FontData::from_static(ui_bytes).into(),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "UiFont".into());
+        fonts
+            .families
+            .entry(egui::FontFamily::Name("UiFont".into()))
+            .or_default()
+            .push("UiFont".into());
+        ctx.set_fonts(fonts);
+        ctx
+    }
+
+    fn text_width(ctx: &egui::Context, s: &str, px: f32) -> f32 {
+        ctx.fonts(|f| {
+            let job = egui::text::LayoutJob::simple(
+                s.to_owned(),
+                egui::FontId::new(px, egui::FontFamily::Name("UiFont".into())),
+                egui::Color32::WHITE,
+                f32::INFINITY, // no wrap
+            );
+            f.layout_job(job).size().x
+        })
+    }
+
+    /// Total intrinsic width of one hint-bar row (same arithmetic as
+    /// `show_inner`: per button [key] + gap + label, button gaps, side padding).
+    fn row_width(ctx: &egui::Context, buttons: &[HintButton]) -> f32 {
+        let key_px = FONTS.hint_bar.key_size();
+        let label_px = FONTS.hint_bar.label_size();
+        let mut w = 2.0 * HINT_BAR_PADDING_H;
+        for (i, b) in buttons.iter().enumerate() {
+            if i > 0 {
+                w += HINT_BAR_BUTTON_GAP;
+            }
+            w += text_width(ctx, &format!("[{}]", b.key), key_px);
+            w += HINT_BAR_KEY_LABEL_GAP;
+            w += text_width(ctx, b.label, label_px);
+        }
+        w
+    }
+
+    #[test]
+    fn anbernic_bars_fit_640px() {
+        std::env::set_var("PI_LINK_PLATFORM", "anbernic");
+        let ctx = ctx_with_fonts();
+        // Fonts initialize on the first run pass — do a no-op frame.
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let sets: Vec<(&str, Vec<HintButton>)> = vec![
+            ("hint_navigate", hint_navigate()),
+            ("hint_sessions", hint_sessions()),
+            ("hint_select_back", hint_select_back()),
+            ("hint_scroll_back", hint_scroll_back()),
+            ("hint_session_text", hint_session_text()),
+            ("hint_voice", hint_voice()),
+            ("hint_text", hint_text()),
+            ("hint_project", hint_project()),
+            ("hint_keyboard", hint_keyboard()),
+            ("hint_keyboard_edit", hint_keyboard_edit()),
+            ("hint_keyboard_normal", hint_keyboard_normal()),
+        ];
+        let mut failures = Vec::new();
+        for (name, buttons) in &sets {
+            let w = row_width(&ctx, buttons);
+            println!("{name}: {w:.0}px / {SCREEN_WIDTH_LIMIT}", SCREEN_WIDTH_LIMIT = SCREEN_W);
+            if w > SCREEN_W {
+                failures.push(format!("{name}: {w:.0}px > {SCREEN_W}px"));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "hint bar rows overflow 640px: {failures:?}"
+        );
+    }
+
+    #[test]
+    fn mac_bars_fit_640px() {
+        std::env::set_var("PI_LINK_PLATFORM", "mac");
+        let ctx = ctx_with_fonts();
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let sets: Vec<(&str, Vec<HintButton>)> = vec![
+            ("hint_navigate", hint_navigate()),
+            ("hint_select_back", hint_select_back()),
+            ("hint_session_text", hint_session_text()),
+            ("hint_voice", hint_voice()),
+            ("hint_text", hint_text()),
+            ("hint_project", hint_project()),
+            ("hint_keyboard_edit", hint_keyboard_edit()),
+            ("hint_keyboard_normal", hint_keyboard_normal()),
+        ];
+        let mut failures = Vec::new();
+        for (name, buttons) in &sets {
+            let w = row_width(&ctx, buttons);
+            println!("{name}: {w:.0}px / {SCREEN_W}");
+            if w > SCREEN_W {
+                failures.push(format!("{name}: {w:.0}px > {SCREEN_W}px"));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "hint bar rows overflow 640px: {failures:?}"
+        );
     }
 }
