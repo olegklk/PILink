@@ -29,7 +29,9 @@ use eframe::egui;
 // bar's `[key]` brackets.
 //
 //   Mac       : Enter (select), Esc (back), Q (page up), Z (page down)
-//   Anbernic  : A    (select), B   (back), L1 (page up), R1 (page down)
+//   Anbernic  : A    (select), B   (back), L2 (page up), R1 (page down)
+//               shoulders: L2/R2 → PageUp, L1/R1 → PageDown (both sides);
+//               in SessionView the d-pad ←/→ also page (see app.rs)
 //
 // The underlying egui key events are platform-agnostic (Enter / Escape /
 // PageUp / PageDown); the device's gptokeyb daemon maps the gamepad buttons
@@ -52,7 +54,7 @@ fn key_back() -> &'static str {
 fn key_page_up() -> &'static str {
     match platform::current() {
         Platform::Mac => "Q",
-        Platform::Anbernic => "L1",
+        Platform::Anbernic => "L2",
     }
 }
 
@@ -226,12 +228,12 @@ impl HintBar {
 
 /// Dashboard hint bar.
 ///   Mac      : [Tab] Switch [Enter] Select [Esc] Exit  (unchanged)
-///   Anbernic : [A] Open   [←→] Tab     [B] Back
+///   Anbernic : [A] Open   [Y] Tab      [B] Back   (←/→ also cycle focus)
 pub fn hint_navigate() -> Vec<HintButton> {
     match platform::current() {
         Platform::Anbernic => vec![
             HintButton::new("A", "Open"),
-            HintButton::new("←→", "Tab"),
+            HintButton::new("Y", "Tab"),
             HintButton::new("B", "Back"),
         ],
         Platform::Mac => vec![
@@ -272,14 +274,15 @@ pub fn hint_scroll_back() -> Vec<HintButton> {
 
 /// SessionView hint bar (with text/prompt input).
 ///   Mac      : [A] Text  [Tab] Model [Esc] Back [Q] pgUp [Z] pgDn  (unchanged)
-///   Anbernic : [A] Prompt [←→] Tab   [L1] PgUp  [R1] PgDn [B] Back
+///   Anbernic : [A] Prompt [Y] Tab    [←] PgUp   [→] PgDn [B] Back
+///              (shoulders L2/R2 = pgUp, L1/R1 = pgDn also work)
 pub fn hint_session_text() -> Vec<HintButton> {
     match platform::current() {
         Platform::Anbernic => vec![
             HintButton::new("A", "Prompt"),
-            HintButton::new("←→", "Tab"),
-            HintButton::new("L1", "PgUp"),
-            HintButton::new("R1", "PgDn"),
+            HintButton::new("Y", "Tab"),
+            HintButton::new("←", "PgUp"),
+            HintButton::new("→", "PgDn"),
             HintButton::new("B", "Back"),
         ],
         Platform::Mac => vec![

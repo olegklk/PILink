@@ -339,8 +339,10 @@ impl App {
         // PageUp / PageDown are the canonical page-navigation keys; on
         // Mac we also accept Q / Z as aliases (Q=pageUp, Z=pageDown) so the
         // on-screen hint bar's `[Q]`/`[Z]` labels match real behaviour.
-        // On Anbernic the device's gptokeyb maps the L1/R1 gamepad buttons
-        // to PageUp/PageDown key codes (see anbernic_setup.md §9.4).
+        // On Anbernic the device's gptokeyb maps the shoulder buttons
+        // L1/R1 → PageDown and L2/R2 → PageUp (top shoulder = pgDn, trigger =
+        // pgUp on both sides — lefty/righty equivalents; see anbernic_setup.md
+        // §9.4). In SessionView the d-pad ←/→ also page (Anbernic only).
         //
         // `submit` (X) is still used by the on-screen keyboard (KeyboardInput
         // mode) to confirm a path. On the NewSession / TextInput screens it is
@@ -402,6 +404,10 @@ impl App {
                         }
                         if left {
                             self.dashboard.cycle_focus_backward(history_count);
+                        }
+                        // Y (Backspace) — same purpose as ←/→: cycle focus.
+                        if clear {
+                            self.dashboard.cycle_focus(history_count);
                         }
                     }
                 }
@@ -633,9 +639,26 @@ impl App {
                 if page_down {
                     self.session_scroll_offset += self.session_page_step;
                 }
+                // Anbernic only: d-pad ←/→ page through the session (in
+                // addition to the shoulder buttons L2/R2 = pgUp, L1/R1 = pgDn).
+                // Mac is unchanged — ←/→ do nothing here.
+                if (left || right)
+                    && crate::platform::current() == crate::platform::Platform::Anbernic
+                {
+                    if left {
+                        self.session_scroll_offset = (self.session_scroll_offset
+                            - self.session_page_step)
+                            .max(0.0);
+                        self.session_auto_scroll_bottom = false;
+                    }
+                    if right {
+                        self.session_scroll_offset += self.session_page_step;
+                    }
+                }
                 // Focus cycling through interactive header zones:
                 //   Mac      : Tab → cycle forward (unchanged)
-                //   Anbernic : → = cycle forward, ← = cycle backward
+                //   Anbernic : Y (Backspace) = cycle forward — ←/→ are
+                //              reserved for session paging now
                 match crate::platform::current() {
                     crate::platform::Platform::Mac => {
                         if tab {
@@ -644,16 +667,9 @@ impl App {
                         }
                     }
                     crate::platform::Platform::Anbernic => {
-                        if right {
+                        if clear {
                             self.session_header_focus =
                                 (self.session_header_focus + 1) % SESSION_HEADER_FOCUS_COUNT;
-                        }
-                        if left {
-                            if self.session_header_focus == 0 {
-                                self.session_header_focus = SESSION_HEADER_FOCUS_COUNT - 1;
-                            } else {
-                                self.session_header_focus -= 1;
-                            }
                         }
                     }
                 }

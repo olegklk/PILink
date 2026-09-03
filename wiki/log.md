@@ -1611,3 +1611,11 @@ RG35XX Pro (H700) имеет мотор, в Rocknix он открывается 
 - **Фикс**: в `draw_session_view` (app.rs) каждый кадр проверяется `should_reengage_auto_scroll(new_offset, content_h, viewport_h)` — egui клампит offset к контенту, поэтому «у низа» == `new_offset >= max_offset` (толеранс 1px). Клавиатура ↓/PageDown и колесо мыши покрываются единым пост-рендер чеком.
 - Поведение: ↑/PageUp по-прежнему отключает following; возврат к низу (даже во время стрима) — включает снова. Короткие сессии (content < viewport) всегда pinned.
 - Тест: `app::message_rendering_tests::test_should_reengage_auto_scroll` (зеркальный паттерн как session_page_slice).
+
+## 2026-08-11 — SessionView paging: d-pad ←/→ + плечи L1/L2/R1/R2
+
+- **pilink.gptk** (port/ и _stage/pilink/): `l1 = pagedown`, `l2 = pageup`, `r1 = pagedown`, `r2 = pageup` — верхнее плечо = pgDn, триггер = pgUp на обеих сторонах (лево-/праворукие). gptokeyb поддерживает l2/r2 напрямую (defaults: l2=home, r2=end).
+- **app.rs SessionView (только Anbernic)**: d-pad ← = pageUp, → = pageDown (в дополнение к плечам); ↑/↓ — по строке как раньше. Mac не изменён.
+- **Переключение зон** (Модель/Thinking в SessionView, фокус в Dashboard) на Anbernic перенесено с ←→ на **Y** (Backspace-канал). ←→ в Dashboard по-прежнему циклят фокус.
+- **hint_bar.rs**: SessionView Anbernic показывает [←] PgUp [→] PgDn (стрелки) + [Y] Tab; метка pgUp на прочих экранах L1→**L2** (R1 pgDn без изменений — L1 дублирует).
+- Сырцы: [[../anbernic_setup.md]] §9.4, [[device_cheatsheet]].

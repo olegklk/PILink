@@ -102,7 +102,7 @@ Build-time: `linux + aarch64` → Anbernic, иначе Mac. Env var имеет �
 | Платформа | Select | Back | pageUp | pageDown |
 |---|---|---|---|---|
 | **Mac** (по умолчанию) | `Enter` | `Esc` | `Q` | `Z` |
-| **Anbernic** | `A` | `B` | `L1` | `R1` |
+| **Anbernic** | `A` | `B` | `L2` | `R1` |
 
 ## Управление (gptokeyb → клавиши)
 
@@ -114,12 +114,19 @@ Build-time: `linux + aarch64` → Anbernic, иначе Mac. Env var имеет �
 | A | Enter / Space | Select / Record / Confirm | `Enter` |
 | B | Escape | Back / Quit app (на Dashboard) | `Esc` |
 | X | X | Send (NewSession) | `X` |
-| Y | Backspace | Clear (с диалогом) | `Y` / `Backspace` |
-| ⇅ / L-stick | ↑↓ | Navigate / Scroll | `↑↓` |
-| L1 | PageUp | pageUp (все списки) | `Q` |
-| R1 | PageDown | pageDown (все списки) | `Z` |
+| Y | Backspace | Tab-цикл зон (SessionView, Dashboard) / Del / Menu | `Y` / `Backspace` |
+| ⇅ / L-stick | ↑↓ | Navigate / Scroll (по строке) | `↑↓` |
+| L1 | PageDown | pageDown (все списки) | `Z` |
+| L2 | PageUp | pageUp (все списки) | `Q` |
+| R1 | PageDown | pageDown (все списки; OSK-режим toggle) | `Z` |
+| R2 | PageUp | pageUp (все списки) | `Q` |
+| ← (SessionView) | ← | **pageUp** (листание сессии) | — |
+| → (SessionView) | → | **pageDown** (листание сессии) | — |
 
 Примечания:
+- Плечи: верхнее (L1/R1) = pgDn, триггер (L2/R2) = pgUp — обе стороны (лево-/праворукие).
+- ← → в SessionView (только Anbernic) — листание страницы; hint bar показывает стрелки.
+- Переключение зон заголовка (SessionView) и фокуса (Dashboard) — **Y** (раньше ←→).
 - pageUp/pageDown **clamp** на границах (стоп на первом/последнем), wrap-around только у построчного `↑↓`.
 - Легенда hint bar автоматически выбирает клавиши по платформе (`PI_LINK_PLATFORM`, см. ниже).
 

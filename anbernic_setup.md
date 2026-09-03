@@ -1,6 +1,6 @@
 # Anbernic RG35XX Pro (ROCKNIX) — подключение по USB к macOS
 
-Дата: 2026-07-16 (обновлено 2026-07-24: §10 перенесён в wiki/ по Karpathy pattern; §1-9 — только настройка устройства)
+Дата: 2026-07-16 (обновлено 2026-07-24: §10 перенесён в wiki/ по Karpathy pattern; обновлено 2026-08-11: §9.4 — новый маппинг плеч L1/L2/R1/R2 + SessionView d-pad paging)
 Хост: MacBook Pro (macOS 26.5.2, Build 25F84)
 Устройство: Anbernic RG35XX Pro, Allwinner H700, aarch64
 Прошивка: ROCKNIX 20260628 nightly, branch `next`, build `1a4caf27922c0d097795de22399e041c353cce8d`
@@ -576,12 +576,22 @@ gptokeyb читает геймпад через evdev и инжектирует 
 a = enter          # start/stop streaming
 b = esc            # exit
 x = x              # clear text (alias)
-y = backspace      # clear text
-up/down = up/down  # scroll text field
-l1 = pageup        # scroll up
-r1 = pagedown      # scroll down
+y = backspace      # clear text / Tab-cycle zones
+up/down = up/down  # scroll text field / line navigation
+l1 = pagedown      # page down (lefty, +SessionView d-pad paging)
+l2 = pageup        # page up (lefty)
+r1 = pagedown      # page down (righty; также OSK-режим toggle)
+r2 = pageup        # page up (righty)
+left = left        # SessionView: page up; Dashboard: focus cycle
+right = right      # SessionView: page down; Dashboard: focus cycle
 start = esc        # exit
 ```
+
+**Изменение 2026-08-11 (SessionView paging):** плечи L1/R1 → pagedown,
+L2/R2 → pageup (верхнее плечо = pgDn, триггер = pgUp — лево-/праворукие).
+В SessionView d-pad ← → pageUp, → → pageDown (показ в hint bar стрелками);
+переключение зон заголовка перенесено на Y (и Y в Dashboard).
+Старое: `l1 = pageup` / `r1 = pagedown`.
 Приложение слушает: `Enter/Space` → trigger, `ArrowUp/Down` → focus, `Backspace` → clear, `X` → clear all, `Esc` → exit.
 
 ### 9.5 Структура порта на устройстве

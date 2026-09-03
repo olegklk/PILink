@@ -6,8 +6,10 @@ b = esc
 x = x
 y = backspace
 
-l1 = pageup
+l1 = pagedown
+l2 = pageup
 r1 = pagedown
+r2 = pageup
 
 up = up
 down = down
