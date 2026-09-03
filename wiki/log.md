@@ -1625,3 +1625,11 @@ RG35XX Pro (H700) имеет мотор, в Rocknix он открывается 
 - **hint_bar.rs**: `key_page_up()` → `"L2/R2"`, `key_page_down()` → `"L1/R1"` (Anbernic) — обе пары плеч на обеих сторонах; действует на всех экранах с pgUp/pgDn (hint_select_back, hint_voice, hint_text, hint_scroll_back).
 - Регресс-тест `hint_bar::width_tests` (`anbernic_bars_fit_640px`, `mac_bars_fit_640px`): меряет фактическую ширину строки hint bar через egui layout_job с реальным шрифтом (F77 Minecraft, UiFont, 18px) против 640px. Ширины Anbernic: hint_voice 636px (самый tight), hint_select_back 583px, hint_session_text 542px — все влезают. Тест ловит переполнение при будущих сменах меток.
 - Приём замера: сумма галий `[key]`+label + HINT_BAR_BUTTON_GAP(14)/KEY_LABEL_GAP(4)/PADDING_H(10×2) — та же арифметика, что в `show_inner`.
+
+## 2026-09-03 — Сессии не зависят от клиента: detach без abort + никогда не останавливать харнесы
+
+- **Баг**: при переключении проекта (B → ProjectSelector → другой проект) `connect_by_cwd` вызывал `close_session()` → `cancel()` → клиент отправлял старому харнесу `{"type":"abort"}` — агент turn на Mac убивался. Харнес сам persistent («keep the session alive»), убийца был только наш собственный abort.
+- **Фикс**: новый `PiRpcClient::detach_session()` — финализирует локальный display-стейт БЕЗ abort-фрейма; `connect_by_cwd` использует его. Подписка relay на события переживает дисконнект — при reattach стриминг возобновляется.
+- **Exit**: `stop_harness_on_exit` удалён целиком (поле ProjectConfig, пункт Settings, цикл stop при выходе). Харнесы никогда не останавливаются при выходе из приложения; ручная остановка — Y → Manage → Stop.
+- Регресс-тест: `session::tests::detach_session_does_not_abort` (detach не трогает DisplayState — cancel поставил бы Cancelled + слал бы abort).
+- Wiki: [[project_manager]], [[project_selector_ui]], [[pi_link_architecture]].

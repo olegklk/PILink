@@ -88,7 +88,7 @@ enum Dialog {
         target: InputMenuTarget,
     },
     /// Global settings menu (Tab on Mac, Select on Anbernic).
-    /// Contains: stop-harness-on-exit toggle, Theme (disabled), Host IP (info).
+    /// Contains: Theme (disabled), Host IP (info).
     Settings {
         menu: context_menu::ContextMenu,
     },
@@ -830,25 +830,22 @@ impl App {
                     crate::platform::Platform::Anbernic => submit,
                 };
                 if settings_open {
-                    // Start cursor on the first enabled item (Stop harness on exit).
+                    // Start cursor on the first enabled item.
                     self.dialog = Dialog::Settings {
                         menu: context_menu::ContextMenu::with_cursor(0),
                     };
                 }
 
                 // B = exit (only makes sense if a default project is set).
-                // On exit, stop every harness this app spawned if the lifecycle
-                // toggle is on, so a normal exit leaves no orphan relays.
+                // Harnesses are NEVER stopped on exit: sessions run on the Mac
+                // (persistent dispatcher) and are independent of this client —
+                // they keep working after the app (or the handheld) is gone.
+                // A specific harness can still be stopped explicitly via
+                // ProjectSelector → Y → Manage → Stop harness.
                 if back && self.project_manager.current_project_path().is_some() {
-                    eprintln!("[PI Link] exit from project selector");
-                    if self.project_manager.stop_harness_on_exit() {
-                        // Ask the dispatcher to stop every harness it manages.
-                        if let Some(list) = self.rpc.dispatcher_harness_list() {
-                            for (cwd, _) in list {
-                                self.rpc.stop_harness(&cwd);
-                            }
-                        }
-                    }
+                    eprintln!(
+                        "[PI Link] exit from project selector (harnesses keep running)"
+                    );
                     kill_stt_server();
                     std::process::exit(0);
                 }
@@ -1588,13 +1585,10 @@ impl App {
                 }
             }
             Dialog::Settings { .. } => {
-                let stop_on_exit = self.project_manager.stop_harness_on_exit();
                 let host_ip = self.rpc.dispatcher_endpoint();
                 let host_ip_label = format!("Host IP: {}", host_ip);
 
                 let items = vec![
-                    context_menu::MenuItem::new("Stop harness on exit", true)
-                        .with_checked(stop_on_exit),
                     context_menu::MenuItem::new("Theme", false),
                     context_menu::MenuItem::new(&host_ip_label, false),
                 ];
@@ -1606,24 +1600,11 @@ impl App {
                         context_menu::MenuAction::Cancelled => {
                             self.dialog = Dialog::None;
                         }
-                        context_menu::MenuAction::Selected(idx) => {
-                            match idx {
-                                0 => {
-                                    // Toggle stop-harness-on-exit lifecycle (persisted).
-                                    // Keep the menu open so user can see the new checkmark state.
-                                    let on = !self.project_manager.stop_harness_on_exit();
-                                    self.project_manager.set_stop_harness_on_exit(on);
-                                    eprintln!("[PI Link] stop_harness_on_exit = {}", on);
-                                    // Don't close the dialog — user sees updated checkmark.
-                                }
-                                _ => {
-                                    // Theme / Host IP are disabled — shouldn't be selectable,
-                                    // but close the menu just in case.
-                                    self.dialog = Dialog::None;
-                                }
-                            }
+                        _ => {
+                            // Theme / Host IP are disabled — shouldn't be selectable,
+                            // but close the menu just in case.
+                            self.dialog = Dialog::None;
                         }
-                        context_menu::MenuAction::None => {}
                     }
                 }
             }

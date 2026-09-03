@@ -1140,6 +1140,26 @@ impl PiRpcClient {
         self.loading_history = false;
     }
 
+    /// Detach from the current session WITHOUT aborting the agent turn.
+    ///
+    /// Used when switching projects: the PI agent keeps working on the Mac
+    /// (persistent harness) whether or not a client is attached, so the
+    /// switch must NOT send `abort` to the old harness — only local display
+    /// state is finalized and cleared. The old harness keeps streaming into
+    /// the void; on reattach live events resume via the persistent
+    /// subscription in the relay.
+    pub fn detach_session(&mut self) {
+        self.finalize_streaming();
+        self.current_session = None;
+        self.view_mode = false;
+        self.pending_prompt = None;
+        self.streaming_text.clear();
+        self.streaming_active = false;
+        self.assistant_msg_idx = None;
+        self.pending_session_load = None;
+        self.loading_history = false;
+    }
+
     /// Handshake status for the UI. Two-phase startup:
     ///
     ///   1. ConnectingRelay — TCP handshake with relay (fast, <1s on local)
@@ -1481,7 +1501,11 @@ impl PiRpcClient {
         };
 
         // 2. Point the client at the harness and connect.
-        self.close_session();
+        //
+        // Detach (NOT close): the previous project's agent turn must keep
+        // running on the Mac — sending `abort` here would kill an in-flight
+        // turn on the old project every time the user switches projects.
+        self.detach_session();
         self.stream = None;
         self.read_buf.clear();
         self.init_sent = false;
@@ -3564,6 +3588,38 @@ mod tests {
         assert!(
             rpc.stream.is_none(),
             "must not have connected without a dispatcher"
+        );
+    }
+
+    /// Regression: switching projects must NOT send `abort` to the old
+    /// harness — the agent turn on the Mac keeps running regardless of the
+    /// client. We can't spin a real harness here, so assert at the state
+    /// level: detach_session (used by connect_by_cwd) finalizes streaming
+    /// display WITHOUT touching DisplayState (close_session → cancel →
+    /// DisplayState::Cancelled + outgoing abort frame).
+    #[test]
+    fn detach_session_does_not_abort() {
+        let mut rpc = PiRpcClient::with_config(RpcConfig {
+            host: "127.0.0.1".to_string(),
+            port: 1,
+            pi_cmd: String::new(),
+        });
+        // Simulate an in-flight streaming turn.
+        rpc.streaming_active = true;
+        rpc.streaming_text = "partial answer".to_string();
+        rpc.display_state = DisplayState::AssistantText;
+
+        rpc.detach_session();
+
+        assert!(!rpc.streaming_active, "streaming display must be finalized");
+        assert!(rpc.current_session.is_none(), "local session cleared");
+        // The key assertion: DisplayState is untouched by detach —
+        // close_session/cancel would have set it to Cancelled (and sent
+        // an abort frame to the harness).
+        assert_eq!(
+            rpc.display_state,
+            DisplayState::AssistantText,
+            "detach must not cancel/abort the in-flight turn"
         );
     }
 

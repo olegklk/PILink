@@ -47,12 +47,15 @@ ProjectManager::display_path(path)      → String   // replace $HOME with ~
 {
   "default_project": "/Users/oleg/Projects/PIAssistent",
   "recent_projects": ["..."],
-  "stop_harness_on_exit": true,
   "project_models": {
     "/Users/oleg/Projects/PIAssistent": "anthropic:claude-sonnet-4-20250514"
   }
 }
 ```
+
+> ⚠ Поле `stop_harness_on_exit` удалено (2026-09-03): харнесы никогда не
+> останавливаются при выходе — сессии живут на Mac независимо от клиента.
+> Старые config.json с этим полем парсятся без ошибок (поле игнорируется).
 
 При выборе модели в Dashboard/SessionView → `set_model_for_project()`. При подключении к проекту → `model_for_project()` → `pending_model_restore` → `set_model()` после handshake.
 
@@ -63,6 +66,18 @@ ProjectManager::display_path(path)      → String   // replace $HOME with ~
 Если пользователь вернулся из Dashboard в ProjectSelector и выбрал **тот же** проект, `connect_by_cwd` пропускает переподключение (fast-path). Проверка: `project_path == cwd && state == Connected`. Существующее TCP-соединение с реле и история сессий сохраняются — переход в Dashboard мгновенный.
 
 Если соединение в состоянии Error/Disconnected — срабатывает полный reconnect как раньше.
+
+### 🔄 Смена проекта = detach без abort
+
+> Обновлено 2026-09-03.
+
+При переключении на **другой** проект `connect_by_cwd` вызывает **`detach_session()`**, а не `close_session()`: локальный display-стейт финализируется, но **`{"type":"abort"}` старому харнесу НЕ отправляется** — агент продолжает работать на Mac независимо от клиента (persistent harness + подписка на события в relay переживают дисконнект; при reattach стриминг возобновляется автоматически).
+
+Регресс-тест: `session::tests::detach_session_does_not_abort`.
+
+> ⚠ Историческая справка (legacy `pi_relay.py`, one-PI-per-connection): смена
+> проекта требовала обрыва TCP. С TS-dispatcher (persistent harness per cwd)
+> это не так — харнес живёт отдельно от клиентского соединения.
 
 ### ⚠ Смена проекта = переподключение к релею
 

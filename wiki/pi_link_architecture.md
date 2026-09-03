@@ -126,7 +126,7 @@ Relay разбит на примитивы `_spawn_pi` / `_flush_leftover_and_sc
   - `harness_status(cwd)` — статус через dispatcher.
   - `poll()` авто-коннект **гейтится** `project_path.is_some()`.
 - **UI (app.rs)**: project selector показывает ● (зелёный, harness работает) / ○ (серый) перед каждой строкой — статусы кэшируются из `dispatcher_harness_list` (throttle ~1.5с). Если dispatcher недоступен — красный баннер «✗ PI dispatcher not running — start it on the host: python3 _stage/relay/pi_dispatcher.py --port N». Выбор проекта → `connect_by_cwd`. Хидер показывает `exit:stop`/`exit:keep`.
-- **Lifecycle**: `stop_harness_on_exit: bool` (default true) в `ProjectConfig` (`~/.pi-link/config.json`). Tab в project selector = toggle. B/Esc (выход) → если toggle on, `dispatcher_harness_list` + `stop_harness` для каждого harness-а (через dispatcher). Y в project selector = `stop_harness` для проекта под курсором.
+- **Lifecycle**: с 2026-09-03 харнесы **никогда не останавливаются** при выходе из приложения — сессии работают на Mac (persistent dispatcher) и не зависят от клиента. Поле `stop_harness_on_exit` удалено из `ProjectConfig`. Y в project selector = ручной `stop_harness` для проекта под курсором.
 - **Hint bar** (`hint_project()`): Navigate / Select / Stop(Y) / ExitTgl(Tab) / Back.
 - **Тест** (`connect_by_cwd_errors_when_dispatcher_unreachable`): без dispatcher `connect_by_cwd` ставит `Error("dispatcher not running")` и не подключается.
 
