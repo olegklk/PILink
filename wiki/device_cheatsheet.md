@@ -21,8 +21,8 @@ source: ../anbernic_setup.md (raw)
 | Mac интерфейс | `en13` |
 | IPv6 link-local | `fe80::2%en13` |
 | IPv4 статика | `192.168.44.2/24` (DHCP раздаёт Mac-у) |
-| WiFi IP | `192.168.1.209` |
-| SSH команда | `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_anbernic root@192.168.1.209` |
+| WiFi IP | **динамический (DHCP)** — сменился с 192.168.1.209; надёжно: `dns-sd -G v4 H700.local` (mDNS инстанс `H700`, `_ssh._tcp`), текущий был `192.168.31.94` |
+| SSH команда | `ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_anbernic root@H700.local` (или по актуальному IP) |
 | Ключ | `~/.ssh/id_ed25519_anbernic` (без passphrase) |
 | Пароль | `rocknix` |
 | Директория порта | `/storage/roms/ports/pilink/` |
