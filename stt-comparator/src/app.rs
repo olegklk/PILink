@@ -197,6 +197,14 @@ pub struct App {
     /// Tab cycles through interactive zones. Default is "none" — no cell is
     /// pre-highlighted when entering SessionView.
     session_header_focus: usize,
+    /// When Some, Mode::KeyboardInput is editing a dictated message
+    /// (NewSession / FollowUp) instead of a project path. Entered via the
+    /// InputActions menu → "Edit"; the VoiceInput widget (with its STT
+    /// engine) is stashed in `osk_stashed_voice_input` while the OSK owns
+    /// the text, and restored on cancel.
+    osk_edit_target: Option<InputMenuTarget>,
+    /// VoiceInput stashed while the on-screen keyboard edits its text.
+    osk_stashed_voice_input: Option<VoiceInput>,
 }
 
 impl App {
@@ -247,6 +255,8 @@ impl App {
             dirs_synced: false,
             status_images: None,
             session_header_focus: SESSION_HEADER_FOCUS_NONE,
+            osk_edit_target: None,
+            osk_stashed_voice_input: None,
         }
     }
 
@@ -949,21 +959,29 @@ impl App {
                         self.osk_state.delete_before_cursor();
                     }
 
-                    // X = open context menu (Send / Clear)
+                    // X = open context menu. In message-editing mode the
+                    // target is the screen we came from (Send uses the OSK
+                    // text); otherwise it's the path keyboard.
                     if submit {
                         self.dialog = Dialog::InputActions {
                             menu: context_menu::ContextMenu::new(),
-                            target: InputMenuTarget::KeyboardPath,
+                            target: self.osk_edit_target.unwrap_or(InputMenuTarget::KeyboardPath),
                         };
                     }
 
-                    // B = save draft and return to ProjectSelector
+                    // B = leave the keyboard screen.
+                    //   message-editing → back to the voice input screen
+                    //   path mode       → save draft, ProjectSelector
                     if back {
                         self.osk_state.cancel_a_press();
-                        if !self.osk_state.text().is_empty() {
+                        if self.osk_edit_target.is_some() {
+                            self.cancel_osk_edit();
+                        } else if !self.osk_state.text().is_empty() {
                             self.path_draft = Some(self.osk_state.text().to_string());
+                            self.mode = Mode::ProjectSelector;
+                        } else {
+                            self.mode = Mode::ProjectSelector;
                         }
-                        self.mode = Mode::ProjectSelector;
                     }
                 } else {
                     // ── KEYBOARD MODE: default ─────────────────────────────
@@ -1029,21 +1047,26 @@ impl App {
                         self.osk_state.backspace();
                     }
 
-                    // X = open context menu (Send / Clear)
+                    // X = open context menu — same target logic as edit mode
+                    // above (message-editing vs path keyboard).
                     if submit {
                         self.dialog = Dialog::InputActions {
                             menu: context_menu::ContextMenu::new(),
-                            target: InputMenuTarget::KeyboardPath,
+                            target: self.osk_edit_target.unwrap_or(InputMenuTarget::KeyboardPath),
                         };
                     }
 
-                    // B = save draft and return to ProjectSelector
+                    // B = leave the keyboard screen (see edit-mode branch).
                     if back {
                         self.osk_state.cancel_a_press();
-                        if !self.osk_state.text().is_empty() {
+                        if self.osk_edit_target.is_some() {
+                            self.cancel_osk_edit();
+                        } else if !self.osk_state.text().is_empty() {
                             self.path_draft = Some(self.osk_state.text().to_string());
+                            self.mode = Mode::ProjectSelector;
+                        } else {
+                            self.mode = Mode::ProjectSelector;
                         }
-                        self.mode = Mode::ProjectSelector;
                     }
                 }
             }
@@ -1233,6 +1256,72 @@ impl App {
         self.text_followup_buffer.clone().unwrap_or_default()
     }
 
+    /// Text currently being edited on the on-screen keyboard.
+    /// In OSK edit mode the text lives in `osk_state`; otherwise it falls
+    /// back to the voice-input buffers via the per-target getter.
+    fn osk_editing_text(&self, target: InputMenuTarget) -> String {
+        if self.osk_edit_target.is_some() {
+            self.osk_state.text().to_string()
+        } else {
+            match target {
+                InputMenuTarget::NewSession => self.current_input_text(),
+                InputMenuTarget::FollowUp => self.current_text_input_text(),
+                InputMenuTarget::KeyboardPath => self.osk_state.text().to_string(),
+            }
+        }
+    }
+
+    /// Switch to Mode::KeyboardInput prefilled with `text`, in edit mode
+    /// (cursor in the text field). Used by the InputActions → Edit item:
+    /// dictated text becomes editable with the on-screen keyboard.
+    fn begin_osk_edit(&mut self, text: String) {
+        self.osk_state.clear();
+        if !text.is_empty() {
+            for ch in text.chars() {
+                self.osk_state.insert_at_cursor(ch);
+            }
+        }
+        // Start with the cursor in the text — that's the point of "Edit".
+        // (clear() resets to grid mode; toggle_mode places the cursor at end.)
+        if !self.osk_state.is_editing() {
+            self.osk_state.toggle_mode();
+        }
+        self.text_edit_needs_focus = false;
+        self.mode = Mode::KeyboardInput;
+    }
+
+    /// Leave OSK message-editing without sending: restore the edited text
+    /// into the voice-input screen it came from (stashed VoiceInput keeps
+    /// its STT engine — no reload on return).
+    fn cancel_osk_edit(&mut self) {
+        let text = self.osk_state.text().to_string();
+        let target = self.osk_edit_target.take();
+        self.osk_state.clear();
+        match target {
+            Some(InputMenuTarget::NewSession) => {
+                let mut vi = self
+                    .osk_stashed_voice_input
+                    .take()
+                    .unwrap_or_else(VoiceInput::new);
+                vi.text_buffer = text.clone();
+                self.new_session_input = Some(vi);
+                self.text_input_buffer = Some(text);
+                self.mode = Mode::NewSession;
+            }
+            Some(InputMenuTarget::FollowUp) => {
+                let mut vi = self
+                    .osk_stashed_voice_input
+                    .take()
+                    .unwrap_or_else(VoiceInput::new);
+                vi.text_buffer = text.clone();
+                self.text_input = Some(vi);
+                self.text_followup_buffer = Some(text);
+                self.mode = Mode::TextInput;
+            }
+            _ => {}
+        }
+    }
+
     // ── rendering ───────────────────────────────────────────────────────
 
     fn draw_dialog(&mut self, ctx: &egui::Context) {
@@ -1344,18 +1433,30 @@ impl App {
 
                 match action {
                     context_menu::MenuAction::Cancelled => {
-                        // Return to TextInput so user can edit or discard
-                        self.text_input = Some(VoiceInput::new_with_text(&pending_text));
-                        self.text_followup_buffer = Some(pending_text);
-                        self.text_edit_needs_focus = true;
-                        self.mode = Mode::TextInput;
-                        self.dialog = Dialog::None;
+                        if self.osk_edit_target.is_some() {
+                            // Came from OSK message-editing — restore the
+                            // edited text into the voice screen it came from.
+                            self.cancel_osk_edit();
+                            self.dialog = Dialog::None;
+                        } else {
+                            // Return to TextInput so user can edit or discard
+                            self.text_input = Some(VoiceInput::new_with_text(&pending_text));
+                            self.text_followup_buffer = Some(pending_text);
+                            self.text_edit_needs_focus = true;
+                            self.mode = Mode::TextInput;
+                            self.dialog = Dialog::None;
+                        }
                     }
                     context_menu::MenuAction::Selected(idx) => {
                         // Drop the input
                         if let Some(mut vi) = self.text_input.take() {
                             vi.kill_server();
                         }
+                        if let Some(mut vi) = self.osk_stashed_voice_input.take() {
+                            vi.kill_server();
+                        }
+                        self.osk_edit_target = None;
+                        self.osk_state.clear();
                         self.text_followup_buffer = None;
                         self.text_edit_needs_focus = false;
 
@@ -1398,16 +1499,30 @@ impl App {
                     context_menu::MenuAction::None => {}
                 }
             }
-            // Input actions menu (Clear / Send) opened from NewSession / TextInput.
+            // Input actions menu (Clear / Send / Edit) opened from NewSession /
+            // TextInput / OSK message-editing.
             Dialog::InputActions { .. } => {
-                let items = vec![
-                    context_menu::MenuItem::new("Send", true),
-                    context_menu::MenuItem::new("Clear", true),
-                ];
-                // Copy the target out (Copy enum) before mutably borrowing `menu`.
                 let target = match self.dialog {
                     Dialog::InputActions { target, .. } => target,
                     _ => unreachable!(),
+                };
+                // "Edit" opens the on-screen keyboard with the dictated text
+                // (NewSession / FollowUp only; hidden when we're ALREADY in
+                // OSK message-editing — then it's Send / Clear only).
+                let items = match target {
+                    InputMenuTarget::NewSession | InputMenuTarget::FollowUp
+                        if self.osk_edit_target.is_none() =>
+                    {
+                        vec![
+                            context_menu::MenuItem::new("Send", true),
+                            context_menu::MenuItem::new("Clear", true),
+                            context_menu::MenuItem::new("Edit", true),
+                        ]
+                    }
+                    _ => vec![
+                        context_menu::MenuItem::new("Send", true),
+                        context_menu::MenuItem::new("Clear", true),
+                    ],
                 };
                 if let Dialog::InputActions { ref mut menu, .. } = self.dialog {
                     let action = menu.show(ctx, "Input", &items, ACCENT, 240.0);
@@ -1421,12 +1536,19 @@ impl App {
                                     // Send
                                     match target {
                                         InputMenuTarget::NewSession => {
-                                            let current_text = self.current_input_text();
+                                            let current_text = self.osk_editing_text(target);
                                             if !current_text.is_empty() {
                                                 if let Some(mut vi) = self.new_session_input.take()
                                                 {
                                                     vi.kill_server();
                                                 }
+                                                if let Some(mut vi) =
+                                                    self.osk_stashed_voice_input.take()
+                                                {
+                                                    vi.kill_server();
+                                                }
+                                                self.osk_edit_target = None;
+                                                self.osk_state.clear();
                                                 self.text_input_buffer = None;
                                                 self.text_edit_needs_focus = false;
                                                 self.rpc.start_session(&current_text);
@@ -1439,7 +1561,7 @@ impl App {
                                             }
                                         }
                                         InputMenuTarget::FollowUp => {
-                                            let current_text = self.current_text_input_text();
+                                            let current_text = self.osk_editing_text(target);
                                             if !current_text.is_empty() {
                                                 let agent_working = self.rpc.current_session()
                                                     .map(|s| s.status == crate::session::SessionStatus::Working)
@@ -1454,6 +1576,13 @@ impl App {
                                                     if let Some(mut vi) = self.text_input.take() {
                                                         vi.kill_server();
                                                     }
+                                                    if let Some(mut vi) =
+                                                        self.osk_stashed_voice_input.take()
+                                                    {
+                                                        vi.kill_server();
+                                                    }
+                                                    self.osk_edit_target = None;
+                                                    self.osk_state.clear();
                                                     self.text_followup_buffer = None;
                                                     self.text_edit_needs_focus = false;
                                                     // If in view mode (relay), switch PI to this session first.
@@ -1530,7 +1659,17 @@ impl App {
                                     // Clear
                                     match target {
                                         InputMenuTarget::NewSession => {
-                                            if crate::platform::current()
+                                            if self.osk_edit_target.is_some() {
+                                                // OSK message-editing: clear the
+                                                // keyboard text + stashed buffer.
+                                                self.osk_state.clear();
+                                                if let Some(ref mut vi) =
+                                                    self.osk_stashed_voice_input
+                                                {
+                                                    vi.clear_all();
+                                                }
+                                                self.text_input_buffer = None;
+                                            } else if crate::platform::current()
                                                 == crate::platform::Platform::Anbernic
                                             {
                                                 // Anbernic: switch to voice input
@@ -1551,7 +1690,15 @@ impl App {
                                             }
                                         }
                                         InputMenuTarget::FollowUp => {
-                                            if crate::platform::current()
+                                            if self.osk_edit_target.is_some() {
+                                                self.osk_state.clear();
+                                                if let Some(ref mut vi) =
+                                                    self.osk_stashed_voice_input
+                                                {
+                                                    vi.clear_all();
+                                                }
+                                                self.text_followup_buffer = None;
+                                            } else if crate::platform::current()
                                                 == crate::platform::Platform::Anbernic
                                             {
                                                 // Anbernic: switch to voice input
@@ -1574,6 +1721,31 @@ impl App {
                                         InputMenuTarget::KeyboardPath => {
                                             self.osk_state.clear();
                                         }
+                                    }
+                                    self.dialog = Dialog::None;
+                                }
+                                2 => {
+                                    // Edit — switch to the on-screen keyboard
+                                    // (edit mode) with the dictated text loaded.
+                                    // The VoiceInput widget is stashed so its STT
+                                    // engine survives (no reload on return).
+                                    match target {
+                                        InputMenuTarget::NewSession => {
+                                            let text = self.current_input_text();
+                                            self.osk_stashed_voice_input =
+                                                self.new_session_input.take();
+                                            self.text_input_buffer = Some(text.clone());
+                                            self.osk_edit_target = Some(target);
+                                            self.begin_osk_edit(text);
+                                        }
+                                        InputMenuTarget::FollowUp => {
+                                            let text = self.current_text_input_text();
+                                            self.osk_stashed_voice_input = self.text_input.take();
+                                            self.text_followup_buffer = Some(text.clone());
+                                            self.osk_edit_target = Some(target);
+                                            self.begin_osk_edit(text);
+                                        }
+                                        InputMenuTarget::KeyboardPath => {}
                                     }
                                     self.dialog = Dialog::None;
                                 }
@@ -2612,21 +2784,31 @@ impl App {
                 bottom: PANEL_MARGIN_BOTTOM,
             }))
             .show(ctx, |ui| {
-                // Header shows language + mode.
+                // Header shows screen + language + mode.
                 let lang_str = self.osk_state.lang().label();
                 let mode_str = if self.osk_state.is_editing() {
                     "Edit"
                 } else {
                     "Keyboard"
                 };
-                ScreenHeader::new(&format!("Add Project · {} · {}", lang_str, mode_str))
+                let screen_str = if self.osk_edit_target.is_some() {
+                    "Edit Text"
+                } else {
+                    "Add Project"
+                };
+                ScreenHeader::new(&format!("{} · {} · {}", screen_str, lang_str, mode_str))
                     .draw(ui, &self.rpc);
                 ui.add_space(SECTION_SPACING_Y);
 
                 let editing = self.osk_state.is_editing();
 
                 // ── Input field: fixed height = MAX_VISIBLE_LINES × line_h ─────
-                let font_size_input = if self.osk_state.is_editing() {
+                // Message editing keeps the 1x font so 3+ lines of dictated
+                // text fit above the keyboard; path editing keeps its 3x
+                // comfort font.
+                let font_size_input = if self.osk_edit_target.is_some() {
+                    FONTS.ui.main_size()
+                } else if self.osk_state.is_editing() {
                     FONTS.ui.main_size() * 3.0
                 } else {
                     FONTS.ui.main_size()
@@ -2645,11 +2827,17 @@ impl App {
                 self.osk_state.update_visual_scroll();
 
                 // Dynamic field height: 1 line initially, grows up to MAX_VISIBLE_LINES.
+                // Message editing: minimum 3 lines so the dictated text is readable.
                 let total_vlines = self.osk_state.visual_lines().len();
                 let visible_vlines = if total_vlines == 0 {
                     1
                 } else {
                     cmp::min(total_vlines, MAX_VISIBLE_LINES)
+                };
+                let visible_vlines = if self.osk_edit_target.is_some() {
+                    visible_vlines.max(3)
+                } else {
+                    visible_vlines
                 };
                 let field_h = visible_vlines as f32 * line_h;
 
@@ -2739,7 +2927,9 @@ impl App {
                             ui.painter().text(
                                 egui::pos2(rect.min.x, rect.center().y),
                                 egui::Align2::LEFT_CENTER,
-                                if editing {
+                                if self.osk_edit_target.is_some() {
+                                    "(edit with keyboard below)"
+                                } else if editing {
                                     "(edit empty text)"
                                 } else {
                                     "(type path with keyboard below)"

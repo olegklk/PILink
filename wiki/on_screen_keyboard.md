@@ -137,3 +137,22 @@ Row 4: ~ [space] [DEL] [RU]       ← кнопка показывает теку
 - [[project_selector_ui]] — экран выбора проекта, навигация, авто-обнаружение
 - [[ui_components]] — переиспользуемые компоненты UI (HintBar, CursorList, OskState)
 - [[pi_rpc_protocol]] — валидация пути через dispatcher
+
+## Edit Text — редактирование надиктованного сообщения (2026-09-03)
+
+Экран ввода (NewSession / follow-up в SessionView) не позволял править надиктованный STT текст. Решение: пункт **Edit** в меню InputActions (Send/Clear/**Edit**).
+
+**Механика** (`app.rs`):
+- `osk_edit_target: Option<InputMenuTarget>` (NewSession/FollowUp) — признак «OSK правит сообщение, а не путь».
+- `osk_stashed_voice_input: Option<VoiceInput>` — VoiceInput со своим STT-движком прячется на время редактирования; при возврате движок жив (без перезагрузки модели 45с), `text_buffer` получает отредактированный текст.
+- `begin_osk_edit(text)`: osk_state.clear() → посимвольный `insert_at_cursor` → `toggle_mode()` (сразу режим InputEdit, курсор в конце текста) → `Mode::KeyboardInput`.
+- `cancel_osk_edit()`: B на клавиатуре — текст возвращается в голосовой экран (text_buffer + буфер), режим прежний.
+- **Send из edit-режима**: `osk_editing_text(target)` читает `osk_state.text()`; stash убивается; отправка штатная (start_session / send_message_smart / steer-развилка).
+- **Clear из edit-режима**: чистит osk текст + stash text_buffer (остаёмся на клавиатуре).
+- Item «Edit» скрыт, когда уже находимся в OSK-редактировании (меню из OSK = Send/Clear).
+- Steer/FollowUp развилка: pending_text берётся из osk-текста; Cancel → `cancel_osk_edit()`, Selected → stash cleanup.
+
+**Отрисовка** (`draw_keyboard_input`): заголовок «Edit Text · Lang · Mode» (вместо «Add Project»); в edit-режиме сообщения шрифт 1x (не 3x как у пути) → строка ~29px; поле минимум **3 строки** (`visible_vlines.max(3)`), динамика до MAX_VISIBLE_LINES=5. Placeholder «(edit with keyboard below)».
+
+**Управление**: X/Submit — меню (Send/Clear); R1 — grid↔edit; Y — DEL; B — отмена редактирования (возврат на голосовой экран); A — вставка символа (long-press — uppercase).
+
