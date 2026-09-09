@@ -113,18 +113,40 @@ static STT_SERVER: OnceLock<Mutex<ServerState>> = OnceLock::new();
 
 fn spawn_server_process() -> ServerState {
     let log_path = "/tmp/pilink_ws_server.log";
+    let mut args: Vec<String> = vec![
+        format!("--port={}", SERVER_PORT),
+        "--num-work-threads=2".into(),
+        format!("--tokens={}", model_tokens()),
+        format!("--encoder={}", model_encoder()),
+        format!("--decoder={}", model_decoder()),
+        format!("--joiner={}", model_joiner()),
+        "--max-batch-size=2".into(),
+        "--loop-interval-ms=10".into(),
+        format!("--log-file={}", log_path),
+    ];
+    // Hotwords (contextual biasing из Verba): ASR biases к произношениям
+    // аббревиатур. ВЫКЛ по умолчанию — modified_beam_search в ~2-3 раза
+    // медленнее greedy на слабом CPU Anbernic. Включать: PILINK_HOTWORDS=1.
+    // Если сервер не знает флагов (старый бинарник) — упадёт при старте,
+    // STT перейдёт в Failed; снимите переменную окружения.
+    if std::env::var("PILINK_HOTWORDS").map(|v| v != "0").unwrap_or(false) {
+        const HW_PATH: &str = "/tmp/pilink_hotwords.txt";
+        match crate::abbreviations::write_hotwords_file(HW_PATH) {
+            Ok(()) => {
+                args.push("--decoding-method=modified_beam_search".into());
+                args.push(format!("--hotwords-file={HW_PATH}"));
+                args.push("--hotwords-score=2.0".into());
+                args.push("--modeling-unit=bpe".into());
+                args.push(format!("--bpe-vocab={}", model_tokens()));
+                eprintln!("[STT] hotwords включены: {HW_PATH} (modified_beam_search)");
+            }
+            Err(e) => {
+                eprintln!("[STT] hotwords отключены: {e}");
+            }
+        }
+    }
     match Command::new(BIN_WS)
-        .args([
-            format!("--port={}", SERVER_PORT),
-            "--num-work-threads=2".into(),
-            format!("--tokens={}", model_tokens()),
-            format!("--encoder={}", model_encoder()),
-            format!("--decoder={}", model_decoder()),
-            format!("--joiner={}", model_joiner()),
-            "--max-batch-size=2".into(),
-            "--loop-interval-ms=10".into(),
-            format!("--log-file={}", log_path),
-        ])
+        .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

@@ -27,6 +27,12 @@ pub struct VoiceInput {
     scroll: f32,
     max_scroll: f32,
     user_scrolled: bool,
+    /// Cached post-processed engine text (Вариант D: live formatting).
+    /// Recomputed only when engine_text changes, not every frame.
+    cached_display: String,
+    /// The raw engine_text that was last processed into cached_display.
+    /// Compared by content to detect ASR reformulations of the same length.
+    cached_raw: String,
 }
 
 impl VoiceInput {
@@ -38,6 +44,8 @@ impl VoiceInput {
             scroll: 0.0,
             max_scroll: 0.0,
             user_scrolled: false,
+            cached_display: String::new(),
+            cached_raw: String::new(),
         }
     }
 
@@ -64,6 +72,8 @@ impl VoiceInput {
                 self.stt.start_listening();
                 self.scroll = 0.0;
                 self.user_scrolled = false;
+                self.cached_display.clear();
+                self.cached_raw.clear();
             }
             _ => {}
         }
@@ -73,12 +83,19 @@ impl VoiceInput {
     pub fn stop(&mut self) {
         if self.stt.phase == SttPhase::Listening {
             self.stt.stop_listening();
-            let new_text = self.stt.flush_text();
-            if !new_text.is_empty() {
-                if !self.text_buffer.is_empty() && !self.text_buffer.ends_with(' ') {
-                    self.text_buffer.push(' ');
+            let raw = self.stt.flush_text();
+            if !raw.is_empty() {
+                // Постобработка (порт из Verba): голосовые команды, числа,
+                // даты, аббревиатуры, капитализация. Выключается
+                // PILINK_TEXTPROC=0. Стоимость ≈ 0 даже на Anbernic.
+                let tp = crate::text_processor::TextProcessor::shared();
+                let new_text = if tp.enabled { tp.process(&raw) } else { raw };
+                if !new_text.trim().is_empty() {
+                    if !self.text_buffer.is_empty() && !self.text_buffer.ends_with(' ') {
+                        self.text_buffer.push(' ');
+                    }
+                    self.text_buffer.push_str(&new_text);
                 }
-                self.text_buffer.push_str(&new_text);
             }
         }
     }
@@ -99,6 +116,8 @@ impl VoiceInput {
         self.scroll = 0.0;
         self.max_scroll = 0.0;
         self.user_scrolled = false;
+        self.cached_display.clear();
+        self.cached_raw.clear();
     }
 
     pub fn scroll(&mut self, delta: f32) {
@@ -179,6 +198,20 @@ impl VoiceInput {
             st.full_text()
         };
 
+        // Live post-processing with cache: recompute only when engine_text
+        // content changes (not every frame).  This gives the user formatted text
+        // (punctuation, numbers, abbreviations) in real time during recording.
+        // Compare by content, not length — ASR can reformulate same-length text.
+        if engine_text != self.cached_raw {
+            let tp = crate::text_processor::TextProcessor::shared();
+            self.cached_display = if tp.enabled {
+                tp.process(&engine_text)
+            } else {
+                engine_text.clone()
+            };
+            self.cached_raw = engine_text;
+        }
+
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let listening = phase == SttPhase::Listening;
@@ -192,7 +225,7 @@ impl VoiceInput {
             let out = sa.show(ui, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
                     let has_buffer = !self.text_buffer.is_empty();
-                    let has_engine = !engine_text.is_empty();
+                    let has_engine = !self.cached_display.is_empty();
 
                     if !has_buffer && !has_engine {
                         let hint = match &phase {
@@ -240,7 +273,7 @@ impl VoiceInput {
                             }
                             let pcol = if listening { ACCENT_YELLOW } else { WHITE };
                             job.append(
-                                &engine_text,
+                                &self.cached_display,
                                 0.0,
                                 egui::TextFormat {
                                     font_id: font,

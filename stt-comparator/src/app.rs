@@ -2817,8 +2817,18 @@ impl App {
                 let line_h = font_size_input * 1.6;
 
                 // Compute chars_per_line based on available width and font.
-                // Press Start 2P is fixed-width: glyph width ≈ font_size (pixel font).
-                let approx_char_w = font_size_input;
+                // Measure the actual per-glyph advance width by laying out a
+                // long sample string and dividing total width by char count.
+                // Measuring a single glyph accumulates rounding/kerning error;
+                // a 20-char sample averages it out so the cursor aligns exactly.
+                let font_id = egui::FontId::proportional(font_size_input);
+                let approx_char_w = ctx.fonts(|f| {
+                    let sample = "xxxxxxxxxxxxxxxxxxxx"; // 20 chars
+                    let job = egui::text::LayoutJob::simple(
+                        sample.to_owned(), font_id.clone(), WHITE, f32::INFINITY,
+                    );
+                    f.layout_job(job).size().x / 20.0
+                }).max(1.0);
                 let field_w = ui.available_width().max(0.0);
                 let inner_w = (field_w - PROJECT_INPUT_PADDING * 2.0).max(1.0);
                 let chars_per_line = (inner_w / approx_char_w).max(1.0) as usize;
@@ -2894,7 +2904,22 @@ impl App {
 
                             if is_cursor_line {
                                 // Draw cursor as a vertical bar at char position.
-                                let char_x = row_rect.min.x + cursor_vcol as f32 * approx_char_w;
+                                // Measure the exact pixel width of the text prefix
+                                // before the cursor — proportional fonts have
+                                // per-glyph advance widths that differ, so
+                                // cursor_vcol * avg_width drifts over distance.
+                                let prefix: String = line_text.chars().take(cursor_vcol).collect();
+                                let prefix_w = if prefix.is_empty() {
+                                    0.0
+                                } else {
+                                    ctx.fonts(|f| {
+                                        let job = egui::text::LayoutJob::simple(
+                                            prefix, font_id.clone(), WHITE, f32::INFINITY,
+                                        );
+                                        f.layout_job(job).size().x
+                                    })
+                                };
+                                let char_x = row_rect.min.x + prefix_w;
                                 // Blink: toggle every 0.5s.
                                 let blink = ((ctx.input(|i| i.time) * 2.0) as usize) % 2 == 0;
                                 if blink {
