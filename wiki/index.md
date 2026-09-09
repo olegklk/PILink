@@ -36,7 +36,8 @@
 | [[rpc_streaming_handling]] | Streaming events (text/thinking/toolcall start-delta/end), agent_settled, token usage | `rpc, streaming, impl` |
 | [[thinking_levels]] | Thinking level RPC commands: set/get thinking depth | `rpc, thinking, protocol` |
 | [[rpc_message_types]] | Типы сообщений RPC: JSON-структуры команд, событий, PTY | `rpc, protocol, messages` |
-| [[extension_ui_protocol]] | Extension UI dialog/fire-and-forget protocol | `rpc, extension, ui-protocol` |
+| [[extension_ui_protocol]] | Extension UI dialog/fire-and-forget protocol + мост relay↔клиент | `rpc, extension, ui-protocol` |
+| [[answer_selector_ui]] | **AnswerSelector**: полноэкранные вопросы PI (ask_user_question), рендер как в pi-клиенте | `ui, answer, rpc, extension` |
 
 ### UI components
 
@@ -58,6 +59,7 @@
 | [[context_menu]] | ContextMenu widget + InputActions menus: контекстные меню в UI | `ui, components, menu` |
 | [[session_view_header]] | SessionView multi-zone header layout: зоны заголовка сессии | `ui, session, header` |
 | [[voice_input]] | VoiceInput: STT timeout, layout, send fix, микрофон | `ui, voice, stt` |
+| [[voice_text_postprocessing]] | Постобработка голосового текста: команды, числа, аббревиатуры (порт из Verba) | `stt, text-processing, abbreviations` |
 
 ### Проект
 
@@ -88,8 +90,10 @@
 | "Как работает контекстное меню?" | [[context_menu]] |
 | "Как устроен заголовок SessionView?" | [[session_view_header]] |
 | "Как работает голосовой ввод / STT?" | [[voice_input]] |
+| "Как работает постобработка текста / аббревиатуры?" | [[voice_text_postprocessing]] |
 | "Как переключить уровень мышления (thinking)?" | [[thinking_levels]] |
 | "Как работает Extension UI диалог?" | [[extension_ui_protocol]] |
+| "Как рендерятся вопросы PI / как ответить?" | [[answer_selector_ui]] |
 | "Что такое TypeScript relay? Как запустить?" | [[typescript_relay]] |
 | "Какие типы сообщений в RPC?" | [[rpc_message_types]] |
 | "Какие задачи в проекте? Каков статус?" | [[tasks]] |
@@ -102,11 +106,11 @@
 
 ## Метрики
 
-- Всего wiki-страниц: **28**
+- Всего wiki-страниц: **29**
 - Raw sources: ~**4** файла
 - Средний размер wiki-страницы: **~100 строк** (vs. сырые 800+ строк)
 - Оценка экономии токенов: **5–8×** при типичных запросах (по сравнению с чтением монолитов)
-- Последнее обновление: **2026-08-11** (added rpc_message_types, tasks to index)
+- Последнее обновление: **2026-09-09** (added answer_selector_ui; extension UI bridge)
 
 ---
 

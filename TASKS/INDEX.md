@@ -86,4 +86,4 @@ src/                    2057 строк
 | 3 | Тест ModelSelector | `03-model-selector-test.md` | PENDING |
 | 4 | Persist draft (черновики в файл) | `04-persist-draft.md` | PENDING |
 | 5 | Реальный PI RPC клиент | `05-real-rpc-client.md` | **IN PROGRESS** — PiRpcClient + relay реализованы |
-| 6 | AnswerSelector (ответы PI) | `06-answer-selector.md` | PENDING |
+| 6 | AnswerSelector (ответы PI) | `06-answer-selector.md` | **DONE** (2026-09-09, см. [[../wiki/answer_selector_ui]]) |

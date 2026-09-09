@@ -5,7 +5,7 @@
 //   NewSession — voice input for new prompt, draft support
 //   SessionView — full-screen session log viewer
 //   ModelSelector — scrollable model list
-//   (future: AnswerSelector — answer choices from PI)
+//   AnswerSelector — fullscreen answer to a PI question (extension_ui_request)
 
 use eframe::egui;
 use std::cmp;
@@ -24,6 +24,8 @@ use crate::hint_bar::{
 use crate::model_selector::ModelSelector;
 use crate::provider_selector::ProviderSelector;
 
+use crate::answer_selector::{AnswerPhase, AnswerState};
+use crate::session::DialogMethod;
 use crate::on_screen_keyboard::{OskState, KEYBOARD_ROWS};
 use crate::project_manager::ProjectManager;
 use crate::screen_header::ScreenHeader;
@@ -57,6 +59,9 @@ pub enum Mode {
     KeyboardInput,
     /// Text/voice input for sending a follow-up or new prompt from SessionView.
     TextInput,
+    /// Fullscreen answer to a PI question (ask_user_question and other
+    /// extension_ui_request dialogs). State lives in `App::answer`.
+    AnswerSelector,
 }
 
 // ── Dialogs ─────────────────────────────────────────────────────────────
@@ -103,6 +108,8 @@ enum InputMenuTarget {
     FollowUp,
     /// On-screen keyboard path input (Mode::KeyboardInput).
     KeyboardPath,
+    /// Free-form answer inside AnswerSelector (custom answer / input dialog).
+    Answer,
 }
 
 enum ClearTarget {
@@ -205,6 +212,9 @@ pub struct App {
     osk_edit_target: Option<InputMenuTarget>,
     /// VoiceInput stashed while the on-screen keyboard edits its text.
     osk_stashed_voice_input: Option<VoiceInput>,
+    /// State of the fullscreen answer selector (PI questions).
+    /// `Some` whenever Mode::AnswerSelector is active.
+    answer: Option<AnswerState>,
 }
 
 impl App {
@@ -257,6 +267,7 @@ impl App {
             session_header_focus: SESSION_HEADER_FOCUS_NONE,
             osk_edit_target: None,
             osk_stashed_voice_input: None,
+            answer: None,
         }
     }
 
@@ -308,6 +319,103 @@ impl App {
         ));
         self.session_header_focus = SESSION_HEADER_FOCUS_NONE;
         self.mode = Mode::SessionView;
+        // A PI question may have arrived while we were away (e.g. the user
+        // navigated to ProjectSelector while the agent was asking) — open
+        // the AnswerSelector as soon as we are back in session context.
+        self.maybe_open_answer_selector();
+    }
+
+    /// Modes in which a pending PI question may steal focus immediately.
+    fn answer_selector_can_open(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::SessionView
+                | Mode::TextInput
+                | Mode::Dashboard
+                | Mode::NewSession
+                | Mode::SessionsView
+        )
+    }
+
+    /// If PI is waiting on a dialog (extension_ui_request, e.g. the
+    /// ask_user_question tool), open or refresh the AnswerSelector mode.
+    /// Called from update() every frame and from enter_session_view().
+    fn maybe_open_answer_selector(&mut self) {
+        if !self.rpc.pending_dialog().is_some() {
+            return;
+        }
+        if matches!(self.mode, Mode::AnswerSelector) {
+            // Refresh in place: take the new dialog and replace the state
+            // (follow-up `input` after the sentinel row, or the next question
+            // of a multi-question form).
+            if let Some(dialog) = self.rpc.take_pending_dialog() {
+                if let Some(ref mut st) = self.answer {
+                    let method = dialog.method.clone();
+                    st.replace_dialog(dialog);
+                    if matches!(method, DialogMethod::Input | DialogMethod::Editor) {
+                        st.enter_custom();
+                    }
+                }
+            }
+            return;
+        }
+        if self.answer_selector_can_open() {
+            if let Some(dialog) = self.rpc.take_pending_dialog() {
+                Self::debug_log(&format!(
+                    "opening AnswerSelector: method={:?} title={:?}",
+                    dialog.method, dialog.title
+                ));
+                self.answer = Some(AnswerState::new(dialog));
+                self.mode = Mode::AnswerSelector;
+            }
+        }
+        // Otherwise (ProjectSelector / KeyboardInput) the dialog stays
+        // pending in the rpc client; enter_session_view() will pick it up.
+    }
+
+    /// Finish the answer flow with a raw option/value string (select option,
+    /// sentinel row, input/editor value). Sends extension_ui_response and
+    /// returns to SessionView.
+    fn answer_finish_value(&mut self, value: String) {
+        let id = self
+            .answer
+            .as_ref()
+            .map(|st| st.dialog.id.clone())
+            .unwrap_or_default();
+        if id.is_empty() {
+            eprintln!("[PI Link] answer_finish_value: no dialog id — dropped");
+        } else {
+            self.rpc.send_ui_response_value(&id, &value);
+        }
+        self.answer_cleanup();
+    }
+
+    /// Finish a confirm dialog.
+    fn answer_finish_confirmed(&mut self, confirmed: bool) {
+        let id = self
+            .answer
+            .as_ref()
+            .map(|st| st.dialog.id.clone())
+            .unwrap_or_default();
+        if id.is_empty() {
+            eprintln!("[PI Link] answer_finish_confirmed: no dialog id — dropped");
+        } else {
+            self.rpc.send_ui_response_confirmed(&id, confirmed);
+        }
+        self.answer_cleanup();
+    }
+
+    /// Tear down the AnswerSelector state and return to SessionView.
+    fn answer_cleanup(&mut self) {
+        if let Some(ref mut st) = self.answer {
+            st.shutdown_voice();
+        }
+        self.answer = None;
+        self.osk_edit_target = None;
+        self.osk_state.clear();
+        self.session_scroll_offset = 0.0;
+        self.session_auto_scroll_bottom = true;
+        self.enter_session_view();
     }
 
     /// After `connect_by_cwd`, look up the saved model for the current project
@@ -1115,6 +1223,115 @@ impl App {
                     self.enter_session_view();
                 }
             }
+            Mode::AnswerSelector => {
+                let Some(ref mut st) = self.answer else {
+                    // State lost (shouldn't happen) — recover to SessionView.
+                    self.enter_session_view();
+                    return;
+                };
+
+                // ── Warning overlay («нельзя выйти без ответа», Task 06) ──
+                // Any key closes the warning. B while the warning is open
+                // cancels the dialog entirely (extension receives undefined
+                // / false) — the escape hatch if the agent is stuck.
+                if st.must_answer_warning {
+                    if back {
+                        let id = st.dialog.id.clone();
+                        self.rpc.send_ui_response_cancelled(&id);
+                        self.answer_cleanup();
+                    } else if toggle || clear {
+                        if let Some(ref mut st) = self.answer {
+                            st.must_answer_warning = false;
+                        }
+                    }
+                    return;
+                }
+
+                match st.phase {
+                    AnswerPhase::List => {
+                        let is_confirm = st.dialog.method == DialogMethod::Confirm;
+                        if up && !st.rows.is_empty() {
+                            st.cursor = if st.cursor == 0 {
+                                st.rows.len() - 1
+                            } else {
+                                st.cursor - 1
+                            };
+                        }
+                        if down && !st.rows.is_empty() {
+                            st.cursor = (st.cursor + 1) % st.rows.len();
+                        }
+                        if toggle {
+                            if let Some(row) = st.selected_row().cloned() {
+                                if is_confirm {
+                                    self.answer_finish_confirmed(row.raw == "yes");
+                                } else if row.is_custom {
+                                    // Sentinel row: answer the select with the
+                                    // raw sentinel string; the extension then
+                                    // sends a follow-up `input` dialog which
+                                    // replaces the dialog in place.
+                                    let id = self
+                                        .answer
+                                        .as_ref()
+                                        .map(|s| s.dialog.id.clone())
+                                        .unwrap_or_default();
+                                    self.rpc.send_ui_response_value(&id, &row.raw);
+                                    if let Some(ref mut s) = self.answer {
+                                        s.enter_custom();
+                                    }
+                                } else {
+                                    self.answer_finish_value(row.raw);
+                                }
+                            }
+                        }
+                        if back {
+                            if is_confirm {
+                                // B on a yes/no question = No (that IS an answer).
+                                self.answer_finish_confirmed(false);
+                            } else if let Some(ref mut s) = self.answer {
+                                s.must_answer_warning = true;
+                            }
+                        }
+                    }
+                    AnswerPhase::Custom => {
+                        // Voice input (Anbernic) / text field (Mac).
+                        let voice_ok = st.voice_input.is_some()
+                            && st
+                                .voice_input
+                                .as_ref()
+                                .map(|vi| !matches!(vi.phase(), SttPhase::Failed(_)))
+                                .unwrap_or(false);
+                        if let Some(ref mut vi) = st.voice_input {
+                            vi.update_engine();
+                            if toggle && voice_ok {
+                                vi.toggle();
+                            }
+                        }
+
+                        // Open the input actions menu (Send / Clear / Edit):
+                        //   Mac      → Tab
+                        //   Anbernic → Y
+                        let menu_open = match crate::platform::current() {
+                            crate::platform::Platform::Mac => tab,
+                            crate::platform::Platform::Anbernic => clear,
+                        };
+                        if menu_open {
+                            if let Some(ref mut vi) = st.voice_input {
+                                vi.stop();
+                            }
+                            self.dialog = Dialog::InputActions {
+                                menu: context_menu::ContextMenu::new(),
+                                target: InputMenuTarget::Answer,
+                            };
+                        }
+
+                        if back {
+                            if let Some(ref mut s) = self.answer {
+                                s.must_answer_warning = true;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1267,6 +1484,11 @@ impl App {
                 InputMenuTarget::NewSession => self.current_input_text(),
                 InputMenuTarget::FollowUp => self.current_text_input_text(),
                 InputMenuTarget::KeyboardPath => self.osk_state.text().to_string(),
+                InputMenuTarget::Answer => self
+                    .answer
+                    .as_ref()
+                    .map(|st| st.custom_text())
+                    .unwrap_or_default(),
             }
         }
     }
@@ -1317,6 +1539,24 @@ impl App {
                 self.text_input = Some(vi);
                 self.text_followup_buffer = Some(text);
                 self.mode = Mode::TextInput;
+            }
+            Some(InputMenuTarget::Answer) => {
+                // Restore the (possibly stashed) voice input + edited text
+                // back into the AnswerSelector custom-answer phase.
+                let stashed = self.osk_stashed_voice_input.take();
+                if let Some(ref mut st) = self.answer {
+                    if let Some(vi) = stashed {
+                        st.voice_input = Some(vi);
+                    }
+                    st.set_custom_text(text);
+                } else if let Some(mut vi) = stashed {
+                    vi.kill_server();
+                }
+                if self.answer.is_some() {
+                    self.mode = Mode::AnswerSelector;
+                } else {
+                    self.enter_session_view();
+                }
             }
             _ => {}
         }
@@ -1511,6 +1751,7 @@ impl App {
                 // OSK message-editing — then it's Send / Clear only).
                 let items = match target {
                     InputMenuTarget::NewSession | InputMenuTarget::FollowUp
+                    | InputMenuTarget::Answer
                         if self.osk_edit_target.is_none() =>
                     {
                         vec![
@@ -1601,6 +1842,22 @@ impl App {
                                                     self.dialog = Dialog::None;
                                                     self.enter_session_view();
                                                 }
+                                            }
+                                        }
+                                        InputMenuTarget::Answer => {
+                                            let text = self.osk_editing_text(target);
+                                            if !text.is_empty() {
+                                                if let Some(mut vi) =
+                                                    self.osk_stashed_voice_input.take()
+                                                {
+                                                    vi.kill_server();
+                                                }
+                                                self.osk_edit_target = None;
+                                                self.osk_state.clear();
+                                                self.dialog = Dialog::None;
+                                                self.answer_finish_value(text);
+                                            } else {
+                                                self.dialog = Dialog::None;
                                             }
                                         }
                                         InputMenuTarget::KeyboardPath => {
@@ -1721,6 +1978,23 @@ impl App {
                                         InputMenuTarget::KeyboardPath => {
                                             self.osk_state.clear();
                                         }
+                                        InputMenuTarget::Answer => {
+                                            if self.osk_edit_target.is_some() {
+                                                // OSK message-editing: clear the
+                                                // keyboard text + stashed buffer.
+                                                self.osk_state.clear();
+                                                if let Some(ref mut vi) =
+                                                    self.osk_stashed_voice_input
+                                                {
+                                                    vi.clear_all();
+                                                }
+                                            } else if let Some(ref mut st) = self.answer {
+                                                if let Some(ref mut vi) = st.voice_input {
+                                                    vi.clear_all();
+                                                }
+                                                st.text_buffer = Some(String::new());
+                                            }
+                                        }
                                     }
                                     self.dialog = Dialog::None;
                                 }
@@ -1742,6 +2016,20 @@ impl App {
                                             let text = self.current_text_input_text();
                                             self.osk_stashed_voice_input = self.text_input.take();
                                             self.text_followup_buffer = Some(text.clone());
+                                            self.osk_edit_target = Some(target);
+                                            self.begin_osk_edit(text);
+                                        }
+                                        InputMenuTarget::Answer => {
+                                            let text = self
+                                                .answer
+                                                .as_ref()
+                                                .map(|st| st.custom_text())
+                                                .unwrap_or_default();
+                                            let stashed = self
+                                                .answer
+                                                .as_mut()
+                                                .and_then(|st| st.voice_input.take());
+                                            self.osk_stashed_voice_input = stashed;
                                             self.osk_edit_target = Some(target);
                                             self.begin_osk_edit(text);
                                         }
@@ -3178,6 +3466,96 @@ impl App {
                 HintBar::show_from_slice(ui, &buttons);
             });
     }
+
+    /// Fullscreen AnswerSelector — answer a PI question (extension_ui_request).
+    /// Rendering mirrors the original PI client's ask_user_question screen:
+    /// question on top, options with a ❯ cursor, bold labels + muted
+    /// descriptions, "Type something." sentinel row for a free-form answer.
+    fn draw_answer_selector(&mut self, ctx: &egui::Context) {
+        if self.answer.is_none() {
+            // State lost — recover instead of drawing an empty screen.
+            self.enter_session_view();
+            return;
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::default().fill(BG).inner_margin(egui::Margin {
+                left: PANEL_MARGIN_H,
+                right: PANEL_MARGIN_H,
+                top: PANEL_MARGIN_TOP,
+                bottom: PANEL_MARGIN_BOTTOM,
+            }))
+            .show(ctx, |ui| {
+                let content_h = ui.available_height() - HINT_BAR_RESERVED;
+                ui.allocate_ui(
+                    egui::vec2(ui.available_width().max(0.0), content_h.max(0.0)),
+                    |ui| {
+                        ScreenHeader::new("PI Question").draw(ui, &self.rpc);
+                        ui.add_space(6.0);
+                        if let Some(ref mut st) = self.answer {
+                            st.draw_question_block(ui);
+                            st.draw_content(ui);
+                        }
+                    },
+                );
+
+                // Push HintBar to panel bottom.
+                let remaining = (ui.available_height() - HINT_BAR_RESERVED).max(0.0);
+                if remaining > 0.0 {
+                    ui.add_space(remaining);
+                }
+                let buttons: Vec<HintButton> = self
+                    .answer
+                    .as_ref()
+                    .map(|st| st.hint_buttons())
+                    .unwrap_or_default();
+                HintBar::show_from_slice(ui, &buttons);
+            });
+
+        // ── "Choose an answer" warning overlay (Task 06) ────────────────
+        let show_warning = self
+            .answer
+            .as_ref()
+            .map(|st| st.must_answer_warning)
+            .unwrap_or(false);
+        if show_warning {
+            egui::Area::new(egui::Id::new("answer_must_choose"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    egui::Frame::default()
+                        .fill(PANEL_BG)
+                        .stroke(egui::Stroke::new(2.0, ACCENT_RED))
+                        .rounding(egui::Rounding::same(DIALOG_ROUNDING))
+                        .inner_margin(egui::Margin::same(DIALOG_PADDING))
+                        .show(ui, |ui| {
+                            ui.set_max_width(DIALOG_WIDTH_MEDIUM);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    egui::RichText::new("Choose an answer")
+                                        .color(ACCENT_YELLOW)
+                                        .size(FONTS.ui.main_size())
+                                        .strong(),
+                                );
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(
+                                        "The agent is waiting for your answer.",
+                                    )
+                                    .color(MUTED)
+                                    .size(FONTS.ui.dim_size()),
+                                );
+                                ui.add_space(10.0);
+                                ui.label(
+                                    egui::RichText::new("[A]/[B] Close    [B] Cancel question")
+                                        .color(DIM)
+                                        .size(FONTS.ui.dim_size()),
+                                );
+                            });
+                        });
+                });
+        }
+    }
 }
 
 fn key_back_str() -> &'static str {
@@ -3306,6 +3684,10 @@ impl eframe::App for App {
         // Poll RPC
         self.rpc.poll();
 
+        // A PI question (extension_ui_request) may have arrived — open or
+        // refresh the fullscreen AnswerSelector.
+        self.maybe_open_answer_selector();
+
         // Restore per-project saved model after handshake completes.
         if let Some(model) = self.pending_model_restore.take() {
             if self.rpc.current_model().is_some() {
@@ -3364,6 +3746,9 @@ impl eframe::App for App {
             }
             Mode::TextInput => {
                 self.draw_text_input(ctx);
+            }
+            Mode::AnswerSelector => {
+                self.draw_answer_selector(ctx);
             }
             Mode::NewSession => {
                 egui::CentralPanel::default()

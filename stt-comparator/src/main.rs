@@ -10,6 +10,8 @@
 
 #![allow(dead_code)]
 
+mod abbreviations;
+mod answer_selector;
 mod app;
 mod context_menu;
 mod cursor_list;
@@ -28,6 +30,7 @@ mod sessions_view;
 mod sounds;
 mod status_images;
 mod stt;
+mod text_processor;
 mod theme;
 mod voice_input;
 

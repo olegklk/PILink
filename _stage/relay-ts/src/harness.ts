@@ -12,6 +12,7 @@ import {
   type Model,
 } from "@earendil-works/pi-coding-agent";
 import type { RpcCommand } from "./types.js";
+import { createExtensionUIContext, type HarnessExtensionUI, type RpcExtensionUIResponse } from "./extension_ui.js";
 
 const PI_AGENT_SESSIONS_DIR = path.join(
   process.env.HOME ?? "/root",
@@ -35,6 +36,7 @@ export class Harness {
 
   private server: net.Server;
   private session: AgentSession | null = null;
+  private extensionUI: HarnessExtensionUI | null = null;
   private modelRuntime: ModelRuntime | null = null;
   private clientSocket: net.Socket | null = null;
   private readBuffer = "";
@@ -68,6 +70,14 @@ export class Harness {
             this.sendToClient(event);
           });
 
+          // Bind extension UI context so extensions can ask the device client
+          // for user interaction (select/confirm/input/editor dialogs).
+          this.extensionUI = createExtensionUIContext((obj) => this.sendToClient(obj));
+          await this.session.bindExtensions({
+            uiContext: this.extensionUI,
+            mode: "rpc",
+          });
+
           console.log(`[harness] AgentSession ready for ${this.cwd} on port ${this.port}`);
         } catch (err) {
           console.error(`[harness] Failed to create AgentSession:`, err);
@@ -82,6 +92,7 @@ export class Harness {
 
   async stop(): Promise<void> {
     this.status = "stopped";
+    this.extensionUI?.__cancelAll();
     this.clientSocket?.destroy();
     if (this.session) {
       this.session.abort();
@@ -122,6 +133,8 @@ export class Harness {
     socket.on("close", () => {
       console.log(`[harness] Client disconnected`);
       this.clientSocket = null;
+      // Resolve any open dialogs so extensions don't deadlock.
+      this.extensionUI?.__cancelAll();
       // In persistent mode, we keep the session alive
     });
 
@@ -142,7 +155,20 @@ export class Harness {
       if (line.length === 0) continue;
 
       try {
-        const cmd = JSON.parse(line) as RpcCommand;
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+
+        // Extension UI responses resolve pending dialogs (handled before the
+        // RpcCommand switch — they are not commands).
+        if (parsed.type === "extension_ui_response") {
+          const response = parsed as unknown as RpcExtensionUIResponse;
+          const resolved = this.extensionUI?.__resolve(response) ?? false;
+          if (!resolved) {
+            console.warn(`[harness] extension_ui_response for unknown id: ${response.id}`);
+          }
+          continue;
+        }
+
+        const cmd = parsed as unknown as RpcCommand;
         console.log(`[harness] ← cmd: type=${cmd.type} id=${cmd.id ?? 'none'}`);
         this.handleCommand(cmd).catch((err) => {
           console.error(`[harness] handleCommand(${cmd.type}) error:`, err);

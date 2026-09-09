@@ -8,6 +8,40 @@ tags: [log, meta]
 > Хронология событий wiki: ingest, query, lint, commit.
 > Append-only, новые записи — сверху.
 
+## 2026-09-09
+- **feat**: live-форматирование текста во время записи (Вариант D). `VoiceInput` кэширует `tp.process(&engine_text)` и пересчитывает только при изменении содержимого. Пользователь видит отформатированный текст (пунктуация, числа, аббревиатуры) в реальном времени. Обновлена [[voice_input]].
+- **fix**: три бага в TextProcessor: (1) «удалить» удаляло предложение — теперь срабатывает только в конце текста (`is_tail_commands_only`); (2) «точка с запятой» не распознавалась из-за пунктуации на токенах — добавлен `strip_punct()`; (3) «дефис/тире» между числами разрывало прогон — проверка перемещена перед `match_command`.
+- **fix**: «удалить» удаляло весь текст после `\n`. Два бага: (1) `pop_last_word` использовал `rfind(' ')` вместо `rfind(whitespace)`; (2) `collapse_spaces` вызывал `trim()` который убирал trailing `\n`. Фикс: `rfind(is_whitespace)` + сохранение `\n`; trim только пробелов/табов.
+
+## 2026-09-05
+- **fix**: курсор в edit-режиме OSK — позиция курсора не соответствовала символам. Корень: `approx_char_w = font_size_input` (высота ≠ ширина глифа). Фикс: измерение реальной ширины глифа через `ctx.fonts(|f| layout_job)`. Обновлена [[on_screen_keyboard]].
+
+## 2026-09-06 (порт из Verba: постобработка текста + аббревиатуры + hotwords)
+
+- Портированы улучшения механизма распознавания из проекта Verba
+  (`~/Projects/SpeechToText`) в stt-comparator (PI Link):
+  - `src/text_processor.rs` — rule-based пайплайн: голосовые команды
+    (запятая/точка/новая строка/кавычка/с большой буквы/удалить),
+    «плюс»/«минус» → символы, числа → цифры (разрядный алгоритм, склейка
+    цифр по одной: «три шесть семь» → 367), даты, удаление «ээ/мм»,
+    капитализация предложений. Стоимость ≈ 0 даже на Anbernic.
+  - `src/abbreviations.rs` + `abbreviations.txt` — словарь аббревиатур
+    (~80 записей) с автогенерацией произношений «от противного»
+    (ви-пи-эс/вэ-пэ-эс/впс/випиэса…) из написания; matcher — фонетическая
+    цепочка целиком (склейка токенов, мягкий знак, дефисы, падежные хвосты).
+  - Внешний файл `~/.config/pilink/abbreviations.txt` перекрывает
+    встроенный (правка без пересборки).
+  - Hotwords (contextual biasing): флаги WS-сервера
+    (`--hotwords-file`, `modified_beam_search`) — по умолчанию ВЫКЛ
+    (PILINK_HOTWORDS=1 включить; beam search ~2-3x медленнее на слабом CPU).
+  - Интеграция: `VoiceInput::stop()` — обработка flush_text перед
+    text_buffer; `spawn_server_process()` — hotwords-флаги сервера.
+  - Конфигурация env: PILINK_TEXTPROC/NUMBERS/DATES/HESITATIONS/CAPITALIZE/
+    ABBREVS/HOTWORDS.
+- 32 теста портированных модулей — зелёные. Падающие session/theme тесты —
+  предсуществующие (окружение/WIP), не связаны с портом.
+- Wiki: [[voice_text_postprocessing]].
+
 ## 2026-09-02 — feat | автообнаружение демона: mDNS + reverse UDP
 
 **Проблема:** приложение на Anbernic не видела демон-relay. Демон слушал сеть
@@ -1633,3 +1667,12 @@ RG35XX Pro (H700) имеет мотор, в Rocknix он открывается 
 - **Exit**: `stop_harness_on_exit` удалён целиком (поле ProjectConfig, пункт Settings, цикл stop при выходе). Харнесы никогда не останавливаются при выходе из приложения; ручная остановка — Y → Manage → Stop.
 - Регресс-тест: `session::tests::detach_session_does_not_abort` (detach не трогает DisplayState — cancel поставил бы Cancelled + слал бы abort).
 - Wiki: [[project_manager]], [[project_selector_ui]], [[pi_link_architecture]].
+
+## 2026-09-09 — AnswerSelector: вопросы PI (ask_user_question) до устройства и рендер как в pi-клиенте
+
+- **Цепочка была порвана в двух местах**: TS relay не биндил `uiContext` (расширение ask_user_question получало «no_ui» и молча отвечало ошибкой); Rust-клиент знал только «❓ title» в ленту, ответа не было.
+- **Relay** (`extension_ui.ts` + harness.ts): порт RPC-mode `createExtensionUIContext` — select/confirm/input/editor → `extension_ui_request` по TCP, блокирующий промис, `extension_ui_response` → `__resolve`; fire-and-forget (notify/setStatus/setWidget/setTitle) — просто эмит; `__cancelAll()` при обрыве клиента. `bindExtensions({ uiContext, mode: "rpc" })`.
+- **Клиент** (`session.rs`): `PendingDialog{id, method, title, options…}` + `send_ui_response_value/confirmed/cancelled` (после ответа display_state→Thinking, статус→Working).
+- **Рендер** ([[answer_selector_ui]]): Mode::AnswerSelector — вопрос ACCENT_YELLOW bold, курсор ❯, «N. Label — desc» (первый em-dash делит label/описание), сторожевой ряд «Type something.» (локали) → free-form ответ (голос VoiceInput / OSK через InputMenuTarget::Answer). B на mandatory → warning; второе B = cancel диалога. confirm: A=Yes, B=No.
+- Тесты: 11 новых в answer_selector.rs (парсинг опций/заголовка/сентинела, фазы). 2 падения (session connect_by_cwd, theme font_config_sizes) — pre-existing, падают и на HEAD.
+- Build: cargo zigbuild aarch64 OK; bun tsc — ошибки только pre-existing в harness.ts (Model/getModel drift).

@@ -58,3 +58,29 @@ DECLINED = user decided not to pursue
 **Principle:** When a composite effect fails partially, map each output channel to its independent subsystem and query them separately (cheap, targeted probes beat reading configs). For file replacement on a live host, rename-scheduling beats truncate-in-place: rename is atomic and never fails on an open/executing inode.
 
 **Reference file:** wiki/sounds.md (fix + diagnosis), wiki/log.md (2026-08-13 entry)
+
+### Observation 3: Feature-request screenshots double as pixel-level spec — but data provenance matters more than styling
+**Date:** 2026-09-09
+**Session context:** Implementing question rendering (ask_user_question) in PI Link from a screenshot of the original pi client TUI
+**Skill:** New skill candidate: feature-port-from-reference (internal)
+**Type:** internal
+**Phase/Area:** Translating reference-UI screenshots into implementation
+
+**Issue:** User provided a screenshot of the reference UI ("вот так это выглядит в оригинальном PI клиенте") plus a one-line note that the question came via ask_user_question. The obvious reading — "copy the styling" — undersells the screenshot: colors/заголовки also encode DATA SHAPE (numbered options "N. Label — desc", sentinel row, preview block, cursor glyph). But the bigger miss risk was treating it as pure frontend work: the pipeline upstream (extension → relay uiContext → transport → client parse → response echo) was broken in two places, which no amount of styling would have fixed.
+
+**Suggested improvement:** When porting a screen from a reference implementation: (1) trace the full data path first and verify the payload actually arrives (wire the bridge, smoke-test the frames) before writing any renderer; (2) extract the reference's underlying renderer/serializer source (here: the extension's rpc-fallback.ts) to learn the exact wire format (verbatim echo requirement, em-dash separators, localized sentinel labels) instead of guessing from pixels; (3) only then style, adapting the reference palette to the target theme.
+
+**Principle:** A reference screenshot is a contract for both data and visuals. Reverse-engineer the data contract from the reference implementation's source, prove the pipeline end-to-end with a smoke test, and treat styling as the last, cheapest step.
+
+### Observation 4: Distinguish pre-session dirty tree state before committing new work
+**Date:** 2026-09-09
+**Session context:** Committing AnswerSelector feature when the working tree already contained an unrelated uncommitted feature (STT hotwords, OSK cursor fix) interleaved in the same files
+**Skill:** New skill candidate: git-hygiene-agent-sessions (internal)
+**Type:** internal
+**Phase/Area:** Multi-session git workflow
+
+**Issue:** The working tree had uncommitted changes from a previous session mixed with the new feature's edits in the same files (app.rs, main.rs). A single naive commit would have merged two features into one commit, violating the project's one-feature-per-commit convention.
+
+**Suggested improvement:** At session start (before editing), snapshot `git status --short` and `git diff --stat` to know which modifications are not yours. Before committing, split via `git apply --cached` on selected hunks (extract foreign hunks into a patch, stage them, commit as feature #1; then commit your work as feature #2). Costs ~10 minutes, preserves clean history.
+
+**Principle:** An agent session inherits the repo's dirty state. Identify which changes are pre-existing before the first edit, and plan the commit boundary at that moment — not when commit time forces an all-or-nothing choice.

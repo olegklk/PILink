@@ -49,6 +49,19 @@ Cancellation:
 ⚠️ Некоторые `ExtensionUIContext` методы не работают в RPC: `custom()` → undefined,
 `setWorkingMessage/setFooter/setHeader` → no-ops, `getEditorText()` → "".
 
+## Реализация (2026-09-09)
+
+Мост полностью работает end-to-end:
+
+| Звено | Где | Что делает |
+|---|---|---|
+| Extension UI context | `_stage/relay-ts/src/extension_ui.ts` | Порт rpc-mode.js: select/confirm/input/editor → `extension_ui_request` + промис; `__resolve`/`__cancelAll` |
+| Привязка | `_stage/relay-ts/src/harness.ts` | `session.bindExtensions({ uiContext, mode: "rpc" })`; intercept `extension_ui_response` в processBuffer (до RpcCommand-свитча); cancelAll при обрыве клиента |
+| Клиент (Rust) | `session.rs` | `PendingDialog` + `send_ui_response_value/confirmed/cancelled` |
+| Рендер | [[answer_selector_ui]] | Полноэкранный AnswerSelector |
+
+Подробности рендера и поведения — [[answer_selector_ui]].
+
 ## Связанные wiki-страницы
 
 - [[pi_rpc_protocol]] — полный справочник RPC-протокола

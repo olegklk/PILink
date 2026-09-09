@@ -1,4 +1,8 @@
-# Task 06: AnswerSelector (режим ответов на вопросы PI)
+# Task 06: AnswerSelector (режим ответов на вопросы PI) — РЕАЛИЗОВАНО 2026-09-09
+
+> Отклонения от исходного спека: sentinel-ряд = «Type something.» расширения ask_user_question (не «Свой ответ...»);
+> B на mandatory → warning «Choose an answer», второе B = cancel диалога (аварийный выход); свободный ответ = голос + OSK-Edit (InputMenuTarget::Answer).
+> Детали и рендер — [[../wiki/answer_selector_ui]].
 
 **Проект:** PI Link — голосовое приложение для Anbernic RG35XX Pro  
 **Ветка:** `develop`  

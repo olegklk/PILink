@@ -215,6 +215,53 @@ impl SessionStatus {
     }
 }
 
+// ── Extension UI dialogs (PI questions) ──────────────────────────────────
+
+/// Method of an extension UI dialog that expects an answer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DialogMethod {
+    /// Choose one option from a list. Response: `value` = the option string
+    /// echoed verbatim (the agent treats anything else as a cancellation).
+    Select,
+    /// Yes/no confirmation. Response: `confirmed` = true/false.
+    Confirm,
+    /// Free-form text. Response: `value` = entered text.
+    Input,
+    /// Multi-line text editor. Response: `value` = edited text.
+    Editor,
+}
+
+impl DialogMethod {
+    pub fn label(&self) -> &str {
+        match self {
+            DialogMethod::Select => "select",
+            DialogMethod::Confirm => "confirm",
+            DialogMethod::Input => "input",
+            DialogMethod::Editor => "editor",
+        }
+    }
+}
+
+/// A question/dialog PI (an extension, e.g. ask_user_question) is waiting on.
+/// Rendered fullscreen by the AnswerSelector mode; the answer goes back as an
+/// `extension_ui_response` frame with the same `id`.
+#[derive(Clone, Debug)]
+pub struct PendingDialog {
+    pub id: String,
+    pub method: DialogMethod,
+    pub title: String,
+    /// confirm: explanatory message under the title.
+    pub message: Option<String>,
+    /// select: raw option strings. The response MUST echo one of these
+    /// verbatim — the rpc-fallback of ask_user_question parses "N. Label — desc"
+    /// and treats an out-of-list value as a dismissal.
+    pub options: Vec<String>,
+    /// input: placeholder text.
+    pub placeholder: Option<String>,
+    /// editor: prefilled content.
+    pub prefill: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Message {
     pub role: MessageRole,
@@ -508,6 +555,11 @@ pub struct PiRpcClient {
     /// Reflects what the agent is currently doing (thinking, reading, bash, etc.)
     /// rather than just the coarse SessionStatus.
     display_state: DisplayState,
+
+    /// Extension UI dialog awaiting a user answer (e.g. ask_user_question).
+    /// Set by `extension_ui_request` events, taken by the app when the
+    /// AnswerSelector mode opens; the answer is sent via send_ui_response_*.
+    pending_dialog: Option<PendingDialog>,
 }
 
 impl PiRpcClient {
@@ -548,6 +600,7 @@ impl PiRpcClient {
             dispatcher_port,
             harness_stopped_for: None,
             display_state: DisplayState::Done,
+            pending_dialog: None,
         }
     }
 
@@ -688,6 +741,81 @@ impl PiRpcClient {
     /// (thinking, reading, bash, etc.) based on streaming events.
     pub fn display_state(&self) -> &DisplayState {
         &self.display_state
+    }
+
+    /// Extension UI dialog awaiting a user answer, if any.
+    pub fn pending_dialog(&self) -> Option<&PendingDialog> {
+        self.pending_dialog.as_ref()
+    }
+
+    /// Take the pending dialog (called when the app opens the AnswerSelector
+    /// fullscreen mode). The dialog id must be kept by the caller so the
+    /// answer can be sent via send_ui_response_*.
+    pub fn take_pending_dialog(&mut self) -> Option<PendingDialog> {
+        self.pending_dialog.take()
+    }
+
+    /// Answer an extension UI dialog with a string value (select/input/editor).
+    /// For `select` the value MUST be one of the offered option strings,
+    /// echoed verbatim.
+    pub fn send_ui_response_value(&mut self, id: &str, value: &str) {
+        eprintln!(
+            "[pi-rpc @{}ms] → extension_ui_response id={} value={:?}",
+            self.elapsed_ms(),
+            id,
+            value
+        );
+        let cmd = format!(
+            r#"{{"type":"extension_ui_response","id":"{}","value":"{}"}}"#,
+            id,
+            json_escape(value)
+        );
+        self.send_raw(&cmd);
+        self.after_dialog_answered();
+    }
+
+    /// Answer an extension UI confirm dialog.
+    pub fn send_ui_response_confirmed(&mut self, id: &str, confirmed: bool) {
+        eprintln!(
+            "[pi-rpc @{}ms] → extension_ui_response id={} confirmed={}",
+            self.elapsed_ms(),
+            id,
+            confirmed
+        );
+        let cmd = format!(
+            r#"{{"type":"extension_ui_response","id":"{}","confirmed":{}}}"#,
+            id, confirmed
+        );
+        self.send_raw(&cmd);
+        self.after_dialog_answered();
+    }
+
+    /// Dismiss an extension UI dialog (extension receives undefined/false).
+    pub fn send_ui_response_cancelled(&mut self, id: &str) {
+        eprintln!(
+            "[pi-rpc @{}ms] → extension_ui_response id={} cancelled=true",
+            self.elapsed_ms(),
+            id
+        );
+        let cmd = format!(
+            r#"{{"type":"extension_ui_response","id":"{}","cancelled":true}}"#,
+            id
+        );
+        self.send_raw(&cmd);
+        self.after_dialog_answered();
+    }
+
+    /// After a dialog is answered the agent resumes work — update the
+    /// display state and session status immediately (streaming events will
+    /// refine it shortly).
+    fn after_dialog_answered(&mut self) {
+        self.display_state = DisplayState::Thinking;
+        self.pending_dialog = None;
+        if let Some(ref mut s) = self.current_session {
+            if s.status == SessionStatus::WaitingUserInput {
+                s.status = SessionStatus::Working;
+            }
+        }
     }
 
     /// Load session messages from file via relay (relay reads .jsonl directly).
@@ -2612,22 +2740,91 @@ impl PiRpcClient {
     }
 
     fn handle_extension_ui(&mut self, json: &str) {
-        let method = json_str_field(json, "method");
-        let title = json_str_field(json, "title").unwrap_or_else(|| "PI asks".into());
+        let Some(method) = json_str_field(json, "method") else {
+            return;
+        };
 
-        // For now, log the UI request. Full handling moves to Task 06 (AnswerSelector).
-        match method.as_deref() {
-            Some("select") | Some("confirm") => {
+        match method.as_str() {
+            // ── Dialog methods — block until the client sends extension_ui_response ──
+            "select" | "confirm" | "input" | "editor" => {
+                let id = json_str_field(json, "id").unwrap_or_default();
+                if id.is_empty() {
+                    eprintln!(
+                        "[pi-rpc @{}ms] extension_ui_request {} without id — ignored",
+                        self.elapsed_ms(),
+                        method
+                    );
+                    return;
+                }
+                let title = json_str_field(json, "title").unwrap_or_else(|| "PI asks".into());
+                let options = if method == "select" {
+                    json_str_array_from(json, "options")
+                } else {
+                    Vec::new()
+                };
+                let message = if method == "confirm" {
+                    json_str_field(json, "message")
+                } else {
+                    None
+                };
+                let placeholder = if method == "input" {
+                    json_str_field(json, "placeholder")
+                } else {
+                    None
+                };
+                let prefill = if method == "editor" {
+                    json_str_field(json, "prefill")
+                } else {
+                    None
+                };
+                let dialog_method = match method.as_str() {
+                    "select" => DialogMethod::Select,
+                    "confirm" => DialogMethod::Confirm,
+                    "input" => DialogMethod::Input,
+                    _ => DialogMethod::Editor,
+                };
+
+                eprintln!(
+                    "[pi-rpc @{}ms] ← extension_ui_request {} id={} title={:?}",
+                    self.elapsed_ms(),
+                    method,
+                    id,
+                    title
+                );
+
+                // Keep the question in the transcript + mark the session as
+                // waiting for the user, then hand the dialog to the app
+                // (AnswerSelector fullscreen mode).
                 if let Some(ref mut s) = self.current_session {
                     s.status = SessionStatus::WaitingUserInput;
-                    self.display_state = DisplayState::WaitingInput;
+                    let q = match &message {
+                        Some(m) => format!("{}\n{}", title, m),
+                        None => title.clone(),
+                    };
                     s.messages.push(Message {
                         role: MessageRole::System,
-                        content: format!("❓ {}", title),
+                        content: format!("❓ {}", q),
                     });
                 }
+                self.display_state = DisplayState::WaitingInput;
+                self.pending_dialog = Some(PendingDialog {
+                    id,
+                    method: dialog_method,
+                    title,
+                    message,
+                    options,
+                    placeholder,
+                    prefill,
+                });
             }
-            _ => {}
+            // ── Fire-and-forget (notify/setStatus/setWidget/setTitle/…) — nothing to answer ──
+            _ => {
+                eprintln!(
+                    "[pi-rpc @{}ms] ← extension_ui_request (fire-and-forget) method={}",
+                    self.elapsed_ms(),
+                    method
+                );
+            }
         }
     }
 
