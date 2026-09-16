@@ -325,6 +325,56 @@ impl App {
         self.maybe_open_answer_selector();
     }
 
+    /// Apply a completed status check requested at Send (InputMenuTarget::
+    /// FollowUp). The daemon's REAL streaming state decides:
+    /// streaming → show the Steer/Follow-up menu over the stashed prompt;
+    /// idle → send directly (local status was already synced by the client).
+    fn process_status_check_result(&mut self) {
+        let Some((text, streaming)) = self.rpc.take_status_check_result() else {
+            return;
+        };
+        if streaming {
+            // Agent is working — hand off to the Steer / Follow-up menu
+            // (same flow as before, just decided on the daemon's answer).
+            self.dialog = Dialog::SendAsSteerOrFollowUp {
+                menu: context_menu::ContextMenu::new(),
+                pending_text: text,
+            };
+        } else {
+            // Agent is actually idle — send the prompt directly.
+            self.finalize_followup_send(text);
+        }
+    }
+
+    /// Common cleanup + send for a follow-up prompt that goes straight to
+    /// the agent (no Steer/Follow-up menu): drop the input UI, switch PI to
+    /// the viewed session if needed, then route via send_message_smart.
+    fn finalize_followup_send(&mut self, text: String) {
+        if let Some(mut vi) = self.text_input.take() {
+            vi.kill_server();
+        }
+        if let Some(mut vi) = self.osk_stashed_voice_input.take() {
+            vi.kill_server();
+        }
+        self.osk_edit_target = None;
+        self.osk_state.clear();
+        self.text_followup_buffer = None;
+        self.text_edit_needs_focus = false;
+        // If in view mode (relay), switch PI to this session first.
+        // Use switch_session_live() which skips get_messages
+        // (avoids infinite loading if get_messages never arrives).
+        if self.rpc.is_view_mode() {
+            if let Some(file) = self.rpc.current_session_file() {
+                self.rpc.switch_session_live(&file);
+            }
+        }
+        self.rpc.send_message_smart(&text);
+        self.session_scroll_offset = 0.0;
+        self.session_auto_scroll_bottom = true;
+        self.dialog = Dialog::None;
+        self.enter_session_view();
+    }
+
     /// Modes in which a pending PI question may steal focus immediately.
     fn answer_selector_can_open(&self) -> bool {
         matches!(
@@ -1804,44 +1854,13 @@ impl App {
                                         InputMenuTarget::FollowUp => {
                                             let current_text = self.osk_editing_text(target);
                                             if !current_text.is_empty() {
-                                                let agent_working = self.rpc.current_session()
-                                                    .map(|s| s.status == crate::session::SessionStatus::Working)
-                                                    .unwrap_or(false);
-                                                if agent_working {
-                                                    // Hand off to the Steer / Follow-up menu.
-                                                    self.dialog = Dialog::SendAsSteerOrFollowUp {
-                                                        menu: context_menu::ContextMenu::new(),
-                                                        pending_text: current_text,
-                                                    };
-                                                } else {
-                                                    if let Some(mut vi) = self.text_input.take() {
-                                                        vi.kill_server();
-                                                    }
-                                                    if let Some(mut vi) =
-                                                        self.osk_stashed_voice_input.take()
-                                                    {
-                                                        vi.kill_server();
-                                                    }
-                                                    self.osk_edit_target = None;
-                                                    self.osk_state.clear();
-                                                    self.text_followup_buffer = None;
-                                                    self.text_edit_needs_focus = false;
-                                                    // If in view mode (relay), switch PI to this session first.
-                                                    // Use switch_session_live() which skips get_messages
-                                                    // (avoids infinite loading if get_messages never arrives).
-                                                    if self.rpc.is_view_mode() {
-                                                        if let Some(file) =
-                                                            self.rpc.current_session_file()
-                                                        {
-                                                            self.rpc.switch_session_live(&file);
-                                                        }
-                                                    }
-                                                    self.rpc.send_message_smart(&current_text);
-                                                    self.session_scroll_offset = 0.0;
-                                                    self.session_auto_scroll_bottom = true;
-                                                    self.dialog = Dialog::None;
-                                                    self.enter_session_view();
-                                                }
+                                                // Always ask the daemon for the REAL streaming
+                                                // state before deciding — the local SessionStatus
+                                                // may be stale (missed agent_settled, reconnect).
+                                                // The result is applied in
+                                                // process_status_check_result() on the next frames:
+                                                // streaming → Steer/Follow-up menu, idle → direct send.
+                                                self.rpc.request_status_for_prompt(&current_text);
                                             }
                                         }
                                         InputMenuTarget::Answer => {
@@ -3683,6 +3702,10 @@ impl eframe::App for App {
 
         // Poll RPC
         self.rpc.poll();
+
+        // A status check (requested at Send) may have completed — apply the
+        // decision: Steer/Follow-up menu or direct send.
+        self.process_status_check_result();
 
         // A PI question (extension_ui_request) may have arrived — open or
         // refresh the fullscreen AnswerSelector.

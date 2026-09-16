@@ -560,6 +560,16 @@ pub struct PiRpcClient {
     /// Set by `extension_ui_request` events, taken by the app when the
     /// AnswerSelector mode opens; the answer is sent via send_ui_response_*.
     pending_dialog: Option<PendingDialog>,
+
+    /// Prompt text stashed while a `status-check` get_state is in flight:
+    /// the user pressed Send and the app wants the daemon's REAL streaming
+    /// state before deciding between the Steer/Follow-up menu and a direct
+    /// prompt (the local SessionStatus may be stale after reconnects).
+    pending_status_check_prompt: Option<String>,
+    /// When the status check was requested (timeout fallback).
+    status_check_at: Option<std::time::Instant>,
+    /// Completed status check awaiting app pickup: (prompt text, agent_streaming).
+    status_check_result: Option<(String, bool)>,
 }
 
 impl PiRpcClient {
@@ -601,6 +611,9 @@ impl PiRpcClient {
             harness_stopped_for: None,
             display_state: DisplayState::Done,
             pending_dialog: None,
+            pending_status_check_prompt: None,
+            status_check_at: None,
+            status_check_result: None,
         }
     }
 
@@ -753,6 +766,31 @@ impl PiRpcClient {
     /// answer can be sent via send_ui_response_*.
     pub fn take_pending_dialog(&mut self) -> Option<PendingDialog> {
         self.pending_dialog.take()
+    }
+
+    /// Ask the daemon for the REAL streaming state before delivering a
+    /// follow-up prompt. The stashed text comes back to the app via
+    /// take_status_check_result() as (text, agent_is_streaming); the app then
+    /// decides between the Steer/Follow-up menu and a direct send.
+    pub fn request_status_for_prompt(&mut self, text: &str) {
+        if self.state != RpcState::Connected {
+            // Cannot ask — preserve the pre-async behaviour: assume the agent
+            // is working so the app shows the menu (it can still be cancelled).
+            eprintln!(
+                "[pi-rpc @{}ms] request_status_for_prompt: not connected — assuming Working",
+                self.elapsed_ms()
+            );
+            self.status_check_result = Some((text.to_string(), true));
+            return;
+        }
+        self.pending_status_check_prompt = Some(text.to_string());
+        self.status_check_at = Some(std::time::Instant::now());
+        self.send_raw(r#"{"id":"status-check","type":"get_state"}"#);
+    }
+
+    /// Take a completed status check: (prompt text, agent_is_streaming).
+    pub fn take_status_check_result(&mut self) -> Option<(String, bool)> {
+        self.status_check_result.take()
     }
 
     /// Answer an extension UI dialog with a string value (select/input/editor).
@@ -1325,6 +1363,29 @@ impl PiRpcClient {
         // Capture timestamp of the first poll so UI can display "how long we've been trying"
         if self.first_poll_at.is_none() {
             self.first_poll_at = Some(std::time::Instant::now());
+        }
+
+        // Status-check timeout: if the daemon didn't answer the get_state in
+        // time, fall back to the local status so Send never hangs.
+        if self.pending_status_check_prompt.is_some() {
+            let timed_out = self
+                .status_check_at
+                .map(|t| t.elapsed() > std::time::Duration::from_secs(2))
+                .unwrap_or(true);
+            if timed_out {
+                let text = self.pending_status_check_prompt.take().unwrap();
+                let streaming = self
+                    .current_session
+                    .as_ref()
+                    .map(|s| s.status == SessionStatus::Working)
+                    .unwrap_or(false);
+                eprintln!(
+                    "[pi-rpc @{}ms] status-check TIMEOUT — falling back to local status (streaming={})",
+                    self.elapsed_ms(),
+                    streaming
+                );
+                self.status_check_result = Some((text, streaming));
+            }
         }
 
         // Auto-connect on first poll or auto-reconnect if dropped. In
@@ -2158,6 +2219,49 @@ impl PiRpcClient {
         }
     }
 
+    /// Resolve a status check: compare the daemon's REAL isStreaming with our
+    /// local SessionStatus, sync the latter (it may be stale after reconnects
+    /// or missed agent_settled events), and hand the decision to the app via
+    /// status_check_result.
+    fn handle_status_check_response(&mut self, json: &str) {
+        let Some(text) = self.pending_status_check_prompt.take() else {
+            // Late response after a timeout fallback — ignore.
+            return;
+        };
+        let streaming = json_extract_object(json, "data")
+            .map(|d| json_bool_field(&d, "isStreaming"))
+            .unwrap_or(false);
+        let local_working = self
+            .current_session
+            .as_ref()
+            .map(|s| s.status == SessionStatus::Working)
+            .unwrap_or(false);
+        eprintln!(
+            "[pi-rpc @{}ms] status-check: daemon isStreaming={}, local Working={} (prompt {} chars)",
+            self.elapsed_ms(),
+            streaming,
+            local_working,
+            text.len()
+        );
+        if streaming && !local_working {
+            // Daemon is working but we thought it was idle — sync so the UI
+            // keeps showing the spinner after the menu/dialog path.
+            if let Some(ref mut s) = self.current_session {
+                s.status = SessionStatus::Working;
+                self.display_state = DisplayState::Thinking;
+            }
+        } else if !streaming && local_working {
+            // Local status was stale — sync so send_message_smart routes as
+            // a direct prompt instead of a queued follow_up.
+            if let Some(ref mut s) = self.current_session {
+                s.status = SessionStatus::Done;
+            }
+            self.finalize_streaming();
+            self.display_state = DisplayState::Done;
+        }
+        self.status_check_result = Some((text, streaming));
+    }
+
     /// Handle command responses (get_state, get_available_models, etc.)
     fn handle_response(&mut self, json: &str) {
         let command = json_str_field(json, "command");
@@ -2179,6 +2283,9 @@ impl PiRpcClient {
             });
 
         match command.as_deref() {
+            Some("get_state") if id.as_deref() == Some("status-check") => {
+                self.handle_status_check_response(json);
+            }
             Some("get_state") => {
                 // Extract model info and update current model.
                 // Only update model from init-state (handshake), not from model-refresh
@@ -2641,51 +2748,43 @@ impl PiRpcClient {
     fn handle_init_sessions(&mut self, json: &str) {
         // Relay sends: {"type":"init_sessions","entries":[{"id":"...","name":"...","timestamp":"...","file":"..."}]}
         self.history.clear();
-        // Parse the entries array of objects manually (no serde_json)
-        if let Some(arr_start) = json.find('[') {
-            let after = &json[arr_start..];
-            // Find matching ]
-            let mut depth = 0;
-            let mut end = 0;
-            for (i, c) in after.char_indices() {
-                match c {
-                    '[' => depth += 1,
-                    ']' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = i;
-                            break;
-                        }
-                    }
-                    _ => {}
+        // Single string-aware pass: track JSON string literals (with \" escapes)
+        // and only react to structural brackets outside strings. The old parser
+        // matched brackets by depth WITHOUT string awareness, so a session
+        // preview containing an unbalanced '[' or ']' (e.g. truncated code like
+        // "ffmpeg [in" inside preview text) made the entries array appear to
+        // never close — 0 sessions parsed (bug: VideoStitcher showed no history).
+        let mut in_str = false;
+        let mut escaped = false;
+        let mut arr_depth = 0usize; // inside the entries array
+        let mut obj_depth = 0usize; // inside the current entry object
+        let mut obj_start: Option<usize> = None;
+        for (i, c) in json.char_indices() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == '"' {
+                    in_str = false;
                 }
+                continue;
             }
-            if end > 0 {
-                let arr_content = &after[1..end]; // without [ and ]
-                                                  // Split by },{ — each object is one entry
-                let mut pos = 0;
-                while pos < arr_content.len() {
-                    // Find next {
-                    if let Some(obj_start) = arr_content[pos..].find('{') {
-                        let abs_start = pos + obj_start;
-                        // Find matching }
-                        let mut d = 0;
-                        let mut obj_end = 0;
-                        for (i, c) in arr_content[abs_start..].char_indices() {
-                            match c {
-                                '{' => d += 1,
-                                '}' => {
-                                    d -= 1;
-                                    if d == 0 {
-                                        obj_end = abs_start + i;
-                                        break;
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        if obj_end > 0 {
-                            let obj_str = &arr_content[abs_start..=obj_end];
+            match c {
+                '"' => in_str = true,
+                '[' => arr_depth += 1,
+                ']' => arr_depth = arr_depth.saturating_sub(1),
+                '{' if arr_depth > 0 => {
+                    if obj_depth == 0 {
+                        obj_start = Some(i);
+                    }
+                    obj_depth += 1;
+                }
+                '}' if arr_depth > 0 => {
+                    obj_depth = obj_depth.saturating_sub(1);
+                    if obj_depth == 0 {
+                        if let Some(start) = obj_start.take() {
+                            let obj_str = &json[start..=i];
                             let id = json_str_field(obj_str, "id").unwrap_or_default();
                             let name = json_str_field(obj_str, "name").unwrap_or_default();
                             let preview = json_str_field(obj_str, "preview").unwrap_or_default();
@@ -2705,14 +2804,10 @@ impl PiRpcClient {
                                 total_cost,
                                 last_tokens,
                             });
-                            pos = obj_end + 1;
-                        } else {
-                            break;
                         }
-                    } else {
-                        break;
                     }
                 }
+                _ => {}
             }
         }
         eprintln!(
@@ -3513,6 +3608,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn init_sessions_unbalanced_bracket_in_preview() {
+        // Regression: a preview containing an unbalanced '[' (truncated code,
+        // e.g. "ffmpeg [in") must not break the entries-array scan.
+        // The old depth-matching parser (string-unaware) parsed 0 entries.
+        let mut client = PiRpcClient::new();
+        let json = concat!(
+            r#"{"type":"init_sessions","entries":["#,
+            r#"{"id":"a1","name":"fix rotate","preview":"добавь обработку [in"}"#,
+            r#",{"id":"b2","name":"ж","preview":"код {x: 1} тут","timestamp":"2026-09-15","file":"/s/a.jsonl","total_cost":0.5,"last_tokens":1234}"#,
+            r#"]}"#
+        );
+        client.handle_init_sessions(json);
+        assert_eq!(client.history.len(), 2, "both entries must parse");
+        assert_eq!(client.history[0].id, "a1");
+        assert_eq!(client.history[0].preview, "добавь обработку [in");
+        assert_eq!(client.history[1].id, "b2");
+        assert_eq!(client.history[1].timestamp, "2026-09-15");
+        assert_eq!(client.history[1].total_cost, 0.5);
+        assert_eq!(client.history[1].last_tokens, 1234);
+    }
+
+    #[test]
+    fn init_sessions_braces_and_quotes_in_preview() {
+        // Escaped quotes and balanced/unbalanced braces inside strings.
+        let mut client = PiRpcClient::new();
+        let json = concat!(
+            r#"{"type":"init_sessions","entries":["#,
+            r#"{"id":"x","name":"quote \"test\" ok","preview":"say \"hi\" {"}"#,
+            r#",{"id":"y","name":"n2","preview":"}"}"#,
+            r#"]}"#
+        );
+        client.handle_init_sessions(json);
+        assert_eq!(client.history.len(), 2);
+        assert_eq!(client.history[0].id, "x");
+        assert_eq!(client.history[1].preview, "}");
+    }
+
+    #[test]
     fn test_json_escape() {
         assert_eq!(json_escape(r#"hello "world""#), r#"hello \"world\""#);
         assert_eq!(json_escape("line\nbreak"), r"line\nbreak");
@@ -3794,6 +3927,56 @@ mod tests {
     /// level: detach_session (used by connect_by_cwd) finalizes streaming
     /// display WITHOUT touching DisplayState (close_session → cancel →
     /// DisplayState::Cancelled + outgoing abort frame).
+    #[test]
+    fn status_check_syncs_stale_local_status() {
+        let mut rpc = PiRpcClient::with_config(RpcConfig {
+            host: "127.0.0.1".to_string(),
+            port: 1,
+            pi_cmd: String::new(),
+        });
+
+        // Case 1: local says Working, daemon says idle → sync to Done.
+        rpc.current_session = Some(Session::new_pending("sess-0001"));
+        rpc.display_state = DisplayState::Thinking;
+        rpc.streaming_active = true;
+        rpc.pending_status_check_prompt = Some("тест".to_string());
+        let json = r#"{"id":"status-check","type":"response","command":"get_state","success":true,"data":{"isStreaming":false}}"#;
+        rpc.handle_status_check_response(json);
+        assert_eq!(
+            rpc.current_session.as_ref().unwrap().status,
+            SessionStatus::Done,
+            "stale Working must sync to Done when daemon is idle"
+        );
+        assert!(!rpc.streaming_active, "stale streaming display must be finalized");
+        let (text, streaming) = rpc.take_status_check_result().unwrap();
+        assert_eq!(text, "тест");
+        assert!(!streaming, "daemon idle → direct send, no menu");
+
+        // Case 2: local says Done, daemon says streaming → sync to Working.
+        rpc.current_session = Some(Session {
+            id: "sess-0002".into(),
+            title: String::new(),
+            status: SessionStatus::Done,
+            messages: vec![],
+            scroll_position: 0,
+        });
+        rpc.pending_status_check_prompt = Some("вопрос".to_string());
+        let json = r#"{"id":"status-check","type":"response","command":"get_state","success":true,"data":{"isStreaming":true}}"#;
+        rpc.handle_status_check_response(json);
+        assert_eq!(
+            rpc.current_session.as_ref().unwrap().status,
+            SessionStatus::Working,
+            "stale Done must sync to Working when daemon streams"
+        );
+        let (text, streaming) = rpc.take_status_check_result().unwrap();
+        assert_eq!(text, "вопрос");
+        assert!(streaming, "daemon streaming → Steer/Follow-up menu");
+
+        // Case 3: late response after timeout fallback is ignored.
+        rpc.handle_status_check_response(json);
+        assert!(rpc.take_status_check_result().is_none(), "no stash → no result");
+    }
+
     #[test]
     fn detach_session_does_not_abort() {
         let mut rpc = PiRpcClient::with_config(RpcConfig {
