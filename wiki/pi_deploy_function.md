@@ -78,6 +78,13 @@ pi-deploy() {
 7. SSH: обновить IP в 2 реальных файлах `PI-Link.sh` (остальные — hardlinks) + `chmod +x`
 8. Запустить **TypeScript relay** (`relay-ts/src/index.ts`, `/tmp/dispatcher.log`) — dispatcher + harness-ы в одном процессе
 
+> ⚠️ **Устарело (2026-09-15)**: шаг 8 конфликтует с launchd-демоном `com.pilink.daemon`
+> (`~/Library/LaunchAgents/com.pilink.daemon.plist`, бинарь `~/.pi-link/daemon/pi-link-daemon --port 9900`).
+> Демон перехватывает порт 9900 сразу после kill (launchd рестарит его), bun-релиз падает
+> с «Failed to listen at 0.0.0.0» в `/tmp/dispatcher.log` — это **не ошибка деплоя**, релей
+> работает через демона. Шаги 1–7 (сборка + scp + IP update) актуальны. Шаг 8 можно
+> игнорировать или убрать; перезапуск релея — `launchctl kickstart -k gui/$(id -u)/com.pilink.daemon`.
+
 > ✅ Авто-выбор: USB быстрее и стабильнее WiFi. Если Anbernic подключён по USB — `pi-deploy` использует его автоматически.
 > ✅ `pi-deploy` в конце запускает **TypeScript relay** (`relay-ts/src/index.ts`), заменяющий оба Python-скрипта (`pi_dispatcher.py` + `pi_relay.py`).
 

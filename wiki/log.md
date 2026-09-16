@@ -8,6 +8,10 @@ tags: [log, meta]
 > Хронология событий wiki: ingest, query, lint, commit.
 > Append-only, новые записи — сверху.
 
+## 2026-09-15
+- **fix**: пустой список сессий для проекта VideoStitcher. Ручной JSON-парсер `handle_init_sessions` (session.rs) не учитывал строковые литералы при матчинге скобок: превью, обрезанное на 200 символах с незакрытой `[`, ломало поиск конца массива → 0 записей (релей присылал 30). Диагностика: тест харнеса напрямую показал 30 записей в payload, лог на устройстве — «Received 0 session history entries»; симуляция парсера воспроизвела 0. Фикс: string-aware сканер + 2 регресс-теста. Обновлена [[project_manager]].
+- **ingest**: обнаружен launchd-демон `com.pilink.daemon` (`~/.pi-link/daemon/pi-link-daemon --port 9900`), управляемый через `~/Library/LaunchAgents/com.pilink.daemon.plist`. Он владеет портом 9900 и перезапускается launchd после kill — bun-релиз из `pi-deploy` (шаг 8) падает с «Failed to listen», но релей работает через демона. Шаг 8 помечен устаревшим в [[pi_deploy_function]]; перезапуск релея — `launchctl kickstart -k gui/$(id -u)/com.pilink.daemon`. Успешный деплой по WiFi (Mac IP 192.168.1.163).
+
 ## 2026-09-09
 - **feat**: live-форматирование текста во время записи (Вариант D). `VoiceInput` кэширует `tp.process(&engine_text)` и пересчитывает только при изменении содержимого. Пользователь видит отформатированный текст (пунктуация, числа, аббревиатуры) в реальном времени. Обновлена [[voice_input]].
 - **fix**: три бага в TextProcessor: (1) «удалить» удаляло предложение — теперь срабатывает только в конце текста (`is_tail_commands_only`); (2) «точка с запятой» не распознавалась из-за пунктуации на токенах — добавлен `strip_punct()`; (3) «дефис/тире» между числами разрывало прогон — проверка перемещена перед `match_command`.
@@ -1676,3 +1680,11 @@ RG35XX Pro (H700) имеет мотор, в Rocknix он открывается 
 - **Рендер** ([[answer_selector_ui]]): Mode::AnswerSelector — вопрос ACCENT_YELLOW bold, курсор ❯, «N. Label — desc» (первый em-dash делит label/описание), сторожевой ряд «Type something.» (локали) → free-form ответ (голос VoiceInput / OSK через InputMenuTarget::Answer). B на mandatory → warning; второе B = cancel диалога. confirm: A=Yes, B=No.
 - Тесты: 11 новых в answer_selector.rs (парсинг опций/заголовка/сентинела, фазы). 2 падения (session connect_by_cwd, theme font_config_sizes) — pre-existing, падают и на HEAD.
 - Build: cargo zigbuild aarch64 OK; bun tsc — ошибки только pre-existing в harness.ts (Model/getModel drift).
+
+## 2026-09-16 — fix: new_session в TS relay (диктованная «новая сессия» дописывалась в старую)
+
+- **Симптом** (с устройства): выбор «создать новую сессию» + диктовка — команда «выполняется», но вместо новой сессии в списке появляется продолжение последней (все промпты дня падали в один .jsonl, см. VideoStitcher 2026-09-15: 20 отдельных промптов за 16.09 в одном файле).
+- **Причина**: `harness.ts` кейс `new_session` — TODO-заглушка: отвечал `{success:true, cancelled:false}` БЕЗ создания сессии. Харнес persistent → промпт уходил в его длинноживущую AgentSession.
+- **Фикс** (`0df7248`): `handleNewSession()` — `__cancelAll()` диалогов, abort+dispose старой сессии, `createSession()` (вынесен из `start()`), перенос model/thinkingLevel, ответ `{previousSessionFile, sessionFile}`.
+- **Деплой**: `install_daemon.sh install` (bun build --compile) — первый запуск завис на launchctl-шаге; бинарь собрался, демон поднят вручную `launchctl bootstrap gui/501 …plist`. Проверка: `{"type":"ping"}` → pong; harness-тест `new_session` вернул новый sessionFile ≠ previousSessionFile.
+- Wiki: [[typescript_relay]] (баг №2). NB: `switch_session` всё ещё не реализован в harness.

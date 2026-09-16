@@ -126,6 +126,13 @@ _stage/relay-ts/
    из-за чего harness был недоступен с Anbernic по сети. Исправлено на `0.0.0.0`.
    Симптом: app на устройстве подключался к dispatcher (порт 9900), получал `harness_info`
    с портом harness-а, но не мог подключиться к harness-у (TCP connection refused/timed out).
+2. **`new_session` — заглушка** (2026-09-16, fix `0df7248`): кейс был `TODO: implement session
+   creation` — отвечал `success` БЕЗ создания сессии. Все диктованные «новые сессии» дописывались
+   в один длинноживущий harness session (Symptom: «создаётся продолжение/ветвление последней
+   сессии, а не новая»). Фикс: `handleNewSession()` — abort + dispose текущей AgentSession →
+   `createSession()` (новый `SessionManager.create`) → перенос model/thinking → ре-bind extension UI.
+   Ответ несёт `{previousSessionFile, sessionFile}`. Требуется **пересборка демона**
+   (`install_daemon.sh install`). NB: `switch_session` всё ещё `Unknown command` в harness.
 
 ### Не протестировано с Rust app
 
