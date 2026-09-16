@@ -1697,3 +1697,12 @@ RG35XX Pro (H700) имеет мотор, в Rocknix он открывается 
 - **Мелочи**: пер-модельные thinking levels (`getSupportedThinkingLevels`), реальный `isCompacting` в get_state. tsc по relay-ts чистый.
 - Деплой: пересборка демона вручную (bun build --compile → cp → `launchctl kickstart -k`), `install_daemon.sh install` зависает на launchctl-шаге — разбираться отдельно.
 - Тестовые артефакты (`--tmp-pilink-newsession-test--`) удалены. Пустые сессии PI вычищает при stop harness — норм.
+
+## 2026-09-16 — Клиент: Send проверяет реальный статус демона перед меню Steer/Follow-up
+
+- **Проблема**: решение «меню Steer/Follow-up vs прямая отправка» принималось по локальному SessionStatus, который бывает протухшим (missed agent_settled, reconnect) → рассинхрон с демоном: клиент слал голый `prompt` в стримящего агента (раньше — потеря сообщения, теперь followUp-queue в ралее), или наоборот.
+- **Фикс** (`db53d97`): при Send (FollowUp-путь: голосовой TextInput + OSK edit) клиент **всегда** шлёт `get_state` с id=`status-check`, stash текста в `pending_status_check_prompt`. Ответ (`handle_status_check_response`) синхронизирует локальный статус в обе стороны и отдаёт приложению `(text, is_streaming)` через `take_status_check_result()`.
+- **Решение в app.rs** (`process_status_check_result`, вызов из `update()`): streaming → `Dialog::SendAsSteerOrFollowUp` (меню сохранено!), idle → `finalize_followup_send()` (drop input UI → `switch_session_live` в view mode → `send_message_smart`).
+- **Fallback**: если ответ не пришёл за 2с (poll), используем старое поведение по локальному статусу; поздний ответ игнорируется (stash-флаг).
+- Тест: `session::tests::status_check_syncs_stale_local_status` (3 кейса: stale Working→Done, stale Done→Working, late response). 110 passed, 2 pre-existing падения.
+- Релей не менялся (`status-check` — обычный get_state с id). Релиз-бинарь aarch64 собран; деплой на устройство не выполнен (устройство офлайн).
