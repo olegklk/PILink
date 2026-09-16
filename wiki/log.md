@@ -1688,3 +1688,12 @@ RG35XX Pro (H700) имеет мотор, в Rocknix он открывается 
 - **Фикс** (`0df7248`): `handleNewSession()` — `__cancelAll()` диалогов, abort+dispose старой сессии, `createSession()` (вынесен из `start()`), перенос model/thinkingLevel, ответ `{previousSessionFile, sessionFile}`.
 - **Деплой**: `install_daemon.sh install` (bun build --compile) — первый запуск завис на launchctl-шаге; бинарь собрался, демон поднят вручную `launchctl bootstrap gui/501 …plist`. Проверка: `{"type":"ping"}` → pong; harness-тест `new_session` вернул новый sessionFile ≠ previousSessionFile.
 - Wiki: [[typescript_relay]] (баг №2). NB: `switch_session` всё ещё не реализован в harness.
+
+## 2026-09-16 — Аудит relay-ts: switch_session, сломанный set_model, prompt-при-streaming
+
+- **`set_model` был сломан всегда** (fix `65492f7`): harness деструктурировал несуществующий экспорт `getModel` из `pi-ai` → TypeError, все ответы с `error` (видно в логах демона). Фикс: `modelRuntime.getModel(provider, modelId)`.
+- **`switch_session` реализован**: `SessionManager.open` + замена AgentSession; Rust-клиент сам добирает `get_messages`/`get_session_stats` после ответа. Тест: переключение на .jsonl → get_messages возвращает 2 сообщения, get_state показывает файл.
+- **prompt при isStreaming**: вместо throw «Agent is already processing» (сообщение терялось) — очередь через `streamingBehavior: "followUp"`.
+- **Мелочи**: пер-модельные thinking levels (`getSupportedThinkingLevels`), реальный `isCompacting` в get_state. tsc по relay-ts чистый.
+- Деплой: пересборка демона вручную (bun build --compile → cp → `launchctl kickstart -k`), `install_daemon.sh install` зависает на launchctl-шаге — разбираться отдельно.
+- Тестовые артефакты (`--tmp-pilink-newsession-test--`) удалены. Пустые сессии PI вычищает при stop harness — норм.

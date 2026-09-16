@@ -132,7 +132,21 @@ _stage/relay-ts/
    сессии, а не новая»). Фикс: `handleNewSession()` — abort + dispose текущей AgentSession →
    `createSession()` (новый `SessionManager.create`) → перенос model/thinking → ре-bind extension UI.
    Ответ несёт `{previousSessionFile, sessionFile}`. Требуется **пересборка демона**
-   (`install_daemon.sh install`). NB: `switch_session` всё ещё `Unknown command` в harness.
+   (`install_daemon.sh install`).
+3. **Аудит relay-ts** (2026-09-16, fix `65492f7`), всё протестировано через harness:
+   - **`set_model` был сломан полностью**: деструктурировал несуществующий экспорт `getModel`
+     из `pi-ai` → TypeError на каждый вызов (в логах демона все `set_model` — с `error`).
+     Фикс: `this.modelRuntime.getModel(provider, modelId)` (ModelRuntime implements Models).
+   - **`switch_session` реализован**: `handleSwitchSession()` — `SessionManager.open(sessionPath)`,
+     замена AgentSession, ответ `{cancelled, sessionFile}`; Rust-клиент после ответа сам шлёт
+     `get_messages` + `get_session_stats`. Раньше — `Unknown command`.
+   - **prompt при isStreaming** раньше кидал «Agent is already processing» и сообщение
+     терялось (клиент уже получил success:true) — теперь очередь через
+     `streamingBehavior: "followUp"`.
+   - `get_available_thinking_levels`: пер-модельный список через pi-ai
+     `getSupportedThinkingLevels(model)`, fallback на полную лестницу.
+   - `get_state.isCompacting`: реальное значение вместо hardcode `false`.
+   - tsc `--noEmit` по relay-ts теперь **чистый** (было 6 старых ошибок).
 
 ### Не протестировано с Rust app
 
