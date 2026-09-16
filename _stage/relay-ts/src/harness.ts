@@ -9,8 +9,8 @@ import {
   SessionManager,
   ModelRuntime,
   type AgentSession,
-  type Model,
 } from "@earendil-works/pi-coding-agent";
+import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type { RpcCommand } from "./types.js";
 import { createExtensionUIContext, type HarnessExtensionUI, type RpcExtensionUIResponse } from "./extension_ui.js";
 
@@ -268,6 +268,10 @@ export class Harness {
         await this.handleNewSession(id);
         break;
 
+      case "switch_session":
+        await this.handleSwitchSession(cmd, id);
+        break;
+
       default:
         console.warn(`[harness] Unknown command: ${cmd.type}`);
         this.sendResponse({
@@ -339,6 +343,76 @@ export class Harness {
     }
   }
 
+  /**
+   * Switch PI to an existing session file (like /resume in CLI). Mirrors pi's
+   * rpc-mode switch_session: open the file with SessionManager.open, replace
+   * the current AgentSession, respond with {cancelled, sessionFile}.
+   *
+   * The client follows up with get_messages + get_session_stats, which now
+   * return data for the loaded session.
+   */
+  private async handleSwitchSession(cmd: RpcCommand, id?: string): Promise<void> {
+    const sessionPath = cmd.sessionPath as string | undefined;
+    if (!sessionPath || !fs.existsSync(sessionPath)) {
+      this.sendResponse(
+        { type: "response", command: "switch_session", success: false, error: `Session file not found: ${sessionPath ?? "<none>"}` },
+        id,
+      );
+      return;
+    }
+
+    try {
+      const previousSessionFile = this.session?.sessionFile ?? null;
+
+      // Tear down the old session: abort any in-flight run, drop stale dialogs.
+      this.extensionUI?.__cancelAll();
+      if (this.session) {
+        try {
+          await this.session.abort();
+        } catch {
+          // ignore — session may already be idle
+        }
+        this.session.dispose();
+        this.session = null;
+      }
+
+      if (!this.modelRuntime) {
+        this.modelRuntime = await ModelRuntime.create();
+      }
+      const sessionManager = SessionManager.open(sessionPath);
+      const result = await createAgentSession({
+        cwd: sessionManager.getCwd(),
+        sessionManager,
+        modelRuntime: this.modelRuntime,
+      });
+      this.session = result.session;
+      this.session.subscribe((event) => {
+        this.sendToClient(event);
+      });
+      this.extensionUI = createExtensionUIContext((obj) => this.sendToClient(obj));
+      await this.session.bindExtensions({
+        uiContext: this.extensionUI,
+        mode: "rpc",
+      });
+
+      console.log(
+        `[harness] switch_session: previous=${previousSessionFile ?? "none"} now=${sessionPath}`,
+      );
+      this.sendResponse(
+        {
+          type: "response",
+          command: "switch_session",
+          success: true,
+          data: { cancelled: false, previousSessionFile, sessionFile: sessionPath },
+        },
+        id,
+      );
+    } catch (err) {
+      console.error(`[harness] switch_session error:`, err);
+      this.sendResponse({ type: "response", command: "switch_session", success: false, error: String(err) }, id);
+    }
+  }
+
   private handleGetState(id?: string): void {
     if (!this.session) {
       this.sendResponse({ type: "response", command: "get_state", success: false, error: "No session" }, id);
@@ -350,7 +424,7 @@ export class Harness {
       model: s.model ?? null,
       thinkingLevel: s.thinkingLevel ?? "off",
       isStreaming: s.isStreaming,
-      isCompacting: false,
+      isCompacting: s.isCompacting,
       steeringMode: "one-at-a-time",
       followUpMode: "one-at-a-time",
       sessionFile: s.sessionFile ?? null,
@@ -398,14 +472,15 @@ export class Harness {
     let totalCost = 0;
 
     for (const msg of this.session.messages) {
-      if ("usage" in msg && msg.usage) {
-        const u = msg.usage as Record<string, number>;
-        inputTokens += u.input ?? 0;
-        outputTokens += u.output ?? 0;
-        cacheReadTokens += u.cacheRead ?? 0;
-        cacheWriteTokens += u.cacheWrite ?? 0;
-        if (u.cost) {
-          totalCost += (u.cost as Record<string, number>).total ?? 0;
+      const usage = (msg as { usage?: unknown }).usage as Record<string, number> | undefined;
+      if (usage) {
+        inputTokens += usage.input ?? 0;
+        outputTokens += usage.output ?? 0;
+        cacheReadTokens += usage.cacheRead ?? 0;
+        cacheWriteTokens += usage.cacheWrite ?? 0;
+        const cost = usage.cost as unknown as Record<string, number> | undefined;
+        if (cost) {
+          totalCost += cost.total ?? 0;
         }
       }
     }
@@ -435,7 +510,15 @@ export class Harness {
 
     const message = cmd.message as string;
     const images = cmd.images as Array<Record<string, unknown>> | undefined;
-    const streamingBehavior = cmd.streamingBehavior as string | undefined;
+    let streamingBehavior = cmd.streamingBehavior as string | undefined;
+
+    // If the agent is still running, session.prompt() would throw
+    // "Agent is already processing" and the message would be lost (the client
+    // already got success:true). Queue it as a follow-up instead.
+    if (!streamingBehavior && this.session.isStreaming) {
+      console.log(`[harness] prompt while streaming — queueing as followUp`);
+      streamingBehavior = "followUp";
+    }
 
     try {
       // Acknowledge immediately
@@ -497,9 +580,10 @@ export class Harness {
       const provider = cmd.provider as string;
       const modelId = cmd.modelId as string;
 
-      // Find the model
-      const { getModel } = await import("@earendil-works/pi-ai");
-      const model = getModel(provider, modelId);
+      // ModelRuntime implements Models — this is the correct lookup.
+      // (The old code destructured a non-existent `getModel` export from
+      // pi-ai, so every set_model failed with a TypeError.)
+      const model = this.modelRuntime.getModel(provider, modelId);
       if (!model) {
         this.sendResponse({ type: "response", command: "set_model", success: false, error: `Model not found: ${provider}/${modelId}` }, id);
         return;
@@ -551,18 +635,33 @@ export class Harness {
       return;
     }
 
-    this.session.setThinkingLevel(cmd.level as string);
+    this.session.setThinkingLevel(cmd.level as ThinkingLevel);
     this.sendResponse({ type: "response", command: "set_thinking_level", success: true }, id);
   }
 
-  private handleGetAvailableThinkingLevels(id?: string): void {
-    // For now, return all levels. The SDK doesn't expose per-model thinking support directly.
-    this.sendResponse({
-      type: "response",
-      command: "get_available_thinking_levels",
-      success: true,
-      data: { levels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
-    }, id);
+  private async handleGetAvailableThinkingLevels(id?: string): Promise<void> {
+    // Per-model thinking support is available via pi-ai's
+    // getSupportedThinkingLevels(); fall back to the full ladder.
+    const allLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+    try {
+      const model = this.session?.model;
+      if (!model) throw new Error("No session/model");
+      const { getSupportedThinkingLevels } = await import("@earendil-works/pi-ai");
+      const levels = getSupportedThinkingLevels(model).map((l) => String(l));
+      this.sendResponse({
+        type: "response",
+        command: "get_available_thinking_levels",
+        success: true,
+        data: { levels: levels.length > 0 ? levels : allLevels },
+      }, id);
+    } catch {
+      this.sendResponse({
+        type: "response",
+        command: "get_available_thinking_levels",
+        success: true,
+        data: { levels: allLevels },
+      }, id);
+    }
   }
 
   private handleGetMessages(id?: string): void {
