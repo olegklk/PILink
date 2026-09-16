@@ -57,27 +57,7 @@ export class Harness {
 
         // Initialize AgentSession
         try {
-          this.modelRuntime = await ModelRuntime.create();
-          const result = await createAgentSession({
-            cwd: this.cwd,
-            sessionManager: SessionManager.create(this.cwd),
-            modelRuntime: this.modelRuntime,
-          });
-          this.session = result.session;
-
-          // Subscribe to all events and forward to TCP client
-          this.session.subscribe((event) => {
-            this.sendToClient(event);
-          });
-
-          // Bind extension UI context so extensions can ask the device client
-          // for user interaction (select/confirm/input/editor dialogs).
-          this.extensionUI = createExtensionUIContext((obj) => this.sendToClient(obj));
-          await this.session.bindExtensions({
-            uiContext: this.extensionUI,
-            mode: "rpc",
-          });
-
+          await this.createSession();
           console.log(`[harness] AgentSession ready for ${this.cwd} on port ${this.port}`);
         } catch (err) {
           console.error(`[harness] Failed to create AgentSession:`, err);
@@ -87,6 +67,35 @@ export class Harness {
         resolve(this.port);
       });
       this.server.on("error", reject);
+    });
+  }
+
+  /**
+   * Create a fresh AgentSession (new session file) and wire it up:
+   * subscribe to events, bind extension UI. Used by start() and new_session.
+   */
+  private async createSession(): Promise<void> {
+    if (!this.modelRuntime) {
+      this.modelRuntime = await ModelRuntime.create();
+    }
+    const result = await createAgentSession({
+      cwd: this.cwd,
+      sessionManager: SessionManager.create(this.cwd),
+      modelRuntime: this.modelRuntime,
+    });
+    this.session = result.session;
+
+    // Subscribe to all events and forward to TCP client
+    this.session.subscribe((event) => {
+      this.sendToClient(event);
+    });
+
+    // Bind extension UI context so extensions can ask the device client
+    // for user interaction (select/confirm/input/editor dialogs).
+    this.extensionUI = createExtensionUIContext((obj) => this.sendToClient(obj));
+    await this.session.bindExtensions({
+      uiContext: this.extensionUI,
+      mode: "rpc",
     });
   }
 
@@ -256,8 +265,7 @@ export class Harness {
         break;
 
       case "new_session":
-        // TODO: implement session creation
-        this.sendResponse({ type: "response", command: "new_session", success: true, data: { cancelled: false } }, id);
+        await this.handleNewSession(id);
         break;
 
       default:
@@ -272,6 +280,64 @@ export class Harness {
   }
 
   // ── PI RPC command handlers ──
+
+  /**
+   * Create a genuinely new PI session (fresh .jsonl file), mirroring pi's
+   * rpc-mode `new_session`: abort the in-flight run, dispose the current
+   * AgentSession, then create a new one. The current model/thinking level is
+   * carried over so the new session starts with the same configuration.
+   *
+   * Without this, prompts intended for a "new session" would be appended to
+   * the long-lived harness session (continuation/branch of the last session).
+   */
+  private async handleNewSession(id?: string): Promise<void> {
+    try {
+      const previousSessionFile = this.session?.sessionFile ?? null;
+      const model = this.session?.model ?? undefined;
+      const thinkingLevel = this.session?.thinkingLevel ?? undefined;
+
+      // Tear down the old session: abort any in-flight run, drop stale dialogs.
+      this.extensionUI?.__cancelAll();
+      if (this.session) {
+        try {
+          await this.session.abort();
+        } catch {
+          // ignore — session may already be idle
+        }
+        this.session.dispose();
+        this.session = null;
+      }
+
+      await this.createSession();
+
+      // Restore the configuration the user had in the previous session.
+      if (model) {
+        try {
+          await this.session!.setModel(model);
+          if (thinkingLevel) this.session!.setThinkingLevel(thinkingLevel);
+        } catch (err) {
+          console.warn(`[harness] new_session: model restore failed:`, err);
+        }
+      }
+
+      // TS keeps narrowing `this.session` to `null` from the teardown above,
+      // even though createSession() reassigns it — assert the real type.
+      const newSessionFile = (this.session as AgentSession | null)?.sessionFile ?? null;
+      console.log(`[harness] new_session: previous=${previousSessionFile ?? "none"} new=${newSessionFile ?? "none"}`);
+      this.sendResponse(
+        {
+          type: "response",
+          command: "new_session",
+          success: true,
+          data: { cancelled: false, previousSessionFile, sessionFile: newSessionFile },
+        },
+        id,
+      );
+    } catch (err) {
+      console.error(`[harness] new_session error:`, err);
+      this.sendResponse({ type: "response", command: "new_session", success: false, error: String(err) }, id);
+    }
+  }
 
   private handleGetState(id?: string): void {
     if (!this.session) {
