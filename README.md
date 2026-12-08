@@ -172,4 +172,8 @@ deployment runbook, troubleshooting, and UI component reference in depth.
 
 ## License
 
-[MIT](LICENSE)
+This project is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE)
+— you may use, modify, and distribute the code for any **noncommercial purpose**
+(personal projects, research, study, hobby work), but not for commercial goals
+(selling, use in commercial products or services, or any commercial activity).
+See the [LICENSE](LICENSE) file for the full text.
