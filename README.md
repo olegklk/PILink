@@ -1,209 +1,175 @@
+<div align="center">
+
 # PI Link
 
-Полноэкранное Rust + egui приложение для голосового взаимодействия с PI агентом на портативной консоли Anbernic RG35XX Pro.
+**A voice-first interface to the [PI](https://github.com/earendil-works/pi) coding agent — on a handheld game console.**
 
-## 🎯 О проекте
+PI Link turns an Anbernic RG35XX Pro running ROCKNIX Linux into a
+portable terminal for your PI agent: talk to it, watch it think, steer it mid-run,
+and answer its questions — all from the gamepad.
 
-PI Link — это интерфейс для работы с PI (Personal Intelligence) агентом, оптимизированный для использования на портативном устройстве Anbernic RG35XX Pro с управлением через геймпад.
+<img src="stt-comparator/port/screenshot.png" alt="PI Link on Anbernic RG35XX Pro" width="640">
 
-### Ключевые возможности
-
-- 🎮 **Полное управление с геймпада** — навигация, ввод, отправка запросов
-- 🎤 **Голосовой ввод** — STT (Speech-to-Text) через sherpa-onnx
-- 📝 **Сессии с PI агентом** — создание, просмотр, управление контекстом
-- 🎨 **Адаптивный UI** — тёмная тема, крупные элементы для экранного режима
-- ⌨️ **Экранная клавиатура** — ввод текста без физической клавиатуры (EN/RU)
-- 🔊 **Звуки и тактильная отдача** — фидбек через вибромотор Anbernic
-
-## 🏗️ Архитектура
-
-Проект следует паттерну [Karpathy wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f):
-
-```
-Raw Sources (immutable) → Wiki (LLM-maintained) → Schema (AGENTS.md)
-```
-
-| Слой | Расположение | Назначение |
-|------|--------------|------------|
-| **Исходники** | `stt-comparator/src/*.rs`, `TASKS/*.md`, `anbernic_setup.md` | Исходный код и спецификации |
-| **Wiki** | `wiki/*.md` | Структурированные знания для LLM-агентов |
-| **Schema** | `AGENTS.md` | Инструкции для агентов разработки |
-
-### Компоненты
-
-```
-stt-comparator/src/
-├── main.rs           — точка входа, eframe run_native
-├── app.rs            — App struct, Mode enum, state machine
-├── dashboard.rs      — главный экран с фокусируемыми секциями
-├── session.rs        — SessionView, PiRpcClient, токены
-├── voice_input.rs    — компонент голосового ввода
-├── model_selector.rs — выбор модели (cursor ★, wrap-around)
-├── project_manager.rs — управление проектами, персистентность
-├── on_screen_keyboard.rs — экранная клавиатура EN/RU
-├── cursor_list.rs    — переиспользуемый список с курсором
-├── context_menu.rs   — контекстные меню
-├── hint_bar.rs       — подсказки действий
-├── sounds.rs         — звуки и haptics (FF_RUMBLE)
-└── theme.rs          — цвета, шрифты, стили
-```
-
-### Режимы работы
-
-| Режим | Описание | Активация | Выход |
-|-------|----------|-----------|-------|
-| **Dashboard** | Главный экран | По умолчанию | B = exit app |
-| **NewSession** | Голосовой ввод запроса | A на «+» | X=send, B=draft |
-| **SessionView** | Просмотр сессии | A на Last Session | B = dashboard |
-| **ModelSelector** | Выбор модели | A на model name | A/B = select |
-| **ProjectSelector** | Выбор проекта | Первый экран | A = select |
-
-## 🎮 Управление
-
-| Кнопка | Клавиша | Действие |
-|--------|---------|----------|
-| A | Enter | Активировать / Start-Stop STT / Select |
-| B | Esc | Назад / Exit app |
-| X | X | Send (NewSession) |
-| Y | Backspace | Clear (с подтверждением) |
-| ⇅ / Sticks | Up/Down | Навигация / Scroll |
-| L2/R2 | PgUp/PgDn | Page scroll в SessionView |
-
-## 🛠️ Технологии
-
-- **Язык**: Rust (edition 2021)
-- **UI**: eframe + egui 0.29
-- **STT**: sherpa-onnx (WS streaming)
-- **Цель**: `aarch64-unknown-linux-gnu` (Anbernic RG35XX Pro, ROCKNIX)
-- **Сборка**: `cargo zigbuild --release`
-
-## 🚀 Быстрый старт
-
-### Локальный запуск (macOS/Linux)
-
-```bash
-cd stt-comparator
-cargo run --release
-```
-
-### Отладка в VSCode
-
-Используйте конфигурацию CodeLLDB с `launch.json` в корне проекта.
-
-### Деплой на Anbernic
-
-```bash
-# Автоматический деплой (USB или WiFi)
-./pi-deploy
-
-# Или вручную через scp
-scp -i ~/.ssh/id_ed25519_anbernic \
-    target/aarch64-unknown-linux-gnu/release/pi-link \
-    root@192.168.1.209:/storage/roms/ports/pilink/
-```
-
-Подробнее: [`wiki/anbernic_deploy.md`](wiki/anbernic_deploy.md), [`wiki/pi_deploy_function.md`](wiki/pi_deploy_function.md)
-
-## 📚 Документация
-
-### Для разработчиков
-
-- **[AGENTS.md](AGENTS.md)** — инструкции для LLM-агентов, архитектура wiki
-- **[wiki/index.md](wiki/index.md)** — навигатор по всей документации
-
-### Основные разделы wiki
-
-#### Устройство
-- [`device_cheatsheet.md`](wiki/device_cheatsheet.md) — SSH, IP, пути, кнопки
-- [`anbernic_deploy.md`](wiki/anbernic_deploy.md) — деплой на Anbernic
-- [`anbernic_troubleshooting.md`](wiki/anbernic_troubleshooting.md) — диагностика
-
-#### Архитектура
-- [`pi_link_architecture.md`](wiki/pi_link_architecture.md) — модули, режимы, транспорт
-- [`pi_rpc_protocol.md`](wiki/pi_rpc_protocol.md) — RPC команды, события, PTY, JSONL
-- [`rpc_client_implementation.md`](wiki/rpc_client_implementation.md) — PiRpcClient детали
-- [`typescript_relay.md`](wiki/typescript_relay.md) — TypeScript relay (PI SDK)
-
-#### UI компоненты
-- [`ui_components.md`](wiki/ui_components.md) — HintBar, CursorList, ScreenHeader
-- [`on_screen_keyboard.md`](wiki/on_screen_keyboard.md) — экранная клавиатура
-- [`model_selector_ui.md`](wiki/model_selector_ui.md) — выбор модели
-- [`project_selector_ui.md`](wiki/project_selector_ui.md) — выбор проекта
-- [`session_view_header.md`](wiki/session_view_header.md) — заголовок сессии
-
-#### Запуск и отладка
-- [`system_startup.md`](wiki/system_startup.md) — запуск системы, dispatcher, relay
-- [`session_view_debug.md`](wiki/session_view_debug.md) — диагностика SessionView
-- [`session_view_failure_modes.md`](wiki/session_view_failure_modes.md) — 8 режимов сбоя
-
-## 📋 Задачи проекта
-
-| # | Задача | Статус |
-|---|--------|--------|
-| 1 | Тест навигации с геймпада | PENDING |
-| 2 | Тест NewSession (голосовой ввод) | PENDING |
-| 3 | Тест ModelSelector | PENDING |
-| 4 | Persist draft (черновики в файл) | PENDING |
-| 5 | Реальный PI RPC клиент | ✅ IN PROGRESS |
-| 6 | AnswerSelector (ответы PI) | PENDING |
-
-Полный список: [`TASKS/INDEX.md`](TASKS/INDEX.md)
-
-## 🎨 Цветовая схема
-
-- **Фон**: `(18, 20, 28)` — тёмный
-- **Акцент**: `(251, 191, 36)` — жёлтый (фокус)
-- **Статусы сессий**:
-  - Working: `(59, 130, 246)` — синий
-  - Waiting: `(168, 85, 247)` — пурпурный
-  - Done: `(34, 197, 94)` — зелёный
-
-## 📦 Структура проекта
-
-```
-/workspace/
-├── stt-comparator/       # Основное приложение (Rust + egui)
-│   ├── src/             # Исходный код
-│   └── Cargo.toml       # Зависимости
-├── wiki/                # Документация (wiki pattern)
-│   ├── index.md         # Навигатор
-│   └── *.md             # Страницы wiki
-├── TASKS/               # Спецификации задач
-│   └── INDEX.md         # Список задач
-├── _stage/              # Stage-артефакты (билды, relay)
-├── Fonts/               # Шрифты (Montserrat, Unifontex)
-├── Images/              # Изображения для UI
-├── AGENTS.md            # Schema для LLM-агентов
-├── anbernic_setup.md    # Настройка устройства (raw source)
-└── README.md            # Этот файл
-```
-
-## 🔧 Требования к сборке
-
-```bash
-# Целевая платформа
-rustup target add aarch64-unknown-linux-gnu
-
-# Для кросс-компиляции
-cargo install cargo-zigbuild
-
-# Сборка
-cargo zigbuild --release --target aarch64-unknown-linux-gnu
-```
-
-## 📝 Лицензия
-
-[Укажите лицензию]
-
-## 🤝 Contributing
-
-Перед началом работы ознакомьтесь с:
-1. [`AGENTS.md`](AGENTS.md) — правила для агентов
-2. [`wiki/index.md`](wiki/index.md) — структура знаний
-3. [`TASKS/INDEX.md`](TASKS/INDEX.md) — текущие задачи
+</div>
 
 ---
 
-**Последнее обновление**: 2026-08-20  
-**Ветка**: `develop`  
-**Устройство**: Anbernic RG35XX Pro (ROCKNIX, aarch64)
+## What is this?
+
+PI Link is a two-part system:
+
+1. **PI Link app** (`stt-comparator/`) — a fullscreen Rust + egui client for the
+   handheld. It does streaming speech-to-text (sherpa-onnx), renders the agent
+   conversation with markdown and syntax highlighting, and is fully playable with
+   the gamepad (including an on-screen EN/RU keyboard).
+
+2. **pi-link-daemon** (`_stage/relay-ts/`) — a TypeScript dispatcher that runs on
+   your Mac (or any always-on host). It embeds the [PI SDK](https://github.com/earendil-works/pi)
+   (`@earendil-works/pi-coding-agent`), keeps warm per-project agent sessions, and
+   exposes them over a JSONL/TCP protocol. No PTY, no subprocesses — in-process
+   `AgentSession`s.
+
+The app finds the daemon automatically on the LAN (mDNS `_pilink._tcp.local`,
+with a UDP broadcast fallback) — no hardcoded IP needed.
+
+## How it works
+
+```
+┌────────────────────────────┐            ┌─────────────────────────────────┐
+│  Anbernic RG35XX Pro       │   TCP    │  Mac (or any host)             │
+│  (ROCKNIX Linux)            │ ───────► │  pi-link-daemon  :9900         │
+│                         │  JSONL   │    ├─ Dispatcher (control plane) │
+│  PI Link app               │ ◄─────── │    └─ Harnesses (per project)  │
+│  Rust + egui               │  events  │        │ AgentSession           │
+│  voice + gamepad            │          │        ▼                       │
+└────────────────────────────┘  mDNS    │  PI SDK → LLM models            │
+     discovery (UDP :4900)     find    └─────────────────────────────────┘
+```
+
+Switching projects reattaches to an existing warm session — no cold starts.
+Prompts sent while the agent is streaming are queued as follow-ups; you can
+steer a run, switch sessions, pick a provider/model, or set per-model thinking
+levels without leaving the couch.
+
+## Features
+
+- 🎮 **Full gamepad control** — every screen reachable without a keyboard:
+  dashboard, session list, provider/model pickers, text input
+- 🎤 **Voice input** — streaming STT via sherpa-onnx (WebSocket), with live
+  post-processing: opt-in hotword biasing and abbreviation expansion
+- ⌨️ **On-screen keyboard** (EN/RU) — including editing dictated text before send
+- 💬 **Sessions** — create, browse, resume; persistent per-project harnesses
+- 🧭 **Steering & follow-ups** — check daemon state at send time, queue prompts
+  while the agent streams
+- ❓ **Answer selector** — fullscreen picker for PI questions
+  (`ask_user_question` and other extension-UI requests)
+- 📄 **Markdown rendering** — tables, code blocks, syntax highlighting
+- 🔊 **Sounds & haptics** — audio feedback and FF_RUMBLE vibration on the device
+
+## Repository layout
+
+```
+.
+├── stt-comparator/            # PI Link app (Rust + egui)
+│   ├── src/
+│   │   ├── main.rs            # eframe entry point
+│   │   ├── app.rs             # state machine: Dashboard, NewSession,
+│   │   │                      #   SessionView, ModelSelector, ProviderSelector,
+│   │   │                      #   SessionsView, ProjectSelector, AnswerSelector…
+│   │   ├── stt.rs             # sherpa-onnx WebSocket STT engine
+│   │   ├── voice_input.rs     # reusable voice input component
+│   │   ├── text_processor.rs  # live dictation post-processing
+│   │   ├── answer_selector.rs # fullscreen answer to PI questions
+│   │   ├── discovery.rs       # mDNS/UDP auto-discovery of the daemon
+│   │   ├── on_screen_keyboard.rs
+│   │   ├── project_manager.rs
+│   │   └── …
+│   └── port/                  # port config: launcher, cover,
+│                             #   SDL gamecontroller mapping
+├── _stage/relay-ts/           # pi-link-daemon (TypeScript, PI SDK)
+│   ├── src/index.ts           # dispatcher on :9900
+│   ├── src/harness.ts         # per-project AgentSession
+│   ├── src/extension_ui.ts    # ask_user_question bridges
+│   └── install_daemon.sh      # launchd install (com.pilink.daemon)
+├── wiki/                     # agent-maintained knowledge base
+├── TASKS/                    # task specs
+├── Fonts/  Images/            # assets
+├── AGENTS.md                 # agent instructions / repo schema
+└── README.md                 # you are here
+```
+
+## Requirements
+
+**To build the app**
+
+- Rust toolchain
+  - on the host: native build; for the device: `rustup target add aarch64-unknown-linux-gnu`
+    and [`cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild)
+- On the host: [Bun](https://bun.sh) (to run the daemon)
+
+**To run the full system**
+
+- A host machine running the PI agent (e.g. a Mac) with the pi-link-daemon installed
+- An Anbernic RG35XX Pro (or any ROCKNIX handheld) — or just run the app on the
+  host machine itself
+
+## Building & running
+
+### Host (quick test)
+
+```bash
+cargo build --release --manifest-path stt-comparator/Cargo.toml
+./stt-comparator/target/release/pi-link
+```
+
+### Daemon on the host machine
+
+```bash
+cd _stage/relay-ts
+bun install
+./install_daemon.sh install     # build self-contained binary + install LaunchAgent
+./install_daemon.sh status      # com.pilink.daemon state
+./install_daemon.sh logs        # tail daemon logs
+```
+
+The daemon advertises `_pilink._tcp.local` on the LAN; the app finds it
+automatically. For development you can instead run the daemon from source with
+`bun run src/index.ts --port 9900`.
+
+### Deploy to the handheld
+
+```bash
+# Cross-compile for the device
+cd stt-comparator
+cargo zigbuild --release --target aarch64-unknown-linux-gnu
+
+# Copy the binary and port config to the device (WiFi or USB)
+scp -r target/aarch64-unknown-linux-gnu/release/pi-link \
+    port/ root@<device>.local:/storage/roms/ports/pilink/
+```
+
+On the device the app is launched via the PortMaster-style port config in
+`stt-comparator/port/` (`PI-Link.sh`, `pilink.gptk`, gamecontroller mapping).
+
+## Controls
+
+| Button | Keyboard | Action |
+|--------|----------|--------|
+| A | Enter | Activate / start–stop STT / select |
+| B | Esc | Back / exit app |
+| X | X | Send (NewSession) |
+| Y | Backspace | Clear (with confirmation) |
+| ⇅ / sticks | ↑/↓ | Navigate / scroll |
+| L2 / R2 | PgUp | Page up in SessionView |
+| L1 / R1 | PgDn | Page down in SessionView |
+
+## Documentation
+
+The `wiki/` directory is a structured knowledge base maintained by the LLM agents
+that develop this project (see [`AGENTS.md`](AGENTS.md) for the schema and
+[`wiki/index.md`](wiki/index.md) for the navigator). It covers the RPC protocol,
+deployment runbook, troubleshooting, and UI component reference in depth.
+
+## License
+
+[MIT](LICENSE)
