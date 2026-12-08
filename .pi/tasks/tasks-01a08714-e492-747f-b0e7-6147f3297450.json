@@ -1,0 +1,53 @@
+{
+  "nextId": 5,
+  "tasks": [
+    {
+      "id": "1",
+      "subject": "TS relay: мост extension UI (uiContext + extension_ui_response)",
+      "description": "В _stage/relay-ts/src/harness.ts: реализовать ExtensionUIContext (select/confirm/input/editor → extension_ui_request по TCP с ожидаением ответа; notify/setStatus/setWidget/setTitle — fire-and-forget), привязать через session.bindExtensions({ uiContext, mode: \"rpc\" }), принимать {\"type\":\"extension_ui_response\"} от клиента и резолвить pending-промисы.",
+      "status": "completed",
+      "activeForm": "Добавляю extension UI мост в TS relay",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1788973310389,
+      "updatedAt": 1788973435714
+    },
+    {
+      "id": "2",
+      "subject": "Rust session.rs: PendingDialog + отправка extension_ui_response",
+      "description": "session.rs: заменить заглушку handle_extension_ui на структуру PendingDialog {id, method, title, options, message, placeholder}, метод SendMode (Select/Confirm/Input/Editor); добавPiRpcClient::send_ui_response_value/confirmed/cancelled. Сохранять WaitingUserInput + system-сообщение в ленту.",
+      "status": "completed",
+      "activeForm": "Добавляю разбор вопросов в session.rs",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1788973310391,
+      "updatedAt": 1788973554590
+    },
+    {
+      "id": "3",
+      "subject": "Rust app.rs: Mode::AnswerSelector с рендером как в pi-клиенте",
+      "description": "app.rs: Mode::AnswerSelector — полноэкранный список опций (парсинг \"N. Label — desc\"), курсор ❯, скролл, A=выбрать (отправка raw строки опции), «Type something.» → своб. ответ (VoiceInput + OSK), B → warning «Выберите ответ». Рендер в стиле оригинального pi-клиента (Screenshot_questions.png), адаптированный под тёмную тему theme.rs. Диалоги confirm/input/editor тоже обработать.",
+      "status": "completed",
+      "activeForm": "Реализую AnswerSelector",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1788973310393,
+      "updatedAt": 1788974152716
+    },
+    {
+      "id": "4",
+      "subject": "Сборка + проверка + wiki-обновление",
+      "description": "cargo check/zigbuild aarch64, tsc/bun typecheck relay, e2e smoke: вопрос через ask_user_question доходит до устройства и ответ возвращается. Обновить wiki (answer_selector page, log, index, TASKS/06).",
+      "status": "completed",
+      "activeForm": "Собираю и обновляю wiki",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1788973310393,
+      "updatedAt": 1788974385560
+    }
+  ]
+}

@@ -37,15 +37,15 @@ with a UDP broadcast fallback) — no hardcoded IP needed.
 ## How it works
 
 ```
-┌────────────────────────────┐            ┌─────────────────────────────────┐
-│  Anbernic RG35XX Pro       │   TCP    │  Mac (or any host)             │
-│  (ROCKNIX Linux)            │ ───────► │  pi-link-daemon  :9900         │
-│                         │  JSONL   │    ├─ Dispatcher (control plane) │
-│  PI Link app               │ ◄─────── │    └─ Harnesses (per project)  │
-│  Rust + egui               │  events  │        │ AgentSession           │
-│  voice + gamepad            │          │        ▼                       │
-└────────────────────────────┘  mDNS    │  PI SDK → LLM models            │
-     discovery (UDP :4900)     find    └─────────────────────────────────┘
+┌────────────────────────────┐          ┌──────────────────────────────-───┐
+│  Anbernic RG35XX Pro       │   TCP    │  Mac (or any host)               │
+│  (ROCKNIX Linux)           │ ───────► │  pi-link-daemon  :9900           │
+│                            │  JSONL   │    ├─ Dispatcher (control plane) │
+│  PI Link app               │ ◄─────── │    └─ Harnesses (per project)    │
+│  Rust + egui               │  events  │        │ AgentSession            │
+│  voice + gamepad           │          │        ▼                         │
+└────────────────────────────┘  mDNS    │  PI SDK → LLM models             │
+     discovery (UDP :4900)      find    └─────────────────────────────────-┘
 ```
 
 Switching projects reattaches to an existing warm session — no cold starts.

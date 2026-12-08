@@ -25,6 +25,13 @@ mdns-sd = "0.21"
 # enumerate interfaces/subnet broadcasts for the reverse UDP discovery fallback
 if-addrs = "0.15"
 
+# debug-level info only: line numbers + backtraces, без полных debuginfo.
+# Полный debuginfo в debug-профиле раздувал target/debug/deps до ~2.4 ГБ
+# (81k CGU-файлов, накопленных инкрементальными сборками).
+[profile.dev]
+debug = 1
+incremental = true
+
 [profile.release]
 opt-level = 3
 lto = "thin"

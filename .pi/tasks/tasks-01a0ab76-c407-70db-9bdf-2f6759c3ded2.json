@@ -1,0 +1,17 @@
+{
+  "nextId": 6,
+  "tasks": [
+    {
+      "id": "5",
+      "subject": "Клиент: проверка реального статуса демона при Send перед выбором steer/followup",
+      "description": "При нажатии Send (FollowUp путь: TextInput голосовой + OSK edit) клиент всегда запрашивает у демона реальный isStreaming (get_state, id=status-check) со stash текста промпта. По ответу: streaming → меню SendAsSteerOrFollowUp; не streaming → синк локального статуса в Done + send_message_smart + enter_session_view. Fallback по таймауту ~2с на старое поведение, если ответ не пришёл. Убрать локальную проверку agent_working из решения.",
+      "status": "completed",
+      "activeForm": "Делаю async-проверку статуса перед Send",
+      "metadata": {},
+      "blocks": [],
+      "blockedBy": [],
+      "createdAt": 1789589392781,
+      "updatedAt": 1789589773617
+    }
+  ]
+}

@@ -136,9 +136,3 @@ Key Obsidian features we leverage:
 - **Search** — Cmd+Shift+F for full-text search across wiki
 
 ---
-
-## Task Observer
-
-At the start of any task-oriented session, invoke the [task-observer](file:///Users/olegkolokolov/.pi/agent/skills/task-observer/SKILL.md) skill before beginning work. This captures skill improvement opportunities throughout the session.
-
-When loading any skill, check the observation log for OPEN observations tagged to that skill and apply their insights.
