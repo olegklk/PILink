@@ -2,6 +2,8 @@
 
 # PI Link
 
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
+
 **A voice-first interface to the [PI](https://github.com/earendil-works/pi) coding agent — on a handheld game console.**
 
 PI Link turns an Anbernic RG35XX Pro running ROCKNIX Linux into a
